@@ -65,7 +65,11 @@ export function portLink(port: RuntimePort, lastError: () => string | undefined 
 				close("invalid fragment sequence");
 				return;
 			}
-			deliver(fromBase64(data));
+			try {
+				deliver(fromBase64(data));
+			} catch {
+				close("invalid message bytes");
+			}
 			return;
 		}
 		const rest = data.slice(FRAGMENT.length);

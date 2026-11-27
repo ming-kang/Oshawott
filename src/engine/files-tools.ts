@@ -14,6 +14,9 @@ export const MAX_READ_CHARS = 1_000_000;
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
 
+const encoder = new TextEncoder();
+const byteLength = (value: string) => encoder.encode(value).length;
+
 export function envOf(api: ToolExecutionApi): ChatFiles {
 	if (!(api.env instanceof ChatFiles)) throw new Error("This chat has no files.");
 	return api.env;
@@ -44,7 +47,7 @@ const writeTool = {
 	...write,
 	execute: async (...args: Parameters<typeof write.execute>) => ({
 		...await write.execute(...args),
-		details: { kind: "write", bytes: new TextEncoder().encode(args[0].content).length } satisfies ToolDetails,
+		details: { kind: "write", bytes: byteLength(args[0].content) } satisfies ToolDetails,
 	}),
 };
 
@@ -93,7 +96,7 @@ function decodeBody(contentType: string, body: Uint8Array): string | undefined {
 	}
 }
 
-async function readBody(response: Response, limit: number): Promise<Uint8Array> {
+export async function readBody(response: Response, limit: number): Promise<Uint8Array> {
 	if (!response.body) return new Uint8Array();
 	const reader = response.body.getReader();
 	const chunks: Uint8Array[] = [];
@@ -202,7 +205,7 @@ function fetchTool({ fetch: request, approvals, confirmActions }: FilesToolsOpti
 			const refused = (response: Response) => [301, 302, 303, 307, 308].includes(response.status);
 			let response: Response | undefined;
 			let failure: unknown;
-			for (const href of [url.href, ...(method === "GET" || method === "HEAD" ? redirectGuesses(url) : [])]) {
+			for (const href of [url.href, ...(method === "GET" || method === "HEAD" ? redirectGuesses(url).slice(0, 3) : [])]) {
 				try {
 					const answer = await attempt(href);
 					// A guess counts only when it finds the page; its own error would hide the redirect that was refused.

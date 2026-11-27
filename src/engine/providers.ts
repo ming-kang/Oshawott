@@ -57,7 +57,6 @@ export type ProviderSnapshot = { list: ProviderSummary[] };
 export class ProviderManager {
 	readonly #models: MutableModels;
 	readonly #modelsStore?: ModelsStore;
-	readonly #oauth: OAuthSetups;
 	readonly #profiles = new Map<string, ProviderProfile>();
 	readonly #refreshing = new Set<string>();
 	readonly #errors = new Map<string, string>();
@@ -70,7 +69,6 @@ export class ProviderManager {
 	constructor(options: ProviderManagerOptions) {
 		this.#models = options.models;
 		this.#modelsStore = options.modelsStore;
-		this.#oauth = options.oauth ?? {};
 	}
 
 	profile(id: string): ProviderProfile | undefined {

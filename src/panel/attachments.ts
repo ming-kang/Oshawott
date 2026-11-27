@@ -3,6 +3,7 @@ import {
 	imageDimensions, MAX_ATTACHMENTS, MAX_IMAGE_DIMENSION, MAX_MESSAGE_ATTACHMENT_BYTES, sniffImage, validateAttachment,
 	type AttachmentInput,
 } from "../lib/attachments.ts";
+import { blobPart } from "../lib/bytes.ts";
 import { t } from "./i18n/index.ts";
 
 export type PendingAttachment = AttachmentInput & { previewUrl?: string };
@@ -19,7 +20,7 @@ export const ATTACHMENT_ACCEPT = [
 ].join(",");
 
 async function resizeImage(data: Uint8Array, mimeType: string): Promise<Uint8Array<ArrayBuffer>> {
-	const bitmap = await createImageBitmap(new Blob([new Uint8Array(data)], { type: mimeType }));
+	const bitmap = await createImageBitmap(new Blob([blobPart(data)], { type: mimeType }));
 	try {
 		const scale = Math.min(1, MAX_IMAGE_DIMENSION / bitmap.width, MAX_IMAGE_DIMENSION / bitmap.height);
 		const canvas = document.createElement("canvas");
@@ -76,7 +77,7 @@ export class AttachmentPicker {
 				if (used + data.length > MAX_MESSAGE_ATTACHMENT_BYTES) throw new Error(t("attachments.messageQuota"));
 				const item: PendingAttachment = {
 					id: crypto.randomUUID(), name: metadata.name, mimeType: metadata.mimeType, data,
-					...(metadata.mimeType.startsWith("image/") ? { previewUrl: URL.createObjectURL(new Blob([new Uint8Array(data)], { type: metadata.mimeType })) } : {}),
+					...(metadata.mimeType.startsWith("image/") ? { previewUrl: URL.createObjectURL(new Blob([blobPart(data)], { type: metadata.mimeType })) } : {}),
 				};
 				this.#items.value = [...this.items, item];
 				changed = true;
@@ -112,7 +113,7 @@ export class AttachmentPicker {
 		this.#revoke();
 		this.#items.value = items.map((item) => ({
 			...item, data: new Uint8Array(item.data),
-			...(item.mimeType.startsWith("image/") ? { previewUrl: URL.createObjectURL(new Blob([new Uint8Array(item.data)], { type: item.mimeType })) } : {}),
+			...(item.mimeType.startsWith("image/") ? { previewUrl: URL.createObjectURL(new Blob([blobPart(item.data)], { type: item.mimeType })) } : {}),
 		}));
 		this.#errors.value = [];
 		this.#onChange?.();

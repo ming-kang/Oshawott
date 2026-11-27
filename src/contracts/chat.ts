@@ -4,6 +4,9 @@ import { MAX_ATTACHMENTS, MAX_TEXT_ATTACHMENT_BYTES } from "../lib/attachments.t
 import { EngineHost } from "./hosts.ts";
 
 /** A whole conversation's images may appear base64-encoded in one conversation-view part. */
+/** Fallback limits for a model whose provider declares neither: applied at discovery and in the editor. */
+export const DEFAULT_CONTEXT_WINDOW = 128_000;
+export const DEFAULT_MAX_TOKENS = 16_384;
 export const PANEL_LINK_LIMITS = { part: 256 * 1024 * 1024, decoded: 512 * 1024 * 1024 } as const;
 
 export const ModelRef = obj({ provider: str(), modelId: str() });

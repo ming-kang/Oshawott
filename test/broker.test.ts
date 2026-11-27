@@ -11,6 +11,7 @@ type ChangeListener = (tabId: number, change: { status?: string }) => void;
 interface FakeTab { id: number; windowId: number; status: string; url: string; title: string; active: boolean }
 
 const listeners = new Set<ChangeListener>();
+const removedListeners = new Set<(tabId: number) => void>();
 const tabs = new Map<number, FakeTab>();
 const permissionListeners = new Set<() => void>();
 let siteGranted = true;
@@ -49,6 +50,10 @@ const fire = (tabId: number, status: string) => {
 		onUpdated: {
 			addListener: (listener: ChangeListener) => listeners.add(listener),
 			removeListener: (listener: ChangeListener) => listeners.delete(listener),
+		},
+		onRemoved: {
+			addListener: (listener: (tabId: number) => void) => removedListeners.add(listener),
+			removeListener: (listener: (tabId: number) => void) => removedListeners.delete(listener),
 		},
 	},
 };

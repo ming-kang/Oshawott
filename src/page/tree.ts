@@ -131,10 +131,22 @@ export function frameDoc(element: Element): Document | null {
 	}
 }
 
+/**
+ * Nothing inside a `display: none` subtree renders, so scans never descend into one. `checkVisibility`
+ * answers box existence from layout without a computed style; only boxless elements (a hidden subtree
+ * root, or `display: contents` / `content-visibility` skipping, which never prune) need the style read.
+ */
+function displayNone(element: Element): boolean {
+	const check = (element as { checkVisibility?: () => boolean }).checkVisibility;
+	if (check === undefined || check.call(element)) return false;
+	return own(element).getComputedStyle(element).display === "none";
+}
+
 /** `root` and every element under it in document order, descending into shadow roots and same-origin frames. */
 export function* deep(root: Element): Generator<Element> {
 	if (root.localName === HIGHLIGHT_TAG) return;
 	yield root;
+	if (displayNone(root)) return;
 	const shadow = shadowOf(root);
 	if (shadow) for (const child of shadow.children) yield* deep(child);
 	for (const child of root.children) yield* deep(child);

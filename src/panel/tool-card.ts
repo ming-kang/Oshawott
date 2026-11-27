@@ -1,3 +1,4 @@
+import { prettyJsonValue } from "./json.ts";
 import type { ToolDiagnostic } from "@earendil-works/pi-durable";
 import { t } from "./i18n/index.ts";
 import { codeBlock } from "./tool-highlight.ts";
@@ -10,16 +11,6 @@ export function toolLook(name: string, args: Record<string, unknown>): ToolLook 
 	return resolveToolLook(name, args);
 }
 
-function pretty(value: unknown): string {
-	if (typeof value === "string") {
-		try {
-			return JSON.stringify(JSON.parse(value), null, 2);
-		} catch {
-			return value;
-		}
-	}
-	return JSON.stringify(value, null, 2);
-}
 
 const MAX_SHOWN = 12_000;
 
@@ -40,6 +31,8 @@ export class ToolCard {
 	#raw = false;
 	#errorLine: HTMLElement | undefined;
 	#status: ToolStatus = "pending";
+	/** The panel is rendered lazily: a closed card only ever updates its summary. */
+	#dirty = true;
 
 	constructor(name: string, args: Record<string, unknown>) {
 		this.#name = name;
@@ -58,6 +51,11 @@ export class ToolCard {
 			h("span", { class: "tool-chevron", "aria-hidden": "true" }, icon("chevron", 12)),
 		);
 		this.element = h("details", { class: "tool", "data-tool": name }, this.#summary, this.#body);
+		// Streaming arguments and results rebuild the panel's DOM and re-highlight its code: work that is
+		// wasted while the disclosure is closed. It renders on first open and catches up then.
+		this.element.addEventListener("toggle", () => {
+			if (this.element.open && this.#dirty) this.#renderPanel();
+		});
 		this.setArguments(args);
 		this.setStatus("pending");
 	}
@@ -140,7 +138,7 @@ export class ToolCard {
 		const hasArgs = Object.keys(this.#args).length > 0;
 		const hasOutcome = Boolean(this.#result || this.#outputText);
 		const code = this.#name === "codemode" && typeof this.#args.code === "string" ? this.#args.code : undefined;
-		const argsSource = code ?? (hasArgs ? pretty(this.#args) : undefined);
+		const argsSource = code ?? (hasArgs ? prettyJsonValue(this.#args) : undefined);
 		if (argsSource !== undefined) {
 			const clamped = argsSource.length > MAX_SHOWN ? `${argsSource.slice(0, MAX_SHOWN)}\n…` : argsSource;
 			if (hasOutcome) blocks.push(h("div", { class: "tool-raw-label" }, t("tool.args")));
@@ -148,7 +146,7 @@ export class ToolCard {
 		}
 		if (this.#result) {
 			const { text, isError } = this.#result;
-			const shown = pretty(text);
+			const shown = prettyJsonValue(text);
 			const clamped = shown.length > MAX_SHOWN ? `${shown.slice(0, MAX_SHOWN)}\n…` : shown;
 			if (blocks.length) {
 				blocks.push(h("div", { class: "tool-divider" }));
@@ -174,6 +172,11 @@ export class ToolCard {
 	}
 
 	#renderPanel() {
+		if (!this.element.open) {
+			this.#dirty = true;
+			return;
+		}
+		this.#dirty = false;
 		const view = toolViewFor(this.#name);
 		this.#bodyView = view?.body?.(this.#args, this.#result);
 		const rich = this.#bodyView;
@@ -188,7 +191,7 @@ export class ToolCard {
 				h("pre", { class: "tool-raw-pre" }, this.#outputText.slice(-MAX_SHOWN)),
 			);
 		}
-		const copySource = () => (this.#raw || !this.#bodyView ? (this.#result?.text ?? this.#outputText ?? pretty(this.#args)) : (this.#bodyView.copyText ?? this.#result?.text ?? ""));
+		const copySource = () => (this.#raw || !this.#bodyView ? (this.#result?.text ?? this.#outputText ?? prettyJsonValue(this.#args)) : (this.#bodyView.copyText ?? this.#result?.text ?? ""));
 		const labelText = useRaw ? (this.#result ? t("tool.result") : t("tool.args")) : (rich?.label ?? "");
 		const actions: Node[] = [];
 		if (canToggleRaw) {

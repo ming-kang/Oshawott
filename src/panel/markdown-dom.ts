@@ -252,6 +252,13 @@ function render(data: ParsedNode, context: Context): View {
 const noteId = (context: Context, id: string) => `${context.prefix}-note-${encodeURIComponent(id)}`;
 let nextId = 0;
 
+/**
+ * Reparsing is O(document) every streaming frame, so long documents trade update frequency for
+ * frame time: past these sizes the parse runs at most every 60/120 ms instead of every frame.
+ * Tokens arrive far faster than reading speed either way, and finalization always renders at once.
+ */
+const throttleInterval = (length: number) => length < 6_000 ? 0 : length < 24_000 ? 60 : 120;
+
 /** A Markdown document owns its DOM for its entire streaming → committed lifetime. */
 export class MarkdownView {
 	readonly element = h("div", { class: "md" });
@@ -260,6 +267,9 @@ export class MarkdownView {
 	#source: string | undefined;
 	#streaming = false;
 	#disposed = false;
+	#rendered = false;
+	#lastRender = 0;
+	#timer: ReturnType<typeof setTimeout> | undefined;
 
 	constructor(source = "", streaming = false) { this.update(source, streaming); }
 
@@ -267,13 +277,47 @@ export class MarkdownView {
 		if (this.#disposed || (source === this.#source && streaming === this.#streaming)) return;
 		this.#source = source;
 		this.#streaming = streaming;
+		if (!streaming) {
+			this.#cancelTimer();
+			this.#render();
+			return;
+		}
+		const interval = throttleInterval(source.length);
+		const elapsed = performance.now() - this.#lastRender;
+		if (!this.#rendered || elapsed >= interval) {
+			this.#cancelTimer();
+			this.#render();
+		} else {
+			// Trailing edge: the newest source renders when the interval lapses, even if updates stop.
+			this.#timer ??= setTimeout(() => {
+				this.#timer = undefined;
+				if (!this.#disposed) this.#render();
+			}, interval - elapsed);
+		}
+	}
+
+	#cancelTimer() {
+		clearTimeout(this.#timer);
+		this.#timer = undefined;
+	}
+
+	#render() {
+		const source = this.#source ?? "";
+		const streaming = this.#streaming;
+		this.#rendered = true;
+		this.#lastRender = performance.now();
 		this.#caret.remove();
 		this.#nodes.update(parseMarkdown(source, streaming));
 		this.element.toggleAttribute("data-streaming", streaming);
 		if (streaming) cursorTarget(this.element).appendChild(this.#caret);
 	}
 
-	dispose() { this.#disposed = true; this.#caret.remove(); this.#nodes.dispose(); }
+	dispose() {
+		this.#disposed = true;
+		this.#cancelTimer();
+		this.#caret.remove();
+		this.#nodes.dispose();
+	}
 }
 
 function cursorTarget(root: HTMLElement): Element {

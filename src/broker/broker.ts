@@ -40,6 +40,7 @@ const tabsOf = (tabs: readonly TabInfo[]) => tabs.map(tabOf);
 /** Runs a navigation and waits for the tab's next finished load, so the next tool reads the new page, not the old one. */
 async function loaded(tabId: number, navigate: () => Promise<unknown>, started = false): Promise<Tab> {
 	let listener: Parameters<typeof ext.tabs.onUpdated.addListener>[0] | undefined;
+	let removed: Parameters<typeof ext.tabs.onRemoved.addListener>[0] | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		await new Promise<void>((resolve, reject) => {
@@ -49,13 +50,18 @@ async function loaded(tabId: number, navigate: () => Promise<unknown>, started =
 				if (change.status === "loading") loading = true;
 				else if (change.status === "complete" && loading) resolve();
 			};
+			removed = (id) => {
+				if (id === tabId) reject(new Error(`Tab ${tabId} was closed while loading.`));
+			};
 			ext.tabs.onUpdated.addListener(listener);
+			ext.tabs.onRemoved.addListener(removed);
 			timer = setTimeout(resolve, LOAD_TIMEOUT_MS);
 			navigate().catch(reject);
 		});
 	} finally {
 		clearTimeout(timer);
 		if (listener) ext.tabs.onUpdated.removeListener(listener);
+		if (removed) ext.tabs.onRemoved.removeListener(removed);
 	}
 	return tabOf(await ext.tabs.get(tabId));
 }
@@ -89,6 +95,7 @@ async function groupTab(tabId: number, group: number | null | undefined, windowI
  */
 async function settleTab(tabId: number): Promise<Tab> {
 	let listener: Parameters<typeof ext.tabs.onUpdated.addListener>[0] | undefined;
+	let removed: Parameters<typeof ext.tabs.onRemoved.addListener>[0] | undefined;
 	let settleTimer: ReturnType<typeof setTimeout> | undefined;
 	let loadTimer: ReturnType<typeof setTimeout> | undefined;
 	try {
@@ -100,7 +107,11 @@ async function settleTab(tabId: number): Promise<Tab> {
 				// A finished load always settles the tab, whether we saw it start or not.
 				else if (change.status === "complete") resolve();
 			};
+			removed = (id) => {
+				if (id === tabId) resolve();
+			};
 			ext.tabs.onUpdated.addListener(listener);
+			ext.tabs.onRemoved.addListener(removed);
 			settleTimer = setTimeout(() => {
 				if (!loading) resolve();
 			}, SETTLE_WINDOW_MS);
@@ -116,6 +127,7 @@ async function settleTab(tabId: number): Promise<Tab> {
 		clearTimeout(settleTimer);
 		clearTimeout(loadTimer);
 		if (listener) ext.tabs.onUpdated.removeListener(listener);
+		if (removed) ext.tabs.onRemoved.removeListener(removed);
 	}
 	return tabOf(await ext.tabs.get(tabId));
 }
@@ -162,6 +174,7 @@ async function siteAccess(tabId: number, context: Context): Promise<void> {
 			finished = true;
 			clearTimeout(timer);
 			ext.permissions.onAdded.removeListener(added);
+			ext.tabs.onRemoved.removeListener(removed);
 			signal?.removeEventListener("abort", aborted);
 			if (error) reject(error);
 			else resolve();
@@ -179,8 +192,12 @@ async function siteAccess(tabId: number, context: Context): Promise<void> {
 		};
 		// The listener gets a permissions argument, so it asks for a fresh tab instead of reusing the first one.
 		const added = () => check(ext.tabs.get(tabId));
+		const removed = (id: number) => {
+			if (id === tabId) finish(new Error(SITE_ACCESS_REQUIRED));
+		};
 		const timer = setTimeout(aborted, SITE_ACCESS_TIMEOUT_MS);
 		ext.permissions.onAdded.addListener(added);
+		ext.tabs.onRemoved.addListener(removed);
 		signal?.addEventListener("abort", aborted, { once: true });
 		if (signal?.aborted) aborted();
 		else check(tab);

@@ -3,7 +3,7 @@ import type { AssistantMessage, ImageContent, UserMessage } from "@earendil-work
 import { ToolResultEntry, type EntryId, type EntryRecord, type RunFailure, type RunFailureReason } from "@earendil-works/pi-durable";
 import { isImageAttachment, type AttachmentRef, USER_ENTRY, userInput } from "../lib/attachments.ts";
 import { fromBase64 } from "../lib/base64.ts";
-import { formatBytes } from "../lib/bytes.ts";
+import { blobPart, formatBytes } from "../lib/bytes.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { AssistantView } from "./assistant-view.ts";
 import { CopyButton, Icon, Mascot, NativeView } from "./components.tsx";
@@ -106,7 +106,7 @@ const UserAttachment = defineComponent({
 		if (isImageAttachment(props.attachment) && !props.native) {
 			void load().then((data) => {
 				if (disposed) return;
-				objectUrl = URL.createObjectURL(new Blob([new Uint8Array(data)], { type: props.attachment.mimeType }));
+				objectUrl = URL.createObjectURL(new Blob([blobPart(data)], { type: props.attachment.mimeType }));
 				preview.value = objectUrl;
 			}).catch(() => { if (!disposed) failed.value = true; });
 		}

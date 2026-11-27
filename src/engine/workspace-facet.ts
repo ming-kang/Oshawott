@@ -119,6 +119,9 @@ export function serveWorkspace(host: FacetHost<Principal>, services: FacetServic
 					// The creating commit records `requestId` on the summary, so a retried call converges on the same chat:
 					// the files copy and the resend below are both idempotent.
 					let target: Conversation | undefined;
+				const parentAgent = await harness.snapshot(AgentDoc, parent.id, ctx);
+				const workspaceDoc = await harness.snapshot(WorkspaceDoc, ctx);
+				requireContentVision(services.models, parentAgent?.model ?? workspaceDoc?.defaultModel, input.content);
 					const forked = workspace!.chats.find((chat) => chat.forkRequestId === requestId)?.id;
 					if (forked !== undefined) target = await harness.conversation(forked as ConversationId, ctx);
 					if (!target) {
@@ -147,16 +150,37 @@ export function serveWorkspace(host: FacetHost<Principal>, services: FacetServic
 					if (placed) return newId;
 					try {
 						const copied = await services.files.transact(id, "readonly", async (tx) => {
-							const files: [string, FileEntry, Uint8Array | undefined][] = [];
-							for (const [path, file] of await tx.below(WORKSPACE)) {
-								files.push([path, file, file.kind === "file" ? (await tx.data(path)) ?? new Uint8Array() : undefined]);
-							}
+							const files: [string, FileEntry][] = [];
+							for (const [path, file] of await tx.below(WORKSPACE)) files.push([path, file]);
 							return { root: await tx.get(WORKSPACE), files };
 						});
 						await services.files.transact(newId, "readwrite", async (tx) => {
 							tx.put(WORKSPACE, copied.root ?? { kind: "directory", size: 0, mtimeMs: services.now() });
-							for (const [path, file, data] of copied.files) tx.put(path, file, data);
+							for (const [path, file] of copied.files) if (file.kind !== "file") tx.put(path, file);
 						});
+						// File data copies in size-bounded batches, so a large workspace never sits whole in memory.
+						const COPY_BATCH_BYTES = 8 * 1024 * 1024;
+						let pending: [string, FileEntry][] = [];
+						let pendingBytes = 0;
+						const copyBatch = async () => {
+							if (!pending.length) return;
+							const group = pending;
+							pending = [];
+							pendingBytes = 0;
+							const reads = await services.files.transact(id, "readonly", async (tx) =>
+								Promise.all(group.map(async ([path, file]): Promise<[string, FileEntry, Uint8Array]> =>
+									[path, file, (await tx.data(path)) ?? new Uint8Array()])));
+							await services.files.transact(newId, "readwrite", async (tx) => {
+								for (const [path, file, data] of reads) tx.put(path, file, data);
+							});
+						};
+						for (const [path, file] of copied.files) {
+							if (file.kind !== "file") continue;
+							pending.push([path, file]);
+							pendingBytes += file.size ?? 0;
+							if (pendingBytes >= COPY_BATCH_BYTES) await copyBatch();
+						}
+						await copyBatch();
 					} catch (error) {
 						await deleteChatFiles(harness, services.files, newId, ctx);
 						throw error;

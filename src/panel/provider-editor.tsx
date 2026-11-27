@@ -20,6 +20,7 @@ export const ProviderEditorSheet = defineComponent({
 		const id = props.provider ?? `custom-${crypto.randomUUID()}`;
 		const existing = props.provider ? controller.store.providers.value.find((provider) => provider.id === props.provider) : undefined;
 		const kind = shallowRef<ProviderKind>(existing?.kind ?? "builtin");
+		const composing = shallowRef(false);
 		const kindLocked = shallowRef(props.provider !== undefined);
 		const pendingLogin = props.provider ? undefined : controller.store.logins.value.find((login) => login.status === "pending");
 		const builtinId = shallowRef(existing?.kind === "builtin" ? existing.id : pendingLogin?.provider ?? "");
@@ -258,7 +259,9 @@ export const ProviderEditorSheet = defineComponent({
 							placeholder={currentSummary.value?.configured ? t("settings.keepKey") : t("settings.keyPlaceholder")} value={key.value} ref={keyInput}
 							aria-invalid={checked.value === "save" && keyMissing.value}
 							onInput={(event) => { key.value = (event.target as HTMLInputElement).value; }}
-							onKeydown={(event) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); void save(); } }} /></Field>}
+							onCompositionstart={() => { composing.value = true; }}
+							onCompositionend={() => { composing.value = false; }}
+							onKeydown={(event) => { if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229 && !composing.value) { event.preventDefault(); void save(); } }} /></Field>}
 						{kind.value === "builtin" && <LoginCard controller={controller} provider={currentSummary.value} onSignedIn={() => { kindLocked.value = true; }} />}
 					</div></section>
 					{kind.value === "builtin" && currentSummary.value?.configured && <section class="section" id="provider-discovery">

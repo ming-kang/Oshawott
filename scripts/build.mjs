@@ -40,12 +40,14 @@ const statics = {
 	firefox: SHARED_STATICS,
 };
 
-for (const target of targets.length ? targets : Object.keys(bundles)) {
+async function buildTarget(target) {
 	if (!(target in bundles)) throw new Error(`Unknown target ${target}`);
 	const out = await freshDir(target);
 	const chunks = new Set();
 	const panelPackages = new Set();
-	for (const [file, [entry, format]] of Object.entries(bundles[target])) {
+	const chromeTarget = target === "chromium" ? "chrome120" : "firefox140";
+
+	const entries = Object.entries(bundles[target]).map(async ([file, [entry, format]]) => {
 		const result = await build({
 			entryPoints: { [file.replace(/\.js$/, "")]: join(root, entry) },
 			outdir: out,
@@ -56,7 +58,7 @@ for (const target of targets.length ? targets : Object.keys(bundles)) {
 			bundle: true,
 			format,
 			platform: "browser",
-			target: target === "chromium" ? "chrome120" : "firefox140",
+			target: chromeTarget,
 			minify: !dev,
 			sourcemap: dev ? "inline" : false,
 			legalComments: "none",
@@ -80,22 +82,25 @@ for (const target of targets.length ? targets : Object.keys(bundles)) {
 			if (leaked.length) throw new Error(`${output} imports ${[...new Set(leaked)].join(", ")} when it loads`);
 			if (output.replaceAll("\\", "/").includes("/chunks/")) chunks.add(output);
 		}
-	}
-	await build({
+	});
+
+	// esbuild's CSS minifier is purely lexical: it never reorders or merges rules, so the source rule
+	// sequence the cascade layers rely on survives minification intact.
+	const panelCss = build({
 		entryPoints: [join(root, "static/panel.css")],
 		outfile: join(out, "panel.css"),
 		bundle: true,
-		target: target === "chromium" ? "chrome120" : "firefox140",
-		// Keep the source rule sequence intact in release builds as well as --dev.
-		minify: false,
+		target: chromeTarget,
+		minify: !dev,
 		sourcemap: dev ? "inline" : false,
 		legalComments: "none",
-		loader: {".woff2": "file"},
+		loader: { ".woff2": "file" },
 		logLevel: "warning",
 	});
+
 	// KaTeX CSS and fonts are fetched only when a formula is present. Both targets support WOFF2;
 	// omit the legacy WOFF/TTF alternatives rather than distributing three copies of every font.
-	await build({
+	const katexCss = build({
 		entryPoints: [join(root, "node_modules/katex/dist/katex-swap.css")],
 		outfile: join(out, "katex.css"), bundle: true, minify: !dev, legalComments: "none",
 		loader: { ".woff2": "file" }, assetNames: "fonts/[name]-[hash]", logLevel: "warning",
@@ -106,11 +111,16 @@ for (const target of targets.length ? targets : Object.keys(bundles)) {
 			}));
 		} }],
 	});
-	await mkdir(join(out, "icons"), { recursive: true });
-	for (const file of statics[target]) {
-		const name = file.startsWith("static/icons/") ? `icons/${file.split("/").at(-1)}` : file.split("/").at(-1);
-		await copyFile(join(root, file), join(out, name));
-	}
+
+	const copies = (async () => {
+		await mkdir(join(out, "icons"), { recursive: true });
+		await Promise.all(statics[target].map((file) => {
+			const name = file.startsWith("static/icons/") ? `icons/${file.split("/").at(-1)}` : file.split("/").at(-1);
+			return copyFile(join(root, file), join(out, name));
+		}));
+	})();
+
+	await Promise.all([...entries, panelCss, katexCss, copies]);
 	await writeFile(join(out, "manifest.json"), `${JSON.stringify(manifestFor(target, version), null, 2)}\n`);
 	await writeFile(join(out, "PANEL-NOTICES.txt"), await panelNotices(panelPackages));
 
@@ -121,3 +131,5 @@ for (const target of targets.length ? targets : Object.keys(bundles)) {
 	for (const file of chunks) sizes.push(`${file.replaceAll("\\", "/").split("/").at(-1)} ${Math.round((await stat(file)).size / 1024)} KiB (lazy)`);
 	console.log(`dist/${target}: ${sizes.join(", ")}`);
 }
+
+await Promise.all((targets.length ? targets : Object.keys(bundles)).map(buildTarget));

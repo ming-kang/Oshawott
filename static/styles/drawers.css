@@ -283,7 +283,7 @@
 }
 
 .chat-title mark {
-	border-radius: var(--radius-xs, 2px);
+	border-radius: 2px;
 	background: color-mix(in srgb, var(--accent) 24%, transparent);
 	color: inherit;
 }

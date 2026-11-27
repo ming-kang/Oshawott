@@ -224,9 +224,9 @@ export class PanelController {
 		if (this.session.configuring) return;
 		const anchor = this.composer.thinkingButton.value;
 		if (this.overlays.current.value?.id === "thinking") return this.overlays.close();
-		const model = this.session.model;
+		const model = this.store.model.value;
 		if (!anchor || !this.session.workspace || !model) return;
-		const levels = supportedThinkingLevels(this.session.providers, model);
+		const levels = supportedThinkingLevels(this.store.providers.value, model);
 		if (levels.length < 2) return;
 		this.overlays.open({
 			id: "thinking", kind: "popover", anchor, align: "end", component: ThinkingMenu,

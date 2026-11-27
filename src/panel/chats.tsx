@@ -8,6 +8,21 @@ import { language, t } from "./i18n/index.ts";
 import { ChatActionsMenu } from "./menus.tsx";
 import { toastError } from "./ui.ts";
 
+/** Bumped at each midnight so "today/yesterday" groups roll over while the panel stays open. */
+const midnightTick = shallowRef(Date.now());
+let midnightTimer: ReturnType<typeof setTimeout> | undefined;
+function armMidnightTick() {
+	if (midnightTimer !== undefined) return;
+	const now = new Date();
+	const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 2);
+	midnightTimer = setTimeout(() => {
+		midnightTimer = undefined;
+		midnightTick.value = Date.now();
+		armMidnightTick();
+	}, next.getTime() - now.getTime());
+}
+
+
 const context = BACKGROUND_CONTEXT;
 /** Below this many chats the whole list is in view and a filter is only clutter. */
 const SEARCH_THRESHOLD = 6;
@@ -138,7 +153,8 @@ export const ChatDrawer = defineComponent({
 		const searchable = computed(() => chats.value.length >= SEARCH_THRESHOLD);
 		watch(searchable, (shown) => { if (!shown) query.value = ""; });
 		// One keyed list for every group, so a row that changes group moves instead of being rebuilt.
-		const entries = computed(() => groupChats(chats.value, Date.now(), { query: query.value, untitled: t("chat.untitled") })
+		armMidnightTick();
+		const entries = computed(() => groupChats(chats.value, (midnightTick.value, Date.now()), { query: query.value, untitled: t("chat.untitled") })
 			.flatMap((group) => group.chats.map((summary, index) => ({ summary, group: group.key, first: index === 0 }))));
 		const drawer = shallowRef<HTMLElement>();
 		const search = shallowRef<HTMLInputElement>();

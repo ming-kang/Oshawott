@@ -1,3 +1,4 @@
+import { blobPart } from "../lib/bytes.ts";
 import { t } from "./i18n/index.ts";
 
 type Child = Node | string | number | null | undefined | false;
@@ -128,7 +129,7 @@ export function toastError(error: unknown) {
 }
 
 export function download(bytes: Uint8Array, name: string, type = "application/octet-stream") {
-	const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type }));
+	const url = URL.createObjectURL(new Blob([blobPart(bytes)], { type }));
 	const link = h("a", { href: url, download: name, hidden: true });
 	document.body.append(link);
 	link.click();

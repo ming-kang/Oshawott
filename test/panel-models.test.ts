@@ -48,7 +48,7 @@ test("thinking choices come from the selected model and clamp to a supported lev
 
 test("panel send requests missing site access synchronously without waiting, but never requests granted access", async () => {
 	const listeners = new Set<() => void>();
-	const event = { addListener: (listener: () => void) => listeners.add(listener) };
+	const event = { addListener: (listener: () => void) => listeners.add(listener), removeListener: (listener: () => void) => listeners.delete(listener) };
 	const starting = deferred();
 	const connecting = deferred();
 	let granted = false;

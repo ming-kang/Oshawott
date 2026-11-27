@@ -1,3 +1,4 @@
+import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS } from "../contracts/chat.ts";
 import type { ModelApi, ModelConfig, ProviderSummary } from "../contracts/chat.ts";
 import { compactTokens } from "./models.ts";
 import { t } from "./i18n/index.ts";
@@ -8,7 +9,7 @@ export const providerRank = (provider: ProviderSummary) => {
 	return at < 0 ? WELL_KNOWN.length : at;
 };
 export const defaultModel = (): ModelConfig => ({
-	id: "", name: "", contextWindow: 128_000, maxTokens: 16_384, vision: false, thinkingLevels: ["off"],
+	id: "", name: "", contextWindow: DEFAULT_CONTEXT_WINDOW, maxTokens: DEFAULT_MAX_TOKENS, vision: false, thinkingLevels: ["off"],
 });
 const REQUEST_PATHS: Readonly<Record<ModelApi, string>> = {
 	"anthropic-messages": "/v1/messages", "openai-responses": "/responses", "openai-completions": "/chat/completions",

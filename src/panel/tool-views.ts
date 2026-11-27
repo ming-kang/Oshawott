@@ -1,3 +1,4 @@
+import { prettyJson } from "./json.ts";
 import type { ToolDiagnostic } from "@earendil-works/pi-durable";
 import { formatBytes } from "../lib/bytes.ts";
 import { hostOf } from "../platform/patterns.ts";
@@ -109,13 +110,6 @@ const elementAndInputMeta = (details: unknown, argsMeta: string): string | undef
 	return element && [element, argsMeta].filter(Boolean).join(" · ");
 };
 
-const prettyJson = (text: string): string | undefined => {
-	try {
-		return JSON.stringify(JSON.parse(text), null, 2);
-	} catch {
-		return undefined;
-	}
-};
 
 /** The `codemode` result header from Durable's `formatResult`: status line, wall time, then the output. */
 export function parseCodemodeResult(text: string): { ok: boolean; seconds: string; output: string } | undefined {

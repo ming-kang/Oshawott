@@ -16,17 +16,24 @@ const clean = (text: string) => text.replace(/\n{3,}/g, "\n\n");
 
 function componentText(root: ShadowRoot): string {
 	const range = root.ownerDocument.createRange();
+	// Text nodes share their parent element's style: resolve each element's style once per read.
+	const styles = new Map<Element, CSSStyleDeclaration>();
+	const styleOf = (element: Element) => {
+		let style = styles.get(element);
+		if (!style) styles.set(element, style = own(element).getComputedStyle(element));
+		return style;
+	};
 	const read = (node: Node): string => {
 		if (node.nodeType === Node.TEXT_NODE) {
 			const parent = node.parentElement ?? root.host;
-			if (own(parent).getComputedStyle(parent).visibility !== "visible") return "";
+			if (styleOf(parent).visibility !== "visible") return "";
 			range.selectNodeContents(node);
 			return range.getClientRects().length ? node.textContent ?? "" : "";
 		}
 		if (node.nodeType !== Node.ELEMENT_NODE) return "";
 		const element = node as Element;
 		if (element.matches("script, style, template, noscript")) return "";
-		if (own(element).getComputedStyle(element).display === "contents") return [...element.childNodes].map(read).join(" ");
+		if (styleOf(element).display === "contents") return [...element.childNodes].map(read).join(" ");
 		return visible(element) ? textOf(element) : "";
 	};
 	return [...root.childNodes].map(read).join(" ");
@@ -38,6 +45,7 @@ function pageText(root: Element): string {
 	const flat = squash(main);
 	const blocks: string[] = [];
 	const components: string[] = [];
+	const seen = new Set<string>();
 	for (const each of deep(root)) {
 		const frame = frameDoc(each);
 		if (frame && visible(each)) {
@@ -50,7 +58,10 @@ function pageText(root: Element): string {
 		const shadow = shadowOf(each);
 		if (shadow && (visible(each) || own(each).getComputedStyle(each).display === "contents")) {
 			const text = squash(componentText(shadow));
-			if (text && !flat.includes(text) && !components.includes(text)) components.push(text);
+			if (text && !flat.includes(text) && !seen.has(text)) {
+				seen.add(text);
+				components.push(text);
+			}
 		}
 	}
 	if (components.length) blocks.push(`[Inside page components]\n${components.join("\n")}`);

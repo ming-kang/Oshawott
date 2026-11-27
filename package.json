@@ -41,5 +41,10 @@
     "fake-indexeddb": "6.2.8",
     "puppeteer-core": "25.16.0",
     "typescript": "7.0.2"
+  },
+  "overrides": {
+    "mermaid": {
+      "katex": "$katex"
+    }
   }
 }

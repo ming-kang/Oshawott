@@ -212,9 +212,16 @@ export class ConversationActivity {
 
 	#publish(context: Context) {
 		if (this.#closed) return;
+		// One pass over the graph, not one scan per chat: publishing is O(C + T), not O(C × T).
+		const tasksByChat = new Map<number, TaskGraphNode[]>();
+		for (const task of Object.values(this.#graph.tasks)) {
+			const list = tasksByChat.get(task.conversationId as number) ?? [];
+			list.push(task);
+			tasksByChat.set(task.conversationId as number, list);
+		}
 		const items = this.#chats.map((chat) => ({
 			id: chat.id,
-			status: chatStatus(this.#docs.get(chat.id), Object.values(this.#graph.tasks).filter((task) => task.conversationId === chat.id)),
+			status: chatStatus(this.#docs.get(chat.id), tasksByChat.get(chat.id) ?? []),
 		}));
 		for (const { id, status } of items) {
 			const previous = this.#statuses.get(id);

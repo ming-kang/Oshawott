@@ -23,11 +23,13 @@ export const MessageQueue = defineComponent({
 		const { controller } = props;
 		const editing = shallowRef<Editing>();
 		const pending = shallowRef(false);
+		const composing = shallowRef(false);
 		const failed = computed(() => Boolean(!controller.store.live.value?.run && controller.store.live.value?.runFailure));
 		const closeEditor = () => {
 			editing.value?.picker.dispose();
 			editing.value = undefined;
 		};
+		watch(controller.store.id, () => closeEditor());
 		watch(controller.store.queue, (items) => {
 			if (editing.value && !items.some((item) => item.id === editing.value!.id)) {
 				closeEditor();
@@ -62,7 +64,10 @@ export const MessageQueue = defineComponent({
 			<div class="queue-edit-card">
 				<textarea class="queue-editor" rows={2} aria-label={t("queue.edit")} value={draft.text} disabled={pending.value}
 					onInput={(event) => { draft.text = (event.target as HTMLTextAreaElement).value; }}
+					onCompositionstart={() => { composing.value = true; }}
+					onCompositionend={() => { composing.value = false; }}
 					onKeydown={(event) => {
+						if (event.isComposing || event.keyCode === 229 || composing.value) return;
 						if (event.key === "Escape") { event.preventDefault(); closeEditor(); }
 						else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); save(item); }
 					}} />

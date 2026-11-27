@@ -1,4 +1,4 @@
-import { THINKING_LEVELS, type ModelConfig, type ModelSummary, type ProviderSummary, type ThinkingLevel } from "../contracts/chat.ts";
+import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, THINKING_LEVELS, type ModelConfig, type ModelSummary, type ProviderSummary, type ThinkingLevel } from "../contracts/chat.ts";
 import { compactTokens } from "./models.ts";
 
 export type MatchTier = "exact" | "normalized" | "fuzzy";
@@ -21,8 +21,6 @@ export interface BuiltinFieldChange {
 	apply(target: ModelConfig): void;
 }
 
-const DEFAULT_CONTEXT_WINDOW = 128_000;
-const DEFAULT_MAX_TOKENS = 16_384;
 const MAX_CANDIDATES = 12;
 
 /** First-party providers rank ahead of aggregator catalogs when multiple built-ins share a model. */

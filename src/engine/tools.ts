@@ -366,6 +366,19 @@ export function browserExtension({ host, approvals, confirmActions, models }: Br
 		return url.href;
 	};
 
+
+/** Serializes same-conversation tab opens, so a parallel second open reads the first's committed groupId and joins its group. */
+const tabOpenings = new Map<number, Promise<unknown>>();
+function serializedOpen<T>(conversationId: number, run: () => Promise<T>): Promise<T> {
+	const tail = tabOpenings.get(conversationId) ?? Promise.resolve();
+	const opened = tail.then(run, run);
+	tabOpenings.set(conversationId, opened);
+	void opened.finally(() => {
+		if (tabOpenings.get(conversationId) === opened) tabOpenings.delete(conversationId);
+	});
+	return opened;
+}
+
 	const tabOpen = defineTool({
 		name: "tab_open",
 		description:
@@ -374,17 +387,19 @@ export function browserExtension({ host, approvals, confirmActions, models }: Br
 		parameters: obj({ url: str(), active: opt(bool()) }),
 		execute: async (args, api, context) => {
 			const url = await openableUrl(api, "tab_open", args.url, context);
-			const doc = await api.snapshot(TargetDoc, api.conversationId, context);
-			const session = await browser(context, (browser) => browser.session(context));
-			const tab = await browser(context, (browser) => browser.openTab({ url, active: args.active, group: doc?.groupId ?? null }, context));
-			await api.commit(async (tx) => {
-				const doc = await tx.doc(TargetDoc, api.conversationId);
-				doc.tabId = tab.tabId;
-				doc.origin = originOf(tab.url);
-				doc.opened = [...(doc.opened ?? []), { tabId: tab.tabId, session }];
-				if (tab.groupId !== undefined) doc.groupId = tab.groupId;
-			}, context);
-			return { output: text(tab), details: { kind: "tab", tab } satisfies ToolDetails };
+			return serializedOpen(api.conversationId, async () => {
+				const doc = await api.snapshot(TargetDoc, api.conversationId, context);
+				const session = await browser(context, (browser) => browser.session(context));
+				const tab = await browser(context, (browser) => browser.openTab({ url, active: args.active, group: doc?.groupId ?? null }, context));
+				await api.commit(async (tx) => {
+					const doc = await tx.doc(TargetDoc, api.conversationId);
+					doc.tabId = tab.tabId;
+					doc.origin = originOf(tab.url);
+					doc.opened = [...(doc.opened ?? []), { tabId: tab.tabId, session }];
+					if (tab.groupId !== undefined) doc.groupId = tab.groupId;
+				}, context);
+				return { output: text(tab), details: { kind: "tab", tab } satisfies ToolDetails };
+			});
 		},
 	});
 
@@ -463,43 +478,52 @@ export function browserExtension({ host, approvals, confirmActions, models }: Br
 				?? (await api.snapshot(WorkspaceDoc, context))?.defaultModel;
 			const model = ref ? models.getModel(ref.provider, ref.modelId) : undefined;
 			if (!model?.input.includes("image")) throw new Error("The current model cannot see images.");
-			const view = await callPage(host, tab.tabId, "viewport", {}, context) as { width: number; height: number; dpr: number };
-			const { dataUrl } = await browser(context, (browser) => browser.capture({ tabId: tab.tabId }, context));
-			const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
-			const dpr = view.dpr > 0 ? view.dpr : 1;
-			let caption: string;
-			let crop: { x: number; y: number; width: number; height: number };
-			if (args.region === undefined) {
-				crop = { x: 0, y: 0, width: bitmap.width, height: bitmap.height };
-				caption = `Screenshot of the viewport (${view.width}×${view.height} CSS px)`;
-			} else {
+			if (args.region !== undefined) {
 				const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = args.region;
 				if (!(x1 > x0 && y1 > y0)) {
 					throw new Error(`Not a region: [${args.region.join(", ")}]. Pass [x0, y0, x1, y1] in viewport CSS pixels.`);
 				}
-				const left = Math.max(0, Math.min(bitmap.width, x0 * dpr));
-				const top = Math.max(0, Math.min(bitmap.height, y0 * dpr));
-				const right = Math.max(0, Math.min(bitmap.width, x1 * dpr));
-				const bottom = Math.max(0, Math.min(bitmap.height, y1 * dpr));
-				if (right - left < 1 || bottom - top < 1) {
-					throw new Error(`The region [${args.region.join(", ")}] is outside the captured viewport.`);
-				}
-				crop = { x: left, y: top, width: right - left, height: bottom - top };
-				caption = `Zoom of [${args.region.join(",")}]`;
 			}
-			const zoom = Math.min(SHOT_MAX_ZOOM, SHOT_LONG_SIDE / Math.max(crop.width, crop.height));
-			const canvas = new OffscreenCanvas(Math.max(1, Math.round(crop.width * zoom)), Math.max(1, Math.round(crop.height * zoom)));
-			const drawing = canvas.getContext("2d");
-			if (!drawing) throw new Error("This browser cannot draw screenshots.");
-			drawing.drawImage(bitmap, crop.x, crop.y, crop.width, crop.height, 0, 0, canvas.width, canvas.height);
-			bitmap.close();
-			const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.85 });
+			const view = await callPage(host, tab.tabId, "viewport", {}, context) as { width: number; height: number; dpr: number };
+			const { dataUrl } = await browser(context, (browser) => browser.capture({ tabId: tab.tabId }, context));
+			const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
+			let blob: Blob;
+			let caption: string;
+			let shot = { width: 0, height: 0 };
+			try {
+				const dpr = view.dpr > 0 ? view.dpr : 1;
+				let crop: { x: number; y: number; width: number; height: number };
+				if (args.region === undefined) {
+					crop = { x: 0, y: 0, width: bitmap.width, height: bitmap.height };
+					caption = `Screenshot of the viewport (${view.width}×${view.height} CSS px)`;
+				} else {
+					const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = args.region;
+					const left = Math.max(0, Math.min(bitmap.width, x0 * dpr));
+					const top = Math.max(0, Math.min(bitmap.height, y0 * dpr));
+					const right = Math.max(0, Math.min(bitmap.width, x1 * dpr));
+					const bottom = Math.max(0, Math.min(bitmap.height, y1 * dpr));
+					if (right - left < 1 || bottom - top < 1) {
+						throw new Error(`The region [${args.region.join(", ")}] is outside the captured viewport.`);
+					}
+					crop = { x: left, y: top, width: right - left, height: bottom - top };
+					caption = `Zoom of [${args.region.join(",")}]`;
+				}
+				const zoom = Math.min(SHOT_MAX_ZOOM, SHOT_LONG_SIDE / Math.max(crop.width, crop.height));
+				const canvas = new OffscreenCanvas(Math.max(1, Math.round(crop.width * zoom)), Math.max(1, Math.round(crop.height * zoom)));
+				const drawing = canvas.getContext("2d");
+				if (!drawing) throw new Error("This browser cannot draw screenshots.");
+				drawing.drawImage(bitmap, crop.x, crop.y, crop.width, crop.height, 0, 0, canvas.width, canvas.height);
+				blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.85 });
+				shot = { width: canvas.width, height: canvas.height };
+			} finally {
+				bitmap.close();
+			}
 			return {
 				output: [
 					{ type: "text" as const, text: [note, caption].filter(Boolean).join("\n") },
 					{ type: "image" as const, data: toBase64(new Uint8Array(await blob.arrayBuffer())), mimeType: "image/jpeg" },
 				],
-				details: { screenshot: { width: canvas.width, height: canvas.height } },
+				details: { screenshot: shot },
 			};
 		},
 	});

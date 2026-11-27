@@ -97,18 +97,20 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 	);
 	for (const panel of panels.splice(0)) engine.acceptPanel(panel.link, panel.instance);
 
-	const started = engine;
-	(globalThis as { oshawott?: unknown }).oshawott = {
-		engine: started,
-		codemode: (code: string) => sandbox.execute(code),
-		files: (chat: number) => new ChatFiles(files, chat),
-		page: (tabId: number, tool: PageToolName | "upload", args: Record<string, unknown>) => {
-			// A dev caller's args cross contexts as JSON: upload's bytes arrive as plain data the link can't pack.
-			if (tool === "upload")
-				for (const file of (args as { files: { data: unknown }[] }).files)
-					file.data = file.data instanceof Uint8Array ? file.data : new Uint8Array(Array.isArray(file.data) ? file.data : Object.values(file.data as object));
-			return callPage(started.host, tabId, tool, args, context);
-		},
-	};
+	if (__OSHAWOTT_DEV__) {
+		const started = engine;
+		(globalThis as { oshawott?: unknown }).oshawott = {
+			engine: started,
+			codemode: (code: string) => sandbox.execute(code),
+			files: (chat: number) => new ChatFiles(files, chat),
+			page: (tabId: number, tool: PageToolName | "upload", args: Record<string, unknown>) => {
+				// A dev caller's args cross contexts as JSON: upload's bytes arrive as plain data the link can't pack.
+				if (tool === "upload")
+					for (const file of (args as { files: { data: unknown }[] }).files)
+						file.data = file.data instanceof Uint8Array ? file.data : new Uint8Array(Array.isArray(file.data) ? file.data : Object.values(file.data as object));
+				return callPage(started.host, tabId, tool, args, context);
+			},
+		};
+	}
 	return engine;
 }

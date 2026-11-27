@@ -6,6 +6,11 @@ import { ToolCard } from "../tool-card.ts";
 
 export async function testToolCards() {
 	const metaOf = (card: ToolCard) => card.element.querySelector(".tool-meta")?.textContent;
+	// Tool panels render lazily on first open: opening programmatically fires the toggle event in a later task.
+	const open = async (card: ToolCard) => {
+		card.element.open = true;
+		await new Promise((resolve) => setTimeout(resolve, 0));
+	};
 	const fetched = new ToolCard("fetch", { url: "https://args.example/items.json" });
 	fetched.setResult("Downloaded (no HTTP summary).", false, { http: { status: 201, bytes: 1536 } });
 	const httpMeta = metaOf(fetched);
@@ -30,6 +35,7 @@ export async function testToolCards() {
 		kind: "page_inspect", url: "https://example.com/", matched: 3, truncated: true, previewTruncated: true,
 		elements: [{ ref: "e1", tag: "div", visible: true, truncated: false, html: "<div>Full…" }],
 	});
+	await open(inspect);
 	const inspectPreview = metaOf(inspect) === `.item · ${t("tool.inspected", 1, 3)}`
 		&& inspect.element.querySelector(".tv-inspect-item")?.textContent?.includes("<div>Full…")
 		&& inspect.element.querySelector(".tv-note")?.textContent === t("tool.inspectPreview");
@@ -38,6 +44,7 @@ export async function testToolCards() {
 
 	const edit = new ToolCard("edit", { path: "app.ts", edits: [{ oldText: "const a = 1;", newText: "const a = 2;" }] });
 	edit.setResult("Successfully replaced 1 block(s) in app.ts.", false, { diff: "-1 const a = 1;\n+1 const a = 2;" });
+	await open(edit);
 	const hasDiff = Boolean(edit.element.querySelector('.tv-diff-line[data-kind="del"]'))
 		&& Boolean(edit.element.querySelector('.tv-diff-line[data-kind="add"]'))
 		&& !edit.element.querySelector(".tool-panel-content")?.textContent?.includes('"edits"');
@@ -46,10 +53,12 @@ export async function testToolCards() {
 		&& Boolean(edit.element.querySelector(".tool-panel-content")?.textContent?.includes('"edits"'));
 
 	const write = new ToolCard("write", { path: "notes.md", content: "# Hello\nWorld" });
+	await open(write);
 	const writeOmitsJson = !write.element.querySelector(".tool-panel-content")?.textContent?.includes('"content"');
 
 	const press = new ToolCard("page_press", { modifiers: ["Shift"], key: "Escape" });
 	press.setResult(JSON.stringify({ ok: true }), false);
+	await open(press);
 	const pressHeadlessKeycaps = press.element.querySelectorAll(".tv-kbd").length === 2
 		&& !press.element.querySelector(".tool-panel-head")
 		&& press.element.querySelector<HTMLElement>(".tool-panel")?.dataset.headless === "true";
@@ -60,6 +69,7 @@ export async function testToolCards() {
 
 	const rawOnlyResult = new ToolCard("tabs_list", {});
 	rawOnlyResult.setResult("Error: failed", true);
+	await open(rawOnlyResult);
 	const noDuplicateResultLabel = !rawOnlyResult.element.querySelector(".tool-raw-label");
 
 	const codeError = new ToolCard("codemode", { code: "return 1;" });

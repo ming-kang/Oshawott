@@ -7,7 +7,9 @@ const scope = self as unknown as {
 	postMessage(message: FromWorker): void;
 	onmessage: ((event: MessageEvent<ToWorker>) => void) | null;
 };
-const wasm = WebAssembly.compileStreaming(fetch(new URL("quickjs.wasm", scope.location.href)));
+/** Compiles in the Worker only when the host could not hand over its precompiled module. */
+let fallback: Promise<WebAssembly.Module> | undefined;
+const compileFallback = () => fallback ??= WebAssembly.compileStreaming(fetch(new URL("quickjs.wasm", scope.location.href)));
 const pending = new Map<number, (reply: CodemodeRemoteReply) => void>();
 let next = 0;
 
@@ -27,6 +29,6 @@ scope.onmessage = ({ data }: MessageEvent<ToWorker>) => {
 				pending.set(id, resolve);
 				post({ type: "exchange", id, messages });
 			}),
-		{ wasm, maxMemoryLimitBytes: 128 * 1024 * 1024 },
+		{ wasm: data.wasm ?? compileFallback(), maxMemoryLimitBytes: 128 * 1024 * 1024 },
 	).finally(() => post({ type: "done" }));
 };

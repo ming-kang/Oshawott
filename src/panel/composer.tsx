@@ -12,6 +12,7 @@ export const Composer = defineComponent({
 		const { controller } = props;
 		const { composer, store } = controller;
 		const root = shallowRef<HTMLElement>();
+		const composing = shallowRef(false);
 		const working = shallowRef<{ id: number; title?: string }>();
 		const faviconFailed = shallowRef(false);
 		const stop = computed(() => store.busy.value && !composer.hasContent.value);
@@ -22,7 +23,7 @@ export const Composer = defineComponent({
 		watch(store.busy, (busy) => { document.body.dataset.busy = String(busy); }, { immediate: true });
 		watch(() => composer.text, () => void nextTick(() => composer.resize()));
 		watch(() => controller.tab.value?.url, () => { faviconFailed.value = false; });
-		watch([store.busy, store.target], ([busy, target]) => {
+		watch([store.busy, store.target, controller.tab], ([busy, target]) => {
 			const id = busy && target !== null && target !== controller.tab.value?.id ? target : null;
 			if (id === working.value?.id || (id === null && !working.value)) return;
 			working.value = id === null ? undefined : { id };
@@ -94,8 +95,10 @@ export const Composer = defineComponent({
 					<textarea id="prompt" rows={1} placeholder={busy ? t("composer.placeholderBusy") : t("composer.placeholder")}
 						aria-label={t("composer.placeholder")} value={composer.text} ref={composer.prompt}
 						onInput={(event) => composer.editText((event.target as HTMLTextAreaElement).value)}
+						onCompositionstart={() => { composing.value = true; }}
+						onCompositionend={() => { composing.value = false; }}
 						onKeydown={(event) => {
-							if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+							if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229 || composing.value) return;
 							event.preventDefault();
 							void controller.send();
 						}}

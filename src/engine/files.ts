@@ -72,6 +72,8 @@ function bySegments(a: readonly string[], b: readonly string[]): number {
 }
 
 const encoder = new TextEncoder();
+/** Stateless without `stream: true`, so one decoder serves every read. */
+const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 const bytesOf = (content: string | Uint8Array) => (typeof content === "string" ? encoder.encode(content) : content);
 
 function fail<T>(code: FileErrorCode, message: string, path?: string): Result<T, FileError> {
@@ -201,7 +203,7 @@ export class ChatFiles implements ExecutionEnv {
 	async readTextFile(path: string, context: Context): Promise<Result<string, FileError>> {
 		const read = await this.readBinaryFile(path, context);
 		// As Node's `readFile(path, "utf8")`: a byte-order mark stays.
-		return read.ok ? ok(new TextDecoder("utf-8", { ignoreBOM: true }).decode(read.value)) : err(read.error);
+		return read.ok ? ok(utf8.decode(read.value)) : err(read.error);
 	}
 
 	async #lines(path: string, context: Context): Promise<Result<{ lines: string[]; terminated: number }, FileError>> {
@@ -341,10 +343,10 @@ export class ChatFiles implements ExecutionEnv {
 				return fail("invalid", `Directory not empty: ${destination}`, destination);
 			}
 			const moving = from.kind === "directory" ? await tx.below(source) : [];
-			const moved: [string, Entry, Uint8Array | undefined][] = [[destination, from, from.kind === "file" ? await tx.data(source) : undefined]];
-			for (const [path, entry] of moving) {
-				moved.push([destination + path.slice(source.length), entry, entry.kind === "file" ? await tx.data(path) : undefined]);
-			}
+			const movingFiles = [[source, destination, from] as const, ...moving.map(([path, entry]) => [path, destination + path.slice(source.length), entry] as const)];
+			// The reads share this one transaction, so they overlap instead of queueing behind each other.
+			const datas = await Promise.all(movingFiles.map(([path, , entry]) => (entry.kind === "file" ? tx.data(path) : undefined)));
+			const moved: [string, Entry, Uint8Array | undefined][] = movingFiles.map(([, to, entry], index) => [to, entry, datas[index]]);
 			tx.delete(source);
 			for (const [path] of moving) tx.delete(path);
 			for (const [path, entry, data] of moved) tx.put(path, entry, entry.kind === "file" ? (data ?? new Uint8Array()) : undefined);
@@ -403,13 +405,16 @@ export class ChatFiles implements ExecutionEnv {
 				if (!Number.isSafeInteger(maxEntries) || maxEntries <= 0) return fail("invalid", "maxEntries must be a positive integer", target);
 				const stop = aborted<{ entries: FileInfo[]; done: boolean }>(ctx, target);
 				if (stop) return stop;
-				const entries: FileInfo[] = [];
-				while (next < paths.length && entries.length < maxEntries) {
-					const info = await this.fileInfo(paths[next++]!, ctx);
-					if (info.ok) entries.push(info.value);
-					else if (info.error.code !== "not_found") return err(info.error);
-				}
-				return ok({ entries, done: next >= paths.length });
+				// One transaction per page, not per entry: entries vanishing mid-read are simply skipped.
+				return this.#run("readonly", ctx, target, async (tx) => {
+					const entries: FileInfo[] = [];
+					while (next < paths.length && entries.length < maxEntries) {
+						const path = paths[next++]!;
+						const entry = await this.#get(tx, path);
+						if (entry) entries.push(this.#info(path, entry));
+					}
+					return ok({ entries, done: next >= paths.length });
+				});
 			},
 			close: async () => {
 				closed = true;

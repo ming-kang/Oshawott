@@ -1,6 +1,7 @@
 import type { UploadArgs } from "../contracts/page.ts";
 import { LIMITS } from "../tools/page-limits.ts";
 import { type PageToolArgs as Args, WAIT } from "../tools/page-tools.ts";
+import { blobPart } from "../lib/bytes.ts";
 import { clip, squash, take } from "./limits.ts";
 import { atPoint, CAPTIONED, deepMatching, element, HIGHLIGHT_TAG, inputType, INTERACTIVE, isAnchor, isButton, isDisabled, isHtml, isInput, isSelect, isTextArea, lineOf, matching, nameOf, own, peek, roleOf, tagOf, textOf, topRect, visible } from "./tree.ts";
 
@@ -355,7 +356,7 @@ export function upload({ ref: name, files }: UploadArgs) {
 	const win = own(input);
 	const transfer = new win.DataTransfer();
 	const missed = files.filter((file) => !accepts(input, file)).map((file) => file.name);
-	for (const file of files) transfer.items.add(new win.File([new Uint8Array(file.data)], file.name, { type: file.type }));
+	for (const file of files) transfer.items.add(new win.File([blobPart(file.data)], file.name, { type: file.type }));
 	input.files = transfer.files;
 	input.dispatchEvent(new win.Event("input", { bubbles: true, composed: true }));
 	input.dispatchEvent(new win.Event("change", { bubbles: true, composed: true }));

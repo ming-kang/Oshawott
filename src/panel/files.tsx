@@ -1,6 +1,7 @@
+import { prettyJson } from "./json.ts";
 import { computed, defineComponent, onBeforeUnmount, onMounted, shallowRef, watch, type PropType } from "vue";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
-import { formatBytes } from "../lib/bytes.ts";
+import { blobPart, formatBytes } from "../lib/bytes.ts";
 import { Icon, NativeView, useConfirmation } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { previewKind } from "./file-preview.ts";
@@ -28,25 +29,24 @@ const FilePreview = defineComponent({
 	},
 	setup(props) {
 		const state = shallowRef<PreviewState>({ status: "loading" });
+		let disposed = false;
 		let objectUrl: string | undefined;
 		const block = computed(() => state.value.status === "text" ? codeBlock(state.value.text, state.value.language) : undefined);
 		onMounted(() => void (async () => {
 			try {
 				const bytes = await props.source.readFile({ path: props.file.path }, context);
+				if (disposed) return;
 				const kind = previewKind(props.file.path, bytes);
 				if (kind.type === "image") {
-					objectUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: kind.mime }));
+					objectUrl = URL.createObjectURL(new Blob([blobPart(bytes)], { type: kind.mime }));
 					state.value = { status: "image", url: objectUrl };
 				} else if (kind.type === "text") {
 					const truncated = bytes.length > MAX_PREVIEW_BYTES;
 					const text = new TextDecoder().decode(truncated ? bytes.subarray(0, MAX_PREVIEW_BYTES) : bytes);
 					const language = kind.language;
-					try {
-						const parsed = JSON.stringify(JSON.parse(text), null, 2);
-						state.value = { status: "text", text: parsed, language: "json", truncated };
-					} catch {
-						state.value = { status: "text", text, language, truncated };
-					}
+					const parsed = prettyJson(text);
+					if (parsed !== undefined) state.value = { status: "text", text: parsed, language: "json", truncated };
+					else state.value = { status: "text", text, language, truncated };
 				} else {
 					state.value = { status: "binary" };
 				}
@@ -54,7 +54,7 @@ const FilePreview = defineComponent({
 				state.value = { status: "error", message: errorMessage(error) };
 			}
 		})());
-		onBeforeUnmount(() => { if (objectUrl) URL.revokeObjectURL(objectUrl); });
+		onBeforeUnmount(() => { disposed = true; if (objectUrl) URL.revokeObjectURL(objectUrl); });
 		return () => (
 			<div class="file-preview" data-status={state.value.status}>
 				{state.value.status === "loading" && <div class="file-preview-state"><span class="spinner" /></div>}

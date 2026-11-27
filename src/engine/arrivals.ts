@@ -4,10 +4,11 @@ import type { PortLink } from "../link/port-link.ts";
 /** Port events are not buffered, so incoming ports become links immediately and wait here for their consumers. */
 export class Arrivals<K> {
 	#links = new Map<K, PortLink>();
-	#waiters = new Map<K, (link: PortLink) => void>();
+	/** Insertion-ordered: concurrent waits for one key are each handed a port in the order they started. */
+	#waiters = new Map<K, Set<(link: PortLink) => void>>();
 
 	arrive(key: K, link: PortLink) {
-		const waiter = this.#waiters.get(key);
+		const waiter = this.#waiters.get(key)?.values().next().value;
 		if (waiter) return waiter(link);
 		this.#links.get(key)?.close();
 		this.#links.set(key, link);
@@ -18,7 +19,8 @@ export class Arrivals<K> {
 
 	/**
 	 * The port that already arrived for `key`, or the one `summon` makes arrive within `ms`. Arrival, timeout, abort and a
-	 * failed summon all settle through one path, which removes the waiter, the timer and the abort listener.
+	 * failed summon all settle through one path, which removes the waiter, the timer and the abort listener. Concurrent
+	 * obtains queue rather than overwrite each other: every summon arrives its own port for its own waiter.
 	 */
 	obtain(key: K, ms: number, context: Context, summon: () => Promise<unknown>): Promise<PortLink> {
 		const ready = this.#links.get(key);
@@ -34,13 +36,16 @@ export class Arrivals<K> {
 				settled = true;
 				clearTimeout(timer);
 				signal?.removeEventListener("abort", aborted);
-				if (this.#waiters.get(key) === waiter) this.#waiters.delete(key);
+				const waiters = this.#waiters.get(key);
+				if (waiters?.delete(waiter) && waiters.size === 0) this.#waiters.delete(key);
 				finish();
 			};
 			const aborted = () => settle(() => reject(signal?.reason ?? new Error("aborted")));
 			const timer = setTimeout(() => settle(() => reject(new Error(`No port for ${String(key)} within ${ms} ms`))), ms);
 			signal?.addEventListener("abort", aborted, { once: true });
-			this.#waiters.set(key, waiter);
+			const waiters = this.#waiters.get(key) ?? new Set();
+			waiters.add(waiter);
+			this.#waiters.set(key, waiters);
 			Promise.resolve().then(summon).catch((error: unknown) => settle(() => reject(error)));
 		});
 	}

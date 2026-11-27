@@ -1,9 +1,8 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { THINKING_LEVELS, type ModelApi, type ModelConfig, type ProbeModelsResult, type ProviderProfile, type ThinkingLevel } from "../contracts/chat.ts";
+import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, THINKING_LEVELS, type ModelApi, type ModelConfig, type ProbeModelsResult, type ProviderProfile, type ThinkingLevel } from "../contracts/chat.ts";
+import { readBody } from "./files-tools.ts";
 
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-const DEFAULT_CONTEXT_WINDOW = 128_000;
-const DEFAULT_MAX_TOKENS = 16_384;
 const MAX_DISCOVERY_RESPONSE = 4 * 1024 * 1024;
 const DISCOVERY_TIMEOUT_MS = 20_000;
 const MAX_PROBED_MODELS = 2_000;
@@ -232,8 +231,8 @@ export async function probeProviderModels(
 			throw new Error("Model discovery could not reach the provider. Check the URL and extension permission.");
 		}
 		if (!response.ok) return { ok: false, status: response.status };
-		const text = await response.text();
-		if (text.length > MAX_DISCOVERY_RESPONSE) throw new Error("The model discovery response is too large.");
+		const bytes = await readBody(response, MAX_DISCOVERY_RESPONSE);
+		const text = new TextDecoder().decode(bytes);
 		try {
 			return { ok: true, body: JSON.parse(text) };
 		} catch {

@@ -150,14 +150,6 @@ export const NativeView = defineComponent({
 	},
 });
 
-export function Notice({ tone, text, detail, icon = "alert" }: { tone: "error" | "warn" | "info"; text: string; detail?: string; icon?: IconName }) {
-	return (
-		<div class="notice" data-tone={tone} role={tone === "error" ? "alert" : "status"}>
-			<span class="notice-icon"><Icon name={icon} size={16} /></span>
-			<div class="notice-body"><div>{text}</div>{detail && <div class="notice-detail">{detail}</div>}</div>
-		</div>
-	);
-}
 
 export function useConfirmation(timeoutMs = 3000) {
 	const armed = ref(false);
