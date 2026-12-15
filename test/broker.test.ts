@@ -20,6 +20,8 @@ let checkedOrigins: string[][] = [];
 let injectionError: string | undefined;
 let injections = 0;
 let fileSchemeGranted = true;
+let nextTabId = 100;
+let newTabStatus = "loading";
 const fire = (tabId: number, status: string) => {
 	for (const listener of [...listeners]) listener(tabId, { status });
 };
@@ -42,6 +44,11 @@ const fire = (tabId: number, status: string) => {
 		if (!siteGranted && !tabGranted) throw new Error("Missing host permission for the tab");
 	} },
 	tabs: {
+		create: async ({ url }: { url: string }) => {
+			const created = { ...tab(nextTabId++, newTabStatus), url };
+			tabs.set(created.id, created);
+			return { ...created };
+		},
 		get: async (tabId: number) => {
 			const tab = tabs.get(tabId);
 			if (!tab) throw new Error(`No tab ${tabId}`);
@@ -78,6 +85,7 @@ async function client() {
 		siteAccess: (tabId: number, ctx: Context = context) => browser.siteAccess({ tabId }, ctx),
 		attach: (tabId: number) => browser.attach({ tabId }, context),
 		settle: (tabId: number) => browser.settle({ tabId }, context),
+		openTab: (url: string) => browser.openTab({ url }, context),
 		close: async () => {
 			browser.release();
 			await host.close(context);
@@ -251,6 +259,32 @@ test("settle returns quickly when an action starts no load, and when one is alre
 		const elapsed = performance.now() - at;
 		assert.ok(elapsed < 5_000, `settle on a loading tab took ${Math.round(elapsed)}ms`);
 	} finally {
+		await close();
+	}
+});
+
+test("openTab waits for the load it started, and returns at once when that load already finished", async () => {
+	const { openTab, close } = await client();
+	try {
+		const pending = openTab("https://example.com/slow");
+		let done = false;
+		void pending.then(() => { done = true; });
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		assert.equal(done, false);
+		const id = nextTabId - 1;
+		tabs.get(id)!.status = "complete";
+		fire(id, "complete");
+		assert.equal((await pending).tabId, id);
+
+		newTabStatus = "complete";
+		const at = performance.now();
+		const opened = await openTab("https://example.com/fast");
+		assert.equal(opened.url, "https://example.com/fast");
+		assert.ok(performance.now() - at < 2_000, "openTab on a finished load waited for the load timeout");
+		assert.equal(listeners.size, 0);
+		assert.equal(removedListeners.size, 0);
+	} finally {
+		newTabStatus = "loading";
 		await close();
 	}
 });

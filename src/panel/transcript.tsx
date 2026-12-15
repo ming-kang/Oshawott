@@ -10,9 +10,10 @@ import { CopyButton, Icon, Mascot, NativeView } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { describeError, type ErrorDescription } from "./errors.ts";
 import { t } from "./i18n/index.ts";
-import { ToolCard, toolLook } from "./tool-card.ts";
+import { ToolCard } from "./tool-card.ts";
+import { toolLook } from "./tool-views.ts";
 import { hasVisibleAnswer, transcriptItems, transcriptRows, type ErrorNoticeSpec, type TranscriptItem } from "./transcript-model.ts";
-import { download, h, type IconName, toastError } from "./ui.ts";
+import { download, h, type IconName, toastError, useAction } from "./ui.ts";
 
 const FAILURE_LABELS = {
 	no_model: "failure.no_model", model_error: "failure.model_error", interrupted: "failure.interrupted", turn_limit: "failure.turn_limit",
@@ -137,7 +138,7 @@ const UserRow = defineComponent({
 		const editing = shallowRef(false);
 		const draft = shallowRef("");
 		const composing = shallowRef(false);
-		const pending = shallowRef(false);
+		const { pending, run } = useAction();
 		const area = shallowRef<HTMLTextAreaElement>();
 		const resize = () => {
 			const element = area.value;
@@ -152,11 +153,10 @@ const UserRow = defineComponent({
 			resize();
 		});
 		const send = async (attachments: readonly AttachmentRef[]) => {
-			if (pending.value || (!draft.value.trim() && !attachments.length)) return;
-			pending.value = true;
-			try {
+			if (!draft.value.trim() && !attachments.length) return;
+			await run(async () => {
 				if (await props.controller.fork(props.entry.id, draft.value.trim()) !== undefined) editing.value = false;
-			} finally { pending.value = false; }
+			});
 		};
 		return () => {
 			const message = props.entry.model?.[0];
@@ -304,20 +304,16 @@ const HistoryButton = defineComponent({
 		controller: { type: Object as PropType<PanelController>, required: true }, item: { type: Object as PropType<TranscriptItem>, required: true },
 	},
 	setup(props) {
-		const pending = shallowRef(false);
-		const load = async () => {
-			if (pending.value) return;
-			pending.value = true;
+		const { pending, run } = useAction();
+		const load = () => run(async () => {
 			const scroller = props.controller.scroller.value;
 			const height = scroller?.scrollHeight ?? 0;
 			const top = scroller?.scrollTop ?? 0;
-			try {
-				if (props.item.kind === "gap") await props.controller.store.fillGap(props.item.gap);
-				else await props.controller.store.loadEarlier();
-				await nextTick();
-				if (scroller) scroller.scrollTop = top + scroller.scrollHeight - height;
-			} catch (error) { toastError(error); } finally { pending.value = false; }
-		};
+			if (props.item.kind === "gap") await props.controller.store.fillGap(props.item.gap);
+			else await props.controller.store.loadEarlier();
+			await nextTick();
+			if (scroller) scroller.scrollTop = top + scroller.scrollHeight - height;
+		});
 		return () => <button class="btn small transcript-history" type="button" disabled={pending.value} onClick={() => void load()}>
 			{pending.value && <span class="spinner" />}<Icon name="refresh" size={13} />{t("transcript.loadEarlier")}</button>;
 	},

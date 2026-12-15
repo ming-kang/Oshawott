@@ -97,6 +97,7 @@ test("panel send requests missing site access synchronously without waiting, but
 		await panel.workspace.setPreference({ key: "autoTitle", enabled: false }, context);
 		const controller = new PanelController(panel.host);
 		controller.session.attachWorkspace(panel.workspace);
+		await controller.store.attachWorkspace(panel.workspace, async () => {});
 		void controller.start();
 		await starting.promise;
 		for (const empty of ["", " \n\t "]) {

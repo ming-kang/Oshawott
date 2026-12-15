@@ -1,6 +1,6 @@
 import { defineDoc } from "@earendil-works/pi-durable";
 import {
-	DEFAULT_BUSY_MODE, type BusyMode, type ModelRef, PREFERENCE_DEFAULTS, type Preference, type ProviderProfile, type ThinkingLevel,
+	DEFAULT_BUSY_MODE, type BusyMode, type ModelRef, PREFERENCE_DEFAULTS, type Preferences, type ProviderProfile, type ThinkingLevel,
 } from "../contracts/chat.ts";
 
 /** `fallback` follows the first message; `manual` and `auto` are never replaced by a generated title. */
@@ -10,11 +10,10 @@ export type WorkspaceChat = {
 	id: number;
 	title: string;
 	createdAt: number;
-	/** Last user-visible activity: a send, a reset, or a finished run. Absent in older documents: `createdAt`. */
-	updatedAt?: number;
+	/** Last user-visible activity: a send, a reset, or a finished run. */
+	updatedAt: number;
 	fallbackTitle?: string;
-	/** Absent in older documents: an empty title then behaves as `fallback`, any other title as decided. */
-	titleSource?: TitleSource;
+	titleSource: TitleSource;
 	/** Set by the first admitted input, the single opportunity for an automatic title. */
 	titleInitialized?: boolean;
 	/** Idempotence key of the forkChat call that created this chat; a retried call returns this chat instead of forking again. */
@@ -24,32 +23,48 @@ export type WorkspaceChat = {
 export type WorkspaceState = {
 	chats: WorkspaceChat[];
 	defaultModel: ModelRef | null;
-	/** Absent in older documents, whose thinking preference is Off. */
-	defaultThinkingLevel?: ThinkingLevel;
-	/** Absent in older documents, whose delivery preference is Steer. */
-	busyMode?: BusyMode;
-	/** The switches; an older document may lack some, which then have their `PREFERENCE_DEFAULTS` value. */
-	autoTitle?: boolean;
-	autoCompaction?: boolean;
-	autoRetry?: boolean;
-	confirmActions?: boolean;
+	defaultThinkingLevel: ThinkingLevel;
+	busyMode: BusyMode;
+	preferences: Preferences;
 	/** Global native Durable instructions, shared by every chat; absent means the built-in text. */
 	instructions?: string;
 	/** Legacy chat deletion intents, migrated to FileDeletesDoc on startup. */
 	pendingFileDeletes?: number[];
 };
 
+type WorkspaceV1 = Omit<WorkspaceState, "chats" | "defaultThinkingLevel" | "busyMode" | "preferences"> & Partial<Preferences> & {
+	chats: (Omit<WorkspaceChat, "updatedAt" | "titleSource"> & { updatedAt?: number; titleSource?: TitleSource })[];
+	defaultThinkingLevel?: ThinkingLevel;
+	busyMode?: BusyMode;
+};
+
 export const WorkspaceDoc = defineDoc<WorkspaceState>({
 	kind: "oshawott.workspace",
-	version: 1,
+	version: 2,
 	scope: "session",
 	initial: () => ({
-		chats: [], defaultModel: null, defaultThinkingLevel: "off", busyMode: DEFAULT_BUSY_MODE, ...PREFERENCE_DEFAULTS,
+		chats: [], defaultModel: null, defaultThinkingLevel: "off", busyMode: DEFAULT_BUSY_MODE, preferences: { ...PREFERENCE_DEFAULTS },
 	}),
+	// A v1 document lacks what later releases added; an empty title without a source still follows the first message.
+	migrate: (value) => {
+		const { autoTitle, autoCompaction, autoRetry, confirmActions, chats, defaultThinkingLevel, busyMode, ...rest } = value as unknown as WorkspaceV1;
+		return {
+			...rest,
+			chats: chats.map((chat) => ({
+				...chat, updatedAt: chat.updatedAt ?? chat.createdAt, titleSource: chat.titleSource ?? (chat.title ? "manual" : "fallback"),
+			})),
+			defaultThinkingLevel: defaultThinkingLevel ?? "off",
+			busyMode: busyMode ?? DEFAULT_BUSY_MODE,
+			preferences: {
+				autoTitle: autoTitle ?? PREFERENCE_DEFAULTS.autoTitle,
+				autoCompaction: autoCompaction ?? PREFERENCE_DEFAULTS.autoCompaction,
+				autoRetry: autoRetry ?? PREFERENCE_DEFAULTS.autoRetry,
+				confirmActions: confirmActions ?? PREFERENCE_DEFAULTS.confirmActions,
+			},
+		};
+	},
 	checkpointWhen: () => true,
 });
-
-export const preference = (workspace: WorkspaceState | undefined, key: Preference): boolean => workspace?.[key] ?? PREFERENCE_DEFAULTS[key];
 
 /** Custom provider profiles contain no credentials and are restored before Durable resumes model work. */
 export const ProvidersDoc = defineDoc<{ custom: ProviderProfile[] }>({
@@ -78,18 +93,22 @@ export type TargetState = {
 	tabId: number | null;
 	/** The HTTP origin or local document URL the target was bound to; a change re-binds and is noted once. */
 	origin?: string;
-	/** Tabs this chat opened, each with the broker session it was opened under. Absent in older documents. */
-	opened?: { tabId: number; session: string }[];
-	/** The tab group this chat's opened tabs join; absent in older documents and where grouping is unavailable. */
+	/** Tabs this chat opened, each with the broker session it was opened under. */
+	opened: { tabId: number; session: string }[];
+	/** The tab group this chat's opened tabs join; absent where grouping is unavailable. */
 	groupId?: number;
 };
 
 export const TargetDoc = defineDoc<TargetState>({
 	kind: "oshawott.target",
-	version: 1,
+	version: 2,
 	scope: "conversation",
 	history: "latest",
 	fork: "current",
-	initial: () => ({ tabId: null }),
+	initial: () => ({ tabId: null, opened: [] }),
+	migrate: (value) => {
+		const v1 = value as unknown as Omit<TargetState, "opened"> & Partial<Pick<TargetState, "opened">>;
+		return { ...v1, opened: v1.opened ?? [] };
+	},
 	checkpointWhen: () => true,
 });

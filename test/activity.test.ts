@@ -10,7 +10,7 @@ import { BACKGROUND_CONTEXT, type Context } from "../src/lib/chord.ts";
 import { until } from "./support/wait.ts";
 
 /** A Workspace chat id is its conversation id, as the Workspace creates both from one counter. */
-const chat = (id: number): WorkspaceChat => ({ id, title: `Chat ${id}`, createdAt: 0 });
+const chat = (id: number): WorkspaceChat => ({ id, title: `Chat ${id}`, createdAt: 0, updatedAt: 0, titleSource: "manual" });
 const busy: LiveState = { run: { taskId: 1 as TaskId, inputs: [], turns: 1 } };
 const docKey = (token: typeof LiveDoc | typeof InboxDoc, id: number) => `${token === LiveDoc ? "live" : "inbox"}:${id}`;
 

@@ -107,9 +107,9 @@ test("conversation preferences and global instructions survive an Engine restart
 
 	const second = await fixture([], { storage });
 	try {
-		assert.equal(second.workspace.autoTitle.value, true);
-		assert.equal(second.workspace.autoCompaction.value, false);
-		assert.equal(second.workspace.autoRetry.value, false);
+		assert.equal(second.workspace.preferences.value.autoTitle, true);
+		assert.equal(second.workspace.preferences.value.autoCompaction, false);
+		assert.equal(second.workspace.preferences.value.autoRetry, false);
 		assert.equal(second.workspace.instructions.value, "Persistent global instructions");
 		assert.equal(summary(second.workspace, id)?.title, "Persistent title");
 		assert.equal((await second.engine.harness.snapshot(AgentDoc, id as never, context))?.instructions, "Persistent global instructions");
@@ -127,7 +127,7 @@ test("chat metadata and preferences synchronize across panels", async () => {
 		await until(() => other.chats.value.some((chat) => chat.id === id) ? true : undefined, "the second panel's chat");
 		await f.workspace.setPreference({ key: "autoTitle", enabled: true }, context);
 		await other.setInstructions({ instructions: "Instructions from panel two" }, context);
-		await until(() => f.workspace.autoTitle.value && f.workspace.instructions.value === "Instructions from panel two" ? true : undefined, "shared preferences");
+		await until(() => f.workspace.preferences.value.autoTitle && f.workspace.instructions.value === "Instructions from panel two" ? true : undefined, "shared preferences");
 		await other.renameChat({ id, title: "After sync" }, context);
 		await until(() => summary(f.workspace, id)?.title === "After sync" ? true : undefined, "the renamed title in panel one");
 	} finally {
@@ -143,9 +143,9 @@ test("global instructions reach real requests and preferences and manual titles 
 		return fauxAssistantMessage(`Answer ${index + 1}`);
 	}));
 	try {
-		assert.equal(f.workspace.autoTitle.value, false, "automatic titles are opt-in");
-		assert.equal(f.workspace.autoCompaction.value, true);
-		assert.equal(f.workspace.autoRetry.value, true);
+		assert.equal(f.workspace.preferences.value.autoTitle, false, "automatic titles are opt-in");
+		assert.equal(f.workspace.preferences.value.autoCompaction, true);
+		assert.equal(f.workspace.preferences.value.autoRetry, true);
 		await f.workspace.setInstructions({ instructions: "Always mention the otter checklist." }, context);
 		await f.workspace.setPreference({ key: "autoCompaction", enabled: false }, context);
 		await f.workspace.setPreference({ key: "autoRetry", enabled: false }, context);
@@ -163,8 +163,8 @@ test("global instructions reach real requests and preferences and manual titles 
 		const latestSystem = requests[1]!.messages.filter((message) => message.role === "system").at(-1);
 		assert.match(latestSystem?.sections?.instructions ?? "", /You are Oshawott/);
 		assert.doesNotMatch(latestSystem?.sections?.instructions ?? "", /Always mention the otter checklist/);
-		assert.equal(f.workspace.autoCompaction.value, false);
-		assert.equal(f.workspace.autoRetry.value, false);
+		assert.equal(f.workspace.preferences.value.autoCompaction, false);
+		assert.equal(f.workspace.preferences.value.autoRetry, false);
 
 		await f.workspace.renameChat({ id, title: "A manual title" }, context);
 		await until(() => summary(f.workspace, id)?.title === "A manual title" ? true : undefined, "the manual rename");

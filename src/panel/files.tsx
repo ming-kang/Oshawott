@@ -8,7 +8,7 @@ import { previewKind } from "./file-preview.ts";
 import type { ChatRef } from "./session.ts";
 import { language, t } from "./i18n/index.ts";
 import { codeBlock } from "./tool-highlight.ts";
-import { download, errorMessage, toast, toastError } from "./ui.ts";
+import { download, errorMessage, toast, useAction } from "./ui.ts";
 
 const context = BACKGROUND_CONTEXT;
 let dateFormat: Intl.DateTimeFormat | undefined;
@@ -84,19 +84,15 @@ const FileRow = defineComponent({
 		onToggle: { type: Function as PropType<() => void>, required: true },
 	},
 	setup(props) {
-		const downloading = shallowRef(false);
-		const removing = shallowRef(false);
+		const { pending: downloading, run: runDownload } = useAction();
+		const { pending: removing, run: runRemove } = useAction();
 		const confirmation = useConfirmation();
 		const formatDate = dateFormat ??= new Intl.DateTimeFormat(language(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-		const save = async () => {
-			if (downloading.value) return;
-			downloading.value = true;
-			try {
-				const bytes = await props.source.readFile({ path: props.file.path }, context);
-				download(bytes, props.file.path.split("/").at(-1) || "download");
-				toast(t("files.downloadStarted"));
-			} catch (error) { toastError(error); } finally { downloading.value = false; }
-		};
+		const save = () => runDownload(async () => {
+			const bytes = await props.source.readFile({ path: props.file.path }, context);
+			download(bytes, props.file.path.split("/").at(-1) || "download");
+			toast(t("files.downloadStarted"));
+		});
 		const insert = () => {
 			props.controller.overlays.close(false);
 			props.controller.composer.insertText(`/workspace/${props.file.path}`);
@@ -104,13 +100,12 @@ const FileRow = defineComponent({
 		const remove = async () => {
 			if (removing.value) return;
 			if (!confirmation.armed.value) return confirmation.arm();
-			removing.value = true;
-			confirmation.reset();
-			try {
+			await runRemove(async () => {
+				confirmation.reset();
 				await props.source.removeFile({ path: props.file.path }, context);
 				toast(t("files.removed", props.file.path));
 				await props.refresh();
-			} catch (error) { toastError(error); } finally { removing.value = false; }
+			});
 		};
 		return () => (
 			<div class="file-row" role="listitem" data-path={props.file.path}>

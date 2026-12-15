@@ -18,7 +18,7 @@ import { IndexedDbModelsStore } from "./models-store.ts";
 import { type Engine, startEngine } from "./engine.ts";
 import { ChatFiles } from "./files.ts";
 import { IndexedDbFileBackend } from "./files-idb.ts";
-import { callPage, using } from "./tools.ts";
+import { using, withPage } from "./tools.ts";
 
 const ATTACH_TIMEOUT_MS = 10_000;
 
@@ -108,7 +108,8 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 				if (tool === "upload")
 					for (const file of (args as { files: { data: unknown }[] }).files)
 						file.data = file.data instanceof Uint8Array ? file.data : new Uint8Array(Array.isArray(file.data) ? file.data : Object.values(file.data as object));
-				return callPage(started.host, tabId, tool, args, context);
+				return withPage(started.host, tabId, context, (page) =>
+					(page[tool] as unknown as (args: unknown, context: Context) => Promise<unknown>).call(page, args, context));
 			},
 		};
 	}

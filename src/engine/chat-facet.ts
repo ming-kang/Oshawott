@@ -9,12 +9,14 @@ import {
 	attachmentPaths, inputForSend, inputForUpdate, type QueuedInput,
 	requireContentVision, rollbackAttachments, safeAttachmentPath, storeAttachments,
 } from "./attachments.ts";
+import { admitInput } from "./admission.ts";
 import { ApprovalsDoc, decideApproval } from "./approvals.ts";
-import { preference, TargetDoc, WorkspaceDoc } from "./docs.ts";
+import { TargetDoc, WorkspaceDoc } from "./docs.ts";
 import { type FacetServices, forbidden, gone } from "./facet-services.ts";
 import { ChatFiles, resolvePath, WORKSPACE } from "./files.ts";
 import { completeAttachmentDeletes, intendAttachmentDeletes } from "./files-lifecycle.ts";
-import { titleOf } from "./titles.ts";
+import { retarget } from "./target.ts";
+import { noteFirstInput, titleOf } from "./titles.ts";
 
 /**
  * Withdraws the queued inputs (only the input `only`, when given) as `abortSubmission` does, recording their files for
@@ -40,7 +42,7 @@ async function withdrawInputs(target: Conversation, chatId: number, ctx: Context
 }
 
 export function serveChat(host: FacetHost<Principal>, services: FacetServices) {
-	const { harness, admin } = services;
+	const { harness, providers } = services;
 	/** Deletion completes after the commit that recorded it; a failure leaves the intent for the next Engine. */
 	host.serve(Chat, ({ id }, principal, self) => {
 		if (principal.kind !== "panel") forbidden();
@@ -86,37 +88,19 @@ export function serveChat(host: FacetHost<Principal>, services: FacetServices) {
 				try {
 					const input = inputForSend(text, prepared);
 					const submissionId = await target.commit(async (tx) => {
-						// Check on the admission line too: another panel may remove this chat, or admit this request, meanwhile.
-						const existing = await tx.submissionByRequest(target.id, requestId);
-						if (existing) return existing.id;
-						const workspace = await tx.doc(WorkspaceDoc);
-						const summary = workspace.chats.find((chat) => chat.id === id);
-						if (!summary) throw gone(id);
-						const agent = await tx.doc(AgentDoc, target.id);
-						requireContentVision(services.models, agent.model ?? workspace.defaultModel, input.content);
-						const submitted = await target.admit(tx, { type: "input", ...input, requestId, ...(whenBusy ? { whenBusy } : {}) });
+						const admission = await admitInput(services, tx, target, id, {
+							type: "input", ...input, requestId, ...(whenBusy ? { whenBusy } : {}),
+						}, requestId);
+						if (!admission.admitted) return admission.submissionId;
 						admitted = true;
 						if (tabId !== undefined) {
 							// A new user message re-binds the tab: the next tool call binds its current origin.
-							const doc = await tx.doc(TargetDoc, target.id);
-							doc.tabId = tabId;
-							doc.origin = undefined;
+							retarget(await tx.doc(TargetDoc, target.id), tabId, undefined);
 						}
-						summary.updatedAt = services.now();
-						const fallback = titleOf(text || prepared.map((item) => item.name).join(", "));
-						if (!summary.fallbackTitle && fallback) summary.fallbackTitle = fallback;
-						// Older documents have no source: an empty title still follows the first message.
-						const source = summary.titleSource ?? (summary.title ? undefined : "fallback");
-						if (!summary.title) {
-							summary.title = summary.fallbackTitle ?? fallback;
-							if (source) summary.titleSource = source;
-						}
-						// The first input is the only title opportunity; it is stored, so a restart or retry never repeats it.
-						if (!summary.titleInitialized) {
-							summary.titleInitialized = true;
-							if (preference(workspace, "autoTitle") && source === "fallback" && summary.title) titleFallback = summary.title;
-						}
-						return submitted;
+						titleFallback = noteFirstInput(
+							admission.summary, titleOf(text || prepared.map((item) => item.name).join(", ")), admission.workspace.preferences.autoTitle,
+						);
+						return admission.submissionId;
 					}, ctx);
 					if (titleFallback !== undefined) services.titles.schedule(id, submissionId, titleFallback);
 					return submissionId;
@@ -147,7 +131,7 @@ export function serveChat(host: FacetHost<Principal>, services: FacetServices) {
 						if (text !== undefined || prepared.length || removed.size) {
 							const next = inputForUpdate(item as QueuedInput, text, prepared, removed);
 							const agent = await tx.doc(AgentDoc, target.id);
-							requireContentVision(services.models, agent.model ?? (await tx.doc(WorkspaceDoc)).defaultModel, next.content);
+							requireContentVision(services.models, agent.model, next.content);
 							item.content = next.content as typeof item.content;
 							if (next.entry) item.entry = next.entry as typeof item.entry;
 							else delete item.entry;
@@ -174,11 +158,11 @@ export function serveChat(host: FacetHost<Principal>, services: FacetServices) {
 			}),
 			continueQueued: lockedCall(async (ctx) => {
 				const target = await conversation(ctx);
-				const [inbox, agent, workspace] = await Promise.all([
-					harness.snapshot(InboxDoc, conversationId, ctx), harness.snapshot(AgentDoc, conversationId, ctx), harness.snapshot(WorkspaceDoc, ctx),
+				const [inbox, agent] = await Promise.all([
+					harness.snapshot(InboxDoc, conversationId, ctx), harness.snapshot(AgentDoc, conversationId, ctx),
 				]);
 				for (const item of inbox?.items ?? []) {
-					if (item.mode !== "write") requireContentVision(services.models, agent?.model ?? workspace?.defaultModel, item.content);
+					if (item.mode !== "write") requireContentVision(services.models, agent?.model, item.content);
 				}
 				const submission = await target.submit({ type: "continue" }, ctx);
 				return submission.id;
@@ -208,11 +192,11 @@ export function serveChat(host: FacetHost<Principal>, services: FacetServices) {
 				await completeDeletes(ctx);
 				return null;
 			}),
-			configure: locked((input, ctx) => admin.serialize(async () => {
+			configure: locked((input, ctx) => providers.serialize(async () => {
 				const target = await conversation(ctx);
 				await target.commit(async (tx) => {
 					const agent = await tx.doc(AgentDoc, target.id);
-					const configuration = admin.configuration(input, agent.thinkingLevel ?? "off");
+					const configuration = providers.configuration(input, agent.thinkingLevel ?? "off");
 					const inbox = await tx.doc(InboxDoc, target.id);
 					for (const item of inbox.items) {
 						if (item.mode !== "write") requireContentVision(services.models, configuration.model, item.content);

@@ -5,7 +5,7 @@ import { t } from "./i18n/index.ts";
 import { compactTokens, configuredProviders, sameModel } from "./models.ts";
 import type { PanelController } from "./controller.ts";
 import { Icon, useConfirmation } from "./components.tsx";
-import { toast, toastError } from "./ui.ts";
+import { toast, toastError, useAction } from "./ui.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -42,7 +42,7 @@ export const ModelMenu = defineComponent({
 		}, { immediate: true });
 		onMounted(() => search.value?.focus());
 		const pick = async (model: ModelRef) => {
-			await props.controller.session.configure({ model, thinkingLevel: props.controller.session.thinkingFor(model) });
+			await props.controller.session.configure({ model, thinkingLevel: props.controller.store.thinkingFor(model) });
 			props.controller.overlays.closeIf("model");
 		};
 		return () => (
@@ -136,7 +136,7 @@ export const ChatActionsMenu = defineComponent({
 	setup(props) {
 		const reset = useConfirmation();
 		const remove = useConfirmation();
-		const pending = shallowRef(false);
+		const { pending, run: perform } = useAction();
 		const menu = shallowRef<HTMLElement>();
 		onMounted(() => {
 			(menu.value?.querySelector<HTMLElement>(props.focus ? `[data-action="${props.focus}"]` : ".menu-item"))?.focus({ preventScroll: true });
@@ -145,20 +145,18 @@ export const ChatActionsMenu = defineComponent({
 			const confirmation = action === "reset" ? reset : remove;
 			if (pending.value) return;
 			if (!confirmation.armed.value) return confirmation.arm();
-			pending.value = true;
-			confirmation.reset();
-			try {
+			await perform(async () => {
+				confirmation.reset();
 				if (action === "reset") {
 					await props.controller.session.with(props.summary.id, (target) => target.reset(context));
 					toast(t("chat.resetDone"));
 				} else {
-					const source = props.controller.workspace;
-					if (!source) throw new Error("The workspace is not ready.");
+					const source = props.controller.requireWorkspace();
 					await source.deleteChat({ id: props.summary.id }, context);
 					if (props.current) props.controller.selectChat(undefined);
 				}
 				props.controller.overlays.close();
-			} catch (error) { toastError(error); } finally { pending.value = false; }
+			});
 		};
 		const item = (action: "reset" | "remove", label: string, confirmLabel: string, title?: string) => {
 			const confirmation = action === "reset" ? reset : remove;

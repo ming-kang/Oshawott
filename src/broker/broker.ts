@@ -8,7 +8,6 @@ export const WAKE_ALARM = "oshawott:wake";
 /** While a run is active, a recovery alarm this far ahead (Chromium's minimum alarm delay is 30 s). */
 const HEARTBEAT_MS = 60_000;
 
-const DONE = Symbol("loaded");
 /** How long a navigation may take before the tools get the tab as it is. */
 const LOAD_TIMEOUT_MS = 15_000;
 /** How long after an action a navigation it caused may still begin loading. */
@@ -37,29 +36,49 @@ function tabOf(tab: TabInfo): Tab {
 
 const tabsOf = (tabs: readonly TabInfo[]) => tabs.map(tabOf);
 
-/** Runs a navigation and waits for the tab's next finished load, so the next tool reads the new page, not the old one. */
-async function loaded(tabId: number, navigate: () => Promise<unknown>, started = false): Promise<Tab> {
+interface LoadWait {
+	/** The navigation to wait for, run once the listeners are attached. */
+	trigger?: () => Promise<unknown>;
+	/** The tab is already known to be loading, so its next `complete` counts. */
+	loading?: boolean;
+	/** Watch an action's side effects instead of a navigation: give up after this long without a load, count any `complete`, and let a closing tab end the wait. */
+	settleMs?: number;
+}
+
+/** Waits for the tab's load, then returns the tab, so the next tool reads the new page, not the old one. */
+async function waitForLoad(tabId: number, { trigger, loading = false, settleMs }: LoadWait = {}): Promise<Tab> {
+	const watching = settleMs !== undefined;
 	let listener: Parameters<typeof ext.tabs.onUpdated.addListener>[0] | undefined;
 	let removed: Parameters<typeof ext.tabs.onRemoved.addListener>[0] | undefined;
-	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timers: ReturnType<typeof setTimeout>[] = [];
 	try {
 		await new Promise<void>((resolve, reject) => {
-			let loading = started;
+			let started = loading;
 			listener = (id, change) => {
 				if (id !== tabId) return;
-				if (change.status === "loading") loading = true;
-				else if (change.status === "complete" && loading) resolve();
+				if (change.status === "loading") started = true;
+				else if (change.status === "complete" && (started || watching)) resolve();
 			};
 			removed = (id) => {
-				if (id === tabId) reject(new Error(`Tab ${tabId} was closed while loading.`));
+				if (id !== tabId) return;
+				if (watching) resolve();
+				else reject(new Error(`Tab ${tabId} was closed while loading.`));
 			};
 			ext.tabs.onUpdated.addListener(listener);
 			ext.tabs.onRemoved.addListener(removed);
-			timer = setTimeout(resolve, LOAD_TIMEOUT_MS);
-			navigate().catch(reject);
+			timers.push(setTimeout(resolve, LOAD_TIMEOUT_MS));
+			if (watching) timers.push(setTimeout(() => { if (!started) resolve(); }, settleMs));
+			if (trigger) trigger().catch(reject);
+			else {
+				// Read after listening, so a load that finished (or began) before the listener was there is still seen.
+				ext.tabs.get(tabId).then((tab) => {
+					if (tab.status === "loading") started = true;
+					else if (tab.status === "complete" && started) resolve();
+				}, reject);
+			}
 		});
 	} finally {
-		clearTimeout(timer);
+		for (const timer of timers) clearTimeout(timer);
 		if (listener) ext.tabs.onUpdated.removeListener(listener);
 		if (removed) ext.tabs.onRemoved.removeListener(removed);
 	}
@@ -87,49 +106,6 @@ async function groupTab(tabId: number, group: number | null | undefined, windowI
 	} catch {
 		return undefined;
 	}
-}
-
-/**
- * The tab after an action: waits briefly for a load the action may have started, then for its completion.
- * One listener through both waits, so a `complete` can never slip into the gap between them.
- */
-async function settleTab(tabId: number): Promise<Tab> {
-	let listener: Parameters<typeof ext.tabs.onUpdated.addListener>[0] | undefined;
-	let removed: Parameters<typeof ext.tabs.onRemoved.addListener>[0] | undefined;
-	let settleTimer: ReturnType<typeof setTimeout> | undefined;
-	let loadTimer: ReturnType<typeof setTimeout> | undefined;
-	try {
-		await new Promise<void>((resolve, reject) => {
-			let loading = false;
-			listener = (id, change) => {
-				if (id !== tabId) return;
-				if (change.status === "loading") loading = true;
-				// A finished load always settles the tab, whether we saw it start or not.
-				else if (change.status === "complete") resolve();
-			};
-			removed = (id) => {
-				if (id === tabId) resolve();
-			};
-			ext.tabs.onUpdated.addListener(listener);
-			ext.tabs.onRemoved.addListener(removed);
-			settleTimer = setTimeout(() => {
-				if (!loading) resolve();
-			}, SETTLE_WINDOW_MS);
-			loadTimer = setTimeout(resolve, LOAD_TIMEOUT_MS);
-			ext.tabs.get(tabId).then(
-				(tab) => {
-					if (tab.status === "loading") loading = true;
-				},
-				reject,
-			);
-		});
-	} finally {
-		clearTimeout(settleTimer);
-		clearTimeout(loadTimer);
-		if (listener) ext.tabs.onUpdated.removeListener(listener);
-		if (removed) ext.tabs.onRemoved.removeListener(removed);
-	}
-	return tabOf(await ext.tabs.get(tabId));
 }
 
 function missingSiteAccess(error: unknown): boolean {
@@ -255,26 +231,22 @@ export async function startBroker(context: Context): Promise<Host<Principal>> {
 							openTab: async ({ url, active, group }) => {
 								const tab = await ext.tabs.create({ url, active: active ?? true });
 								const groupId = await groupTab(tab.id!, group, tab.windowId);
-								// Already loading: wait for that load, unless it finished before the listener was there.
-								const opened = await loaded(tab.id!, async () => {
-									if ((await ext.tabs.get(tab.id!)).status === "complete") throw DONE;
-								}, true).catch(async (error) => {
-									if (error !== DONE) throw error;
-									return tabOf(await ext.tabs.get(tab.id!));
-								});
+								const opened = await waitForLoad(tab.id!, { loading: true });
 								return { ...opened, ...(groupId === undefined ? {} : { groupId }) };
 							},
 							navigateTab: ({ tabId, url, history }) =>
-								loaded(tabId, () => history === "back" ? ext.tabs.goBack(tabId)
-									: history === "forward" ? ext.tabs.goForward(tabId)
-										: history === "reload" ? ext.tabs.reload(tabId)
-											: ext.tabs.update(tabId, { url: url! })),
+								waitForLoad(tabId, {
+									trigger: () => history === "back" ? ext.tabs.goBack(tabId)
+										: history === "forward" ? ext.tabs.goForward(tabId)
+											: history === "reload" ? ext.tabs.reload(tabId)
+												: ext.tabs.update(tabId, { url: url! }),
+								}),
 							activateTab: async ({ tabId }) => tabOf(await ext.tabs.update(tabId, { active: true })),
 							closeTab: async ({ tabId }) => {
 								await ext.tabs.remove(tabId);
 								return null;
 							},
-							settle: async ({ tabId }) => settleTab(tabId),
+							settle: ({ tabId }) => waitForLoad(tabId, { settleMs: SETTLE_WINDOW_MS }),
 							capture: async ({ tabId }) => {
 								const tab = await ext.tabs.get(tabId);
 								if (!tab.active || tab.windowId === undefined) {

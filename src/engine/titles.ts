@@ -1,8 +1,7 @@
 import type { MutableModels } from "@earendil-works/pi-ai";
 import { AgentDoc, type ConversationId, type Harness, ProviderDoc, type SubmissionId } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
-import { preference, WorkspaceDoc, type WorkspaceState } from "./docs.ts";
-import type { ProviderManager } from "./providers.ts";
+import { WorkspaceDoc, type WorkspaceChat, type WorkspaceState } from "./docs.ts";
 
 export const TITLE_TIMEOUT_MS = 15_000;
 const TITLE_MAX_TOKENS = 64;
@@ -16,6 +15,19 @@ export function titleOf(text: string): string {
 	return chars.length > 48 ? `${chars.slice(0, 47).join("")}…` : line;
 }
 
+/**
+ * Titles a chat from its input and returns the title to replace by an automatic one, when this is the first input and the
+ * title is still the fallback.
+ */
+export function noteFirstInput(summary: WorkspaceChat, fallback: string, autoTitle: boolean): string | undefined {
+	if (!summary.fallbackTitle && fallback) summary.fallbackTitle = fallback;
+	if (!summary.title) summary.title = summary.fallbackTitle ?? fallback;
+	// The first input is the only title opportunity; it is stored, so a restart or retry never repeats it.
+	if (summary.titleInitialized) return undefined;
+	summary.titleInitialized = true;
+	return autoTitle && summary.titleSource === "fallback" && summary.title ? summary.title : undefined;
+}
+
 function generatedTitle(text: string): string {
 	const cleaned = text.trim().replace(/^(?:title|标题)\s*[:：]\s*/i, "").replace(/^["'“‘]+|["'”’]+$/g, "");
 	return titleOf(cleaned);
@@ -24,7 +36,6 @@ function generatedTitle(text: string): string {
 interface TitleOptions {
 	readonly harness: Harness;
 	readonly models: MutableModels;
-	readonly providers: ProviderManager;
 	readonly timeoutMs?: number;
 }
 
@@ -79,8 +90,8 @@ export class ChatTitles {
 		// No title for a failed or interrupted first answer.
 		const answer = view.entries.find((entry) => entry.id === settled.answer);
 		if (answer?.model?.find((message) => message.role === "assistant")?.stopReason !== "stop") return;
-		const ref = agent?.model ?? workspace?.defaultModel;
-		const model = ref ? this.#options.providers.model(ref) : undefined;
+		const ref = agent?.model;
+		const model = ref ? this.#options.models.getModel(ref.provider, ref.modelId) : undefined;
 		if (!model || this.#closed) return;
 
 		const controller = new AbortController();
@@ -115,5 +126,5 @@ export class ChatTitles {
 /** Only a still-enabled preference and an untouched fallback title may be replaced. */
 function replaceable(workspace: WorkspaceState | undefined, chatId: number, fallback: string) {
 	const summary = workspace?.chats.find((chat) => chat.id === chatId);
-	return preference(workspace, "autoTitle") && summary?.titleSource === "fallback" && summary.title === fallback;
+	return workspace?.preferences.autoTitle === true && summary?.titleSource === "fallback" && summary.title === fallback;
 }

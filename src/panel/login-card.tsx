@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { Icon } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { t } from "./i18n/index.ts";
-import { copyText, toast, toastError } from "./ui.ts";
+import { copyText, toast, toastError, useAction } from "./ui.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -16,7 +16,7 @@ export const LoginCard = defineComponent({
 		onSignedIn: { type: Function as PropType<() => void>, required: true },
 	},
 	setup(props) {
-		const busy = shallowRef(false);
+		const { pending: busy, run } = useAction();
 		const answering = shallowRef(false);
 		const seen = new Set<string>();
 		const session = computed(() => props.provider && props.controller.store.logins.value.find((login) => login.provider === props.provider!.id));
@@ -29,22 +29,13 @@ export const LoginCard = defineComponent({
 				props.onSignedIn();
 			}
 		}, { immediate: true });
-		const run = async (work: () => Promise<void>) => {
-			if (busy.value) return;
-			busy.value = true;
-			try { await work(); } catch (error) { toastError(error); } finally { busy.value = false; }
-		};
 		const start = (provider: ProviderSummary) => {
 			void run(async () => {
-				const source = props.controller.workspace;
-				if (!source) throw new Error(t("reconnecting"));
-				await source.startLogin({ provider: provider.id }, context);
+				await props.controller.requireWorkspace().startLogin({ provider: provider.id }, context);
 			});
 		};
 		const signOut = (provider: ProviderSummary) => void run(async () => {
-			const source = props.controller.workspace;
-			if (!source) throw new Error(t("reconnecting"));
-			await source.removeCredential({ provider: provider.id }, context);
+			await props.controller.requireWorkspace().removeCredential({ provider: provider.id }, context);
 			toast(t("login.signedOut"));
 		});
 		const pending = (current: LoginView) => (

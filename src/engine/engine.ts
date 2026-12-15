@@ -2,18 +2,17 @@ import type { CredentialStore, ModelsStore, MutableModels } from "@earendil-work
 import { FileError } from "@earendil-works/pi-durable/env";
 import { createRegistry, type Extension, Harness, type Storage, type Wake } from "@earendil-works/pi-durable";
 import { Browser } from "../contracts/browser.ts";
-import { PANEL_LINK_LIMITS } from "../contracts/chat.ts";
+import { PANEL_LINK_LIMITS, PREFERENCE_DEFAULTS } from "../contracts/chat.ts";
 import { BrokerHost, EngineHost, type Principal, TabHost } from "../contracts/hosts.ts";
 import { PAGE_LINK_LIMITS } from "../contracts/page.ts";
 import { type Context, createHost, type Host, type HostError, type Link } from "../lib/chord.ts";
 import { ConversationActivity } from "./activity.ts";
-import { preference, ProvidersDoc, WorkspaceDoc, type WorkspaceState } from "./docs.ts";
+import { ProvidersDoc, WorkspaceDoc, type WorkspaceState } from "./docs.ts";
 import { panelFacet } from "./facet.ts";
 import { writeInstructions } from "./instructions.ts";
 import { LoginSessions, type OAuthSetups } from "./oauth.ts";
 import { ChatTitles, TITLE_TIMEOUT_MS } from "./titles.ts";
-import { ProviderAdmin } from "./provider-admin.ts";
-import { ProviderManager } from "./providers.ts";
+import { Providers } from "./providers.ts";
 import { ChatFiles, type FileBackend, resolvePath, WORKSPACE } from "./files.ts";
 import { resumeFileDeletes } from "./files-lifecycle.ts";
 import { filesExtension } from "./files-tools.ts";
@@ -49,10 +48,9 @@ export interface Engine {
 export async function startEngine(options: EngineOptions, context: Context): Promise<Engine> {
 	const onError = options.onError ?? ((error: unknown) => console.error("[oshawott engine]", error));
 	const now = options.now ?? Date.now;
-	const providers = new ProviderManager({ models: options.models, modelsStore: options.modelsStore, oauth: options.oauth });
 	const logins = new LoginSessions({ models: options.models, setups: options.oauth, now, timeoutMs: options.loginTimeoutMs });
 	/** Observed before scheduling starts; until then the preferences' defaults only cover the open itself. */
-	let workspace: WorkspaceState | undefined;
+	let preferences = PREFERENCE_DEFAULTS;
 
 	const host = createHost<Principal>({ address: EngineHost(), principal: { kind: "engine" }, onError });
 	host.route(
@@ -77,7 +75,7 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 	);
 
 	const registry = createRegistry();
-	const confirming = () => preference(workspace, "confirmActions");
+	const confirming = () => preferences.confirmActions;
 	registry.install(browserExtension({ host, confirmActions: confirming, models: options.models }));
 	registry.install(filesExtension({ fetch: options.fetch ?? ((input, init) => fetch(input, init)), confirmActions: confirming }));
 	for (const extension of options.extensions ?? []) registry.install(extension);
@@ -112,8 +110,8 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 			models: options.models,
 			registry,
 			settings: () => ({
-				retry: { enabled: preference(workspace, "autoRetry") },
-				compaction: { enabled: preference(workspace, "autoCompaction") },
+				retry: { enabled: preferences.autoRetry },
+				compaction: { enabled: preferences.autoCompaction },
 				afterFailedRun: "keep",
 			}),
 			// Authorize against the current workspace, not a task's possibly older phase snapshot. Old tool handles
@@ -143,6 +141,9 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 	}, context);
 	// Older workspaces gain the built-in global instructions; later edits update every chat in the same transaction.
 	await harness.commit((tx) => writeInstructions(tx), context);
+	const providers = new Providers({
+		harness, models: options.models, credentials: options.credentials, modelsStore: options.modelsStore, logins, fetch: options.fetch, onError,
+	});
 	const storedProviders = await harness.snapshot(ProvidersDoc, context);
 	await providers.restore(storedProviders?.custom ?? []);
 
@@ -151,7 +152,7 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 	const activity = new ConversationActivity({ harness, now, onError });
 	await activity.start(context);
 	const acceptWorkspace = (value: WorkspaceState | undefined, ctx: Context) => {
-		workspace = value;
+		preferences = value?.preferences ?? PREFERENCE_DEFAULTS;
 		activity.setChats(value?.chats ?? [], ctx);
 	};
 	let workspaceRevision = 0;
@@ -167,9 +168,8 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 	}, context);
 	if (!workspaceObservation) throw new Error("The workspace document is unavailable.");
 	if (workspaceRevision === 0) acceptWorkspace(workspaceObservation.value, context);
-	const titles = new ChatTitles({ harness, models: options.models, providers, timeoutMs: options.titleTimeoutMs ?? TITLE_TIMEOUT_MS });
+	const titles = new ChatTitles({ harness, models: options.models, timeoutMs: options.titleTimeoutMs ?? TITLE_TIMEOUT_MS });
 	await resumeFileDeletes(harness, options.files, context, onError);
-	const admin = new ProviderAdmin({ harness, models: options.models, credentials: options.credentials, providers, logins, fetch: options.fetch, onError });
 	// A finished sign-in changes the provider's auth, and the account decides which models it may use.
 	const signedIn = new Set<string>();
 	const loginObservation = await logins.observe({
@@ -178,7 +178,7 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 			for (const item of call.value.items) {
 				if (item.status !== "done" || signedIn.has(item.id)) continue;
 				signedIn.add(item.id);
-				void admin.refresh(item.provider).catch(onError);
+				void providers.refresh(item.provider).catch(onError);
 			}
 		},
 		end: () => {},
@@ -188,7 +188,7 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 			{
 				name: "oshawott.panel",
 				facet: panelFacet({
-					harness, models: options.models, credentials: options.credentials, providers, admin, logins,
+					harness, models: options.models, credentials: options.credentials, providers, logins,
 					files: options.files, now, activity, titles, onError,
 				}),
 			},

@@ -1,3 +1,4 @@
+import { shallowRef } from "vue";
 import { blobPart } from "../lib/bytes.ts";
 import { t } from "./i18n/index.ts";
 
@@ -126,6 +127,17 @@ export const errorMessage = (error: unknown) => String((error as Error)?.message
 
 export function toastError(error: unknown) {
 	toast(errorMessage(error), "error");
+}
+
+/** One action at a time: a call made while one is pending is ignored, and a failure is shown as an error toast. */
+export function useAction() {
+	const pending = shallowRef(false);
+	const run = async (work: () => Promise<unknown>) => {
+		if (pending.value) return;
+		pending.value = true;
+		try { await work(); } catch (error) { toastError(error); } finally { pending.value = false; }
+	};
+	return { pending, run };
 }
 
 export function download(bytes: Uint8Array, name: string, type = "application/octet-stream") {

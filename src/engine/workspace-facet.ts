@@ -1,13 +1,13 @@
 import { AgentDoc, configure, type Conversation, type ConversationId, type ConversationInit, type EntryId, type Harness } from "@earendil-works/pi-durable";
-import { DEFAULT_BUSY_MODE, Workspace } from "../contracts/chat.ts";
+import { Workspace } from "../contracts/chat.ts";
 import type { Principal } from "../contracts/hosts.ts";
 import { USER_ENTRY, userInput } from "../lib/attachments.ts";
 import { ChordError, type Context, type FacetHost } from "../lib/chord.ts";
+import { admitInput } from "./admission.ts";
 import { inputForUpdate, requireContentVision } from "./attachments.ts";
-import { preference, WorkspaceDoc } from "./docs.ts";
+import { WorkspaceDoc } from "./docs.ts";
 import { type FacetServices, forbidden, gone } from "./facet-services.ts";
-import { type Entry as FileEntry, WORKSPACE } from "./files.ts";
-import { deleteChatFiles } from "./files-lifecycle.ts";
+import { copyChatFiles, deleteChatFiles } from "./files-lifecycle.ts";
 import { currentInstructions, writeInstructions } from "./instructions.ts";
 import { titleOf } from "./titles.ts";
 
@@ -26,7 +26,7 @@ async function firstFallbackTitle(harness: Harness, id: number, ctx: Context): P
 }
 
 export function serveWorkspace(host: FacetHost<Principal>, services: FacetServices) {
-	const { harness, admin } = services;
+	const { harness, providers } = services;
 	const invalid = (message: string): never => {
 		throw new ChordError({ code: "invalid", reason: "args", message });
 	};
@@ -35,23 +35,20 @@ export function serveWorkspace(host: FacetHost<Principal>, services: FacetServic
 		if (principal.kind !== "panel") forbidden();
 		const workspace = self.follow((observer, ctx) => harness.observeDoc(WorkspaceDoc, observer, ctx));
 		const activity = self.follow((observer) => services.activity.observe(observer));
-		const providers = self.follow((observer) => services.providers.observe(observer));
+		const providerList = self.follow((observer) => providers.observe(observer));
 		const logins = self.follow((observer) => services.logins.observe(observer));
-		self.onLive(() => void admin.discoverMissing().catch(services.onError));
+		self.onLive(() => void providers.discoverMissing().catch(services.onError));
 		return {
 			chats: self.derive([workspace, activity], ([value, activity]) => value.chats.map((chat) => ({
-				id: chat.id, title: chat.title, createdAt: chat.createdAt, updatedAt: chat.updatedAt ?? chat.createdAt,
+				id: chat.id, title: chat.title, createdAt: chat.createdAt, updatedAt: chat.updatedAt,
 				status: activity.items.find((item) => item.id === chat.id)?.status ?? "idle",
 			}))),
 			defaultModel: self.derive([workspace], ([value]) => value.defaultModel),
-			defaultThinkingLevel: self.derive([workspace], ([value]) => value.defaultThinkingLevel ?? "off"),
-			busyMode: self.derive([workspace], ([value]) => value.busyMode ?? DEFAULT_BUSY_MODE),
-			autoTitle: self.derive([workspace], ([value]) => preference(value, "autoTitle")),
-			autoCompaction: self.derive([workspace], ([value]) => preference(value, "autoCompaction")),
-			autoRetry: self.derive([workspace], ([value]) => preference(value, "autoRetry")),
-			confirmActions: self.derive([workspace], ([value]) => preference(value, "confirmActions")),
+			defaultThinkingLevel: self.derive([workspace], ([value]) => value.defaultThinkingLevel),
+			busyMode: self.derive([workspace], ([value]) => value.busyMode),
+			preferences: self.derive([workspace], ([value]) => value.preferences),
 			instructions: self.derive([workspace], ([value]) => currentInstructions(value)),
-			providers: self.derive([providers], ([value]) => value.list),
+			providers: self.derive([providerList], ([value]) => value.list),
 			logins: self.derive([logins], ([value]) => value.items),
 			createChat: async ({ title }, ctx) => {
 				const initialTitle = title?.trim() ?? "";
@@ -61,7 +58,7 @@ export function serveWorkspace(host: FacetHost<Principal>, services: FacetServic
 					// Registered in the creating commit: no conversation exists without its Workspace entry.
 					init: async (tx, conversationId) => {
 						const doc = await tx.doc(WorkspaceDoc);
-						await configure(tx, conversationId, { model: doc.defaultModel, thinkingLevel: doc.defaultThinkingLevel ?? "off" });
+						await configure(tx, conversationId, { model: doc.defaultModel, thinkingLevel: doc.defaultThinkingLevel });
 						doc.chats.push({
 							id: conversationId, title: initialTitle, createdAt, updatedAt: createdAt,
 							titleSource: initialTitle ? "manual" : "fallback",
@@ -116,9 +113,8 @@ export function serveWorkspace(host: FacetHost<Principal>, services: FacetServic
 				// The creating commit records `requestId` on the summary, so a retried call converges on the same chat:
 				// the files copy and the resend below are both idempotent.
 				let target: Conversation | undefined;
-			const parentAgent = await harness.snapshot(AgentDoc, parent.id, ctx);
-			const workspaceDoc = await harness.snapshot(WorkspaceDoc, ctx);
-			requireContentVision(services.models, parentAgent?.model ?? workspaceDoc?.defaultModel, input.content);
+				const parentAgent = await harness.snapshot(AgentDoc, parent.id, ctx);
+				requireContentVision(services.models, parentAgent?.model, input.content);
 				const forked = workspace!.chats.find((chat) => chat.forkRequestId === requestId)?.id;
 				if (forked !== undefined) target = await harness.conversation(forked as ConversationId, ctx);
 				if (!target) {
@@ -146,68 +142,31 @@ export function serveWorkspace(host: FacetHost<Principal>, services: FacetServic
 				const placed = await harness.commit((tx) => tx.submissionByRequest(target.id, requestId), ctx);
 				if (placed) return newId;
 				try {
-					const copied = await services.files.transact(id, "readonly", async (tx) => {
-						const files: [string, FileEntry][] = [];
-						for (const [path, file] of await tx.below(WORKSPACE)) files.push([path, file]);
-						return { root: await tx.get(WORKSPACE), files };
-					});
-					await services.files.transact(newId, "readwrite", async (tx) => {
-						tx.put(WORKSPACE, copied.root ?? { kind: "directory", size: 0, mtimeMs: services.now() });
-						for (const [path, file] of copied.files) if (file.kind !== "file") tx.put(path, file);
-					});
-					// File data copies in size-bounded batches, so a large workspace never sits whole in memory.
-					const COPY_BATCH_BYTES = 8 * 1024 * 1024;
-					let pending: [string, FileEntry][] = [];
-					let pendingBytes = 0;
-					const copyBatch = async () => {
-						if (!pending.length) return;
-						const group = pending;
-						pending = [];
-						pendingBytes = 0;
-						const reads = await services.files.transact(id, "readonly", async (tx) =>
-							Promise.all(group.map(async ([path, file]): Promise<[string, FileEntry, Uint8Array]> =>
-								[path, file, (await tx.data(path)) ?? new Uint8Array()])));
-						await services.files.transact(newId, "readwrite", async (tx) => {
-							for (const [path, file, data] of reads) tx.put(path, file, data);
-						});
-					};
-					for (const [path, file] of copied.files) {
-						if (file.kind !== "file") continue;
-						pending.push([path, file]);
-						pendingBytes += file.size ?? 0;
-						if (pendingBytes >= COPY_BATCH_BYTES) await copyBatch();
-					}
-					await copyBatch();
+					await copyChatFiles(services.files, id, newId, services.now);
 				} catch (error) {
 					await deleteChatFiles(harness, services.files, newId, ctx);
 					throw error;
 				}
+				// Recheck inside the commit: a resume may find the same request already admitted.
 				await target.commit(async (tx) => {
-					// Recheck inside the commit: a resume may find the same request already admitted.
-					const known = await tx.submissionByRequest(target.id, requestId);
-					if (known) return;
-					const doc = await tx.doc(WorkspaceDoc);
-					const current = doc.chats.find((chat) => chat.id === newId);
-					if (!current) throw gone(newId);
-					const agent = await tx.doc(AgentDoc, target.id);
-					requireContentVision(services.models, agent.model ?? doc.defaultModel, input.content);
-					await target.admit(tx, { type: "input", content: input.content, ...(input.entry ? { entry: input.entry } : {}), requestId });
-					current.updatedAt = services.now();
+					await admitInput(services, tx, target, newId, {
+						type: "input", content: input.content, ...(input.entry ? { entry: input.entry } : {}), requestId,
+					}, requestId);
 				}, ctx);
 				return newId;
 			}),
 			setPreference: async ({ key, enabled }, ctx) => {
-				await harness.commit(async (tx) => { (await tx.doc(WorkspaceDoc))[key] = enabled; }, ctx);
+				await harness.commit(async (tx) => { (await tx.doc(WorkspaceDoc)).preferences[key] = enabled; }, ctx);
 				return null;
 			},
 			setInstructions: ({ instructions }, ctx) => harness.commit((tx) => writeInstructions(tx, { text: instructions }), ctx),
 			resetInstructions: (ctx) => harness.commit((tx) => writeInstructions(tx, { text: undefined }), ctx),
 			setApiKey: async ({ provider, key }) => {
-				await admin.setApiKey(provider, key);
+				await providers.setApiKey(provider, key);
 				return null;
 			},
 			removeCredential: async ({ provider }) => {
-				await admin.removeCredential(provider);
+				await providers.removeCredential(provider);
 				return null;
 			},
 			startLogin: async ({ provider }) => {
@@ -234,20 +193,20 @@ export function serveWorkspace(host: FacetHost<Principal>, services: FacetServic
 				return null;
 			},
 			saveProvider: async ({ profile, key }, ctx) => {
-				await admin.save(profile, key, ctx);
+				await providers.save(profile, key, ctx);
 				return null;
 			},
 			deleteProvider: async ({ provider }, ctx) => {
-				await admin.remove(provider, ctx);
+				await providers.remove(provider, ctx);
 				return null;
 			},
 			refreshProvider: async ({ provider }) => {
-				await admin.refresh(provider);
+				await providers.refresh(provider);
 				return null;
 			},
-			probeModels: async (input) => admin.probeModels(input),
+			probeModels: async (input) => providers.probeModels(input),
 			setDefaultConfiguration: async (input, ctx) => {
-				await admin.setDefault(input, ctx);
+				await providers.setDefault(input, ctx);
 				return null;
 			},
 			setBusyMode: async (mode, ctx) => {

@@ -3,7 +3,7 @@ import type { ConversationId, Harness, Tx } from "@earendil-works/pi-durable";
 import type { Context } from "../lib/chord.ts";
 import { discardAttachments, safeAttachmentPath } from "./attachments.ts";
 import { FileDeletesDoc, type FileDelete, WorkspaceDoc } from "./docs.ts";
-import type { FileBackend } from "./files.ts";
+import { type Entry as FileEntry, type FileBackend, WORKSPACE } from "./files.ts";
 
 async function finishDelete(harness: Harness, files: FileBackend, intent: FileDelete, context: Context) {
 	if (intent.paths) {
@@ -67,4 +67,40 @@ export async function resumeFileDeletes(harness: Harness, files: FileBackend, co
 		}, context);
 	}
 	await drainFileDeletes(harness, files, context, onError, () => true);
+}
+
+/** Copies the workspace of chat `from` into chat `to`; the caller removes a partial copy on failure. */
+export async function copyChatFiles(files: FileBackend, from: number, to: number, now: () => number): Promise<void> {
+	const copied = await files.transact(from, "readonly", async (tx) => {
+		const entries: [string, FileEntry][] = [];
+		for (const [path, file] of await tx.below(WORKSPACE)) entries.push([path, file]);
+		return { root: await tx.get(WORKSPACE), files: entries };
+	});
+	await files.transact(to, "readwrite", async (tx) => {
+		tx.put(WORKSPACE, copied.root ?? { kind: "directory", size: 0, mtimeMs: now() });
+		for (const [path, file] of copied.files) if (file.kind !== "file") tx.put(path, file);
+	});
+	// File data copies in size-bounded batches, so a large workspace never sits whole in memory.
+	const COPY_BATCH_BYTES = 8 * 1024 * 1024;
+	let pending: [string, FileEntry][] = [];
+	let pendingBytes = 0;
+	const copyBatch = async () => {
+		if (!pending.length) return;
+		const group = pending;
+		pending = [];
+		pendingBytes = 0;
+		const reads = await files.transact(from, "readonly", async (tx) =>
+			Promise.all(group.map(async ([path, file]): Promise<[string, FileEntry, Uint8Array]> =>
+				[path, file, (await tx.data(path)) ?? new Uint8Array()])));
+		await files.transact(to, "readwrite", async (tx) => {
+			for (const [path, file, data] of reads) tx.put(path, file, data);
+		});
+	};
+	for (const [path, file] of copied.files) {
+		if (file.kind !== "file") continue;
+		pending.push([path, file]);
+		pendingBytes += file.size ?? 0;
+		if (pendingBytes >= COPY_BATCH_BYTES) await copyBatch();
+	}
+	await copyBatch();
 }

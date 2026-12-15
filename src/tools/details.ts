@@ -9,6 +9,8 @@ export type ToolDetails =
 	| ({ kind: "page_snapshot"; elementCount: number; firstButtonRef?: string } & Pick<Static<typeof SnapshotResult>, "url" | "title" | "text" | "elements">)
 	| ({ kind: "page_inspect"; previewTruncated?: true } & Static<typeof InspectResult>)
 	| ({ kind: "page_wait" } & Pick<Static<typeof Done>, "ok" | "detail">)
+	| { kind: "page_action"; element: { role: string; name: string } }
+	| { kind: "page_screenshot"; screenshot: { width: number; height: number } }
 	| { kind: "tab"; tab: Tab }
 	| { kind: "tabs_list"; tabs: Tab[] }
 	| { kind: "ls"; root: string; entries: { path: string; kind: "file" | "directory"; size: number }[]; limit?: number }

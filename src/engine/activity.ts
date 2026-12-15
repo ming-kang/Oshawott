@@ -240,7 +240,7 @@ export class ConversationActivity {
 			if (this.#closed) return;
 			await this.#options.harness.commit(async (tx) => {
 				const current = (await tx.doc(WorkspaceDoc)).chats.find((chat) => chat.id === id);
-				if (current && (current.updatedAt ?? 0) < at) current.updatedAt = at;
+				if (current && current.updatedAt < at) current.updatedAt = at;
 			}, BACKGROUND_CONTEXT);
 		}).catch((error) => {
 			if (!this.#closed) this.#options.onError(error);

@@ -24,8 +24,6 @@ export interface ToolBodyView {
 
 /** A `body` must build safe nodes from `args` and `result` (via `h`/`textContent`) and must never assign model text to `innerHTML`. */
 export interface ToolView {
-	readonly name?: string;
-	readonly names?: readonly string[];
 	readonly icon: IconName | ((args: Record<string, unknown>) => IconName);
 	readonly label: string | ((args: Record<string, unknown>) => string);
 	readonly argsMeta?: (args: Record<string, unknown>) => string | undefined;
@@ -117,7 +115,9 @@ export function parseCodemodeResult(text: string): { ok: boolean; seconds: strin
 	return match ? { ok: match[1] === "completed", seconds: match[2]!, output: match[3]! } : undefined;
 }
 
-function kvRows(rows: readonly (readonly [string, Node | string | undefined, boolean?])[]): HTMLElement | undefined {
+type KvRow = readonly [string, Node | string | undefined, boolean?];
+
+function kvRows(rows: readonly KvRow[]): HTMLElement | undefined {
 	const present = rows.filter((row): row is readonly [string, Node | string, boolean?] => row[1] !== undefined && row[1] !== "");
 	if (!present.length) return undefined;
 	return h("div", { class: "tv-kv" }, ...present.map(([key, value, mono]) =>
@@ -365,7 +365,7 @@ const tabsListBody = (_args: Record<string, unknown>, result?: ToolResult): Tool
 };
 
 const kvBody = (
-	buildRows: (args: Record<string, unknown>, result?: ToolResult) => readonly (readonly [string, Node | string | undefined, boolean?])[],
+	buildRows: (args: Record<string, unknown>, result?: ToolResult) => readonly KvRow[],
 	labelOf?: (args: Record<string, unknown>, result?: ToolResult) => string | undefined,
 ) => (args: Record<string, unknown>, result?: ToolResult): ToolBodyView | undefined => {
 	const kv = kvRows(buildRows(args, result));
@@ -379,114 +379,106 @@ const kvBody = (
 	};
 };
 
-const registry = new Map<string, ToolView>();
-
-const namesOf = (view: ToolView): readonly string[] => view.names ?? (view.name === undefined ? [] : [view.name]);
-
-export function defineToolView(view: ToolView): ToolView {
-	return Object.freeze(view);
+/** The element, tool-specific, ref and tab rows shared by the page actions. `rows` places the element row itself. */
+function pageAction(
+	view: Pick<ToolView, "icon" | "label" | "argsMeta">,
+	options: { input?: boolean; tab?: false; rows: (args: Record<string, unknown>, element: KvRow) => readonly KvRow[] },
+): ToolView {
+	return {
+		...view,
+		resultMeta: options.input ? elementAndInputMeta : elementLabel,
+		body: kvBody((args, result) => [
+			...options.rows(args, [t("tool.kv.element"), elementLabel(result?.details)]),
+			[t("tool.kv.ref"), typeof args.ref === "string" ? args.ref : undefined, true],
+			...(options.tab === false ? [] : [[t("tool.kv.tab"), typeof args.tabId === "number" ? `#${args.tabId}` : undefined, true] as const]),
+		]),
+	};
 }
 
-export function registerToolView(view: ToolView): void {
-	for (const name of namesOf(view)) registry.set(name, view);
-}
+const tabOf = (result?: ToolResult) => (result && !result.isError ? readToolDetails(result.details, "tab")?.tab : undefined);
 
-export function toolViewFor(name: string): ToolView | undefined {
-	return registry.get(name);
-}
+const openedTabResultMeta: ToolView["resultMeta"] = (_details, _argsMeta, result) => {
+	const tab = tabOf(result);
+	if (!tab) return undefined;
+	return [typeof tab.title === "string" ? clip(tab.title, 36) : "", hostOf(tab.url)].filter(Boolean).join(" · ") || undefined;
+};
 
-export function resolveToolLook(name: string, args: Record<string, unknown>): ToolLook {
-	const view = registry.get(name);
-	if (!view) return { icon: "tool", label: name };
-	const icon = typeof view.icon === "function" ? view.icon(args) : view.icon;
-	const label = typeof view.label === "function" ? view.label(args) : view.label;
-	const meta = view.argsMeta?.(args);
-	return meta === undefined ? { icon, label } : { icon, label, meta };
-}
+const openedTabBody = kvBody((args, result) => {
+	const tab = tabOf(result);
+	return [
+		[t("tool.kv.title"), typeof tab?.title === "string" ? tab.title : undefined],
+		[t("tool.kv.url"), typeof tab?.url === "string" ? tab.url : (typeof args.url === "string" ? args.url : undefined), true],
+		[t("tool.kv.tab"), typeof tab?.tabId === "number" ? `#${tab.tabId}` : undefined, true],
+	];
+});
 
-const BUILTIN_VIEWS: readonly ToolView[] = [
-	defineToolView({
-		name: "page_snapshot", icon: "eye", label: () => t("tool.snapshot"),
+const readView: ToolView = {
+	icon: "file", label: () => t("tool.read"), argsMeta: pathMeta,
+	resultMeta: (details, argsMeta, result) => {
+		if (!result || result.isError || !result.text) return undefined;
+		const truncation = record(record(details)?.truncation);
+		const lines = count(truncation?.totalLines) && count(truncation?.outputLines)
+			? `${truncation.outputLines} / ${truncation.totalLines}`
+			: result.text.split("\n").length;
+		return [argsMeta, t("tool.lines", lines)].filter(Boolean).join(" · ");
+	},
+	body: readBody,
+};
+
+const VIEWS: Record<string, ToolView> = {
+	page_snapshot: {
+		icon: "eye", label: () => t("tool.snapshot"),
 		argsMeta: refOrSelectorMeta, resultMeta: snapshotResultMeta, body: snapshotBody,
-	}),
-	defineToolView({
-		name: "page_inspect", icon: "code", label: () => t("tool.inspect"),
+	},
+	page_inspect: {
+		icon: "code", label: () => t("tool.inspect"),
 		argsMeta: refOrSelectorMeta, resultMeta: inspectResultMeta, body: inspectBody,
-	}),
-	defineToolView({
-		name: "page_screenshot", icon: "camera", label: () => t("tool.screenshot"),
+	},
+	page_screenshot: {
+		icon: "camera", label: () => t("tool.screenshot"),
 		argsMeta: (args) => Array.isArray(args.region) ? `[${args.region.join(", ")}]` : "",
 		resultMeta: (details) => {
 			const shot = record(record(details)?.screenshot);
 			return shot && count(shot.width) && count(shot.height) ? `${shot.width}×${shot.height}` : undefined;
 		},
-	}),
-	defineToolView({
-		name: "page_click", icon: "pointer", label: () => t("tool.click"),
+	},
+	page_click: pageAction({
+		icon: "pointer", label: () => t("tool.click"),
 		argsMeta: (args) => args.ref !== undefined ? String(args.ref)
 			: args.x !== undefined && args.y !== undefined ? `${args.x}, ${args.y}` : "",
-		resultMeta: elementLabel,
-		body: kvBody((args, result) => [
-			[t("tool.kv.element"), elementLabel(result?.details)],
-			[t("tool.kv.point"), args.x !== undefined && args.y !== undefined ? `${args.x}, ${args.y}` : undefined, true],
-			[t("tool.kv.ref"), typeof args.ref === "string" ? args.ref : undefined, true],
-			[t("tool.kv.tab"), typeof args.tabId === "number" ? `#${args.tabId}` : undefined, true],
-		]),
+	}, {
+		rows: (args, element) => [element, [t("tool.kv.point"), args.x !== undefined && args.y !== undefined ? `${args.x}, ${args.y}` : undefined, true]],
 	}),
-	defineToolView({
-		name: "page_type", icon: "keyboard", label: () => t("tool.type"),
-		argsMeta: quotedTextMeta, resultMeta: elementAndInputMeta,
-		body: kvBody((args, result) => [
-			[t("tool.kv.element"), elementLabel(result?.details)],
+	page_type: pageAction({ icon: "keyboard", label: () => t("tool.type"), argsMeta: quotedTextMeta }, {
+		input: true,
+		rows: (args, element) => [
+			element,
 			[t("tool.kv.text"), typeof args.text === "string" ? args.text : undefined],
 			[t("tool.kv.submit"), args.submit === true ? t("tool.yes") : undefined],
-			[t("tool.kv.ref"), typeof args.ref === "string" ? args.ref : undefined, true],
-			[t("tool.kv.tab"), typeof args.tabId === "number" ? `#${args.tabId}` : undefined, true],
-		]),
+		],
 	}),
-	defineToolView({
-		name: "page_select", icon: "list", label: () => t("tool.select"),
-		argsMeta: (args) => String(args.option ?? ""), resultMeta: elementAndInputMeta,
-		body: kvBody((args, result) => [
-			[t("tool.kv.element"), elementLabel(result?.details)],
-			[t("tool.kv.option"), typeof args.option === "string" ? args.option : undefined],
-			[t("tool.kv.ref"), typeof args.ref === "string" ? args.ref : undefined, true],
-			[t("tool.kv.tab"), typeof args.tabId === "number" ? `#${args.tabId}` : undefined, true],
-		]),
+	page_select: pageAction({ icon: "list", label: () => t("tool.select"), argsMeta: (args) => String(args.option ?? "") }, {
+		input: true,
+		rows: (args, element) => [element, [t("tool.kv.option"), typeof args.option === "string" ? args.option : undefined]],
 	}),
-	defineToolView({
-		name: "page_press", icon: "keyboard", label: () => t("tool.press"),
+	page_press: pageAction({
+		icon: "keyboard", label: () => t("tool.press"),
 		argsMeta: (args) => [...(Array.isArray(args.modifiers) ? args.modifiers : []), args.key ?? ""].join("+"),
-		resultMeta: elementAndInputMeta,
-		body: kvBody((args, result) => [
-			[t("tool.kv.key"), keycaps(args)],
-			[t("tool.kv.element"), elementLabel(result?.details)],
-			[t("tool.kv.ref"), typeof args.ref === "string" ? args.ref : undefined, true],
-			[t("tool.kv.tab"), typeof args.tabId === "number" ? `#${args.tabId}` : undefined, true],
-		]),
+	}, {
+		input: true,
+		rows: (args, element) => [[t("tool.kv.key"), keycaps(args)], element],
 	}),
-	defineToolView({
-		name: "page_hover", icon: "pointer", label: () => t("tool.hover"),
-		argsMeta: refMeta, resultMeta: elementLabel,
-		body: kvBody((args, result) => [
-			[t("tool.kv.element"), elementLabel(result?.details)],
-			[t("tool.kv.ref"), typeof args.ref === "string" ? args.ref : undefined, true],
-			[t("tool.kv.tab"), typeof args.tabId === "number" ? `#${args.tabId}` : undefined, true],
-		]),
+	page_hover: pageAction({ icon: "pointer", label: () => t("tool.hover"), argsMeta: refMeta }, {
+		rows: (_args, element) => [element],
 	}),
-	defineToolView({
-		name: "page_upload", icon: "paperclip", label: () => t("tool.upload"),
+	page_upload: pageAction({
+		icon: "paperclip", label: () => t("tool.upload"),
 		argsMeta: (args) => Array.isArray(args.paths) ? args.paths.join(", ") : "",
-		resultMeta: elementLabel,
-		body: kvBody((args, result) => [
-			[t("tool.kv.element"), elementLabel(result?.details)],
-			[t("tool.kv.files"), Array.isArray(args.paths) ? args.paths.join(", ") : undefined],
-			[t("tool.kv.ref"), typeof args.ref === "string" ? args.ref : undefined, true],
-			[t("tool.kv.tab"), typeof args.tabId === "number" ? `#${args.tabId}` : undefined, true],
-		]),
+	}, {
+		rows: (args, element) => [element, [t("tool.kv.files"), Array.isArray(args.paths) ? args.paths.join(", ") : undefined]],
 	}),
-	defineToolView({
-		name: "page_wait", icon: "refresh", label: () => t("tool.wait"),
+	page_wait: {
+		icon: "refresh", label: () => t("tool.wait"),
 		argsMeta: (args) => String(args.selector ?? args.text ?? (args.timeoutMs ? `${args.timeoutMs} ms` : "")),
 		resultMeta: (_details, argsMeta, result) => {
 			if (!result || result.isError) return undefined;
@@ -504,134 +496,87 @@ const BUILTIN_VIEWS: readonly ToolView[] = [
 				[t("tool.kv.detail"), typeof data?.detail === "string" ? data.detail : undefined],
 			];
 		}),
-	}),
-	defineToolView({
-		name: "page_scroll", icon: "scroll", label: () => t("tool.scroll"),
+	},
+	page_scroll: pageAction({
+		icon: "scroll", label: () => t("tool.scroll"),
 		argsMeta: (args) => (args.ref ? String(args.ref) : args.pixels ? `${args.pixels}px` : ""),
-		resultMeta: elementLabel,
-		body: kvBody((args, result) => [
-			[t("tool.kv.element"), elementLabel(result?.details)],
-			[t("tool.kv.scroll"), typeof args.pixels === "number" ? `${args.pixels}px` : undefined, true],
-			[t("tool.kv.ref"), typeof args.ref === "string" ? args.ref : undefined, true],
-		]),
+	}, {
+		tab: false,
+		rows: (args, element) => [element, [t("tool.kv.scroll"), typeof args.pixels === "number" ? `${args.pixels}px` : undefined, true]],
 	}),
-	defineToolView({
-		name: "tabs_list", icon: "tabs", label: () => t("tool.tabs"),
+	tabs_list: {
+		icon: "tabs", label: () => t("tool.tabs"),
 		resultMeta: (_details, _argsMeta, result) => {
 			if (!result || result.isError) return undefined;
 			const list = readToolDetails(result.details, "tabs_list")?.tabs;
 			return list ? t("tool.tabCount", list.length) : undefined;
 		},
 		body: tabsListBody,
-	}),
-	defineToolView({
-		name: "tab_open", icon: "external", label: () => t("tool.open"),
-		argsMeta: (args) => hostPathOf(args.url),
-		resultMeta: (_details, _argsMeta, result) => {
-			if (!result || result.isError) return undefined;
-			const tab = readToolDetails(result.details, "tab")?.tab;
-			if (!tab) return undefined;
-			return [typeof tab.title === "string" ? clip(tab.title, 36) : "", hostOf(tab.url)].filter(Boolean).join(" · ") || undefined;
-		},
-		body: kvBody((args, result) => {
-			const tab = result && !result.isError ? readToolDetails(result.details, "tab")?.tab : undefined;
-			return [
-				[t("tool.kv.title"), typeof tab?.title === "string" ? tab.title : undefined],
-				[t("tool.kv.url"), typeof tab?.url === "string" ? tab.url : (typeof args.url === "string" ? args.url : undefined), true],
-				[t("tool.kv.tab"), typeof tab?.tabId === "number" ? `#${tab.tabId}` : undefined, true],
-			];
-		}),
-	}),
-	defineToolView({
-		name: "tab_navigate",
+	},
+	tab_open: { icon: "external", label: () => t("tool.open"), argsMeta: (args) => hostPathOf(args.url), resultMeta: openedTabResultMeta, body: openedTabBody },
+	tab_navigate: {
 		icon: (args) => (args.back === true || args.history === "back" ? "back"
 			: args.history === "forward" ? "forward" : args.history === "reload" ? "refresh" : "globe"),
 		label: (args) => t(args.back === true || args.history === "back" ? "tool.back"
 			: args.history === "forward" ? "tool.forward" : args.history === "reload" ? "tool.reload" : "tool.navigate"),
 		argsMeta: (args) => (args.back === true || args.history !== undefined ? "" : hostPathOf(args.url)),
+		resultMeta: openedTabResultMeta,
+		body: openedTabBody,
+	},
+	tab_activate: {
+		icon: "tabs", label: () => t("tool.activate"), argsMeta: tabIdMeta,
 		resultMeta: (_details, _argsMeta, result) => {
-			if (!result || result.isError) return undefined;
-			const tab = readToolDetails(result.details, "tab")?.tab;
-			if (!tab) return undefined;
-			return [typeof tab.title === "string" ? clip(tab.title, 36) : "", hostOf(tab.url)].filter(Boolean).join(" · ") || undefined;
-		},
-		body: kvBody((args, result) => {
-			const tab = result && !result.isError ? readToolDetails(result.details, "tab")?.tab : undefined;
-			return [
-				[t("tool.kv.title"), typeof tab?.title === "string" ? tab.title : undefined],
-				[t("tool.kv.url"), typeof tab?.url === "string" ? tab.url : (typeof args.url === "string" ? args.url : undefined), true],
-				[t("tool.kv.tab"), typeof tab?.tabId === "number" ? `#${tab.tabId}` : undefined, true],
-			];
-		}),
-	}),
-	defineToolView({
-		name: "tab_activate", icon: "tabs", label: () => t("tool.activate"), argsMeta: tabIdMeta,
-		resultMeta: (_details, _argsMeta, result) => {
-			if (!result || result.isError) return undefined;
-			const tab = readToolDetails(result.details, "tab")?.tab;
+			const tab = tabOf(result);
 			return tab ? clip(String(tab.title || hostOf(tab.url)), 48) || undefined : undefined;
 		},
 		body: kvBody((args, result) => {
-			const tab = result && !result.isError ? readToolDetails(result.details, "tab")?.tab : undefined;
+			const tab = tabOf(result);
 			return [
-				[t("tool.kv.tab"), args.tabId !== undefined ? `#${args.tabId}` : undefined, true],
+				[t("tool.kv.tab"), tabIdMeta(args), true],
 				[t("tool.kv.title"), typeof tab?.title === "string" ? tab.title : undefined],
 				[t("tool.kv.url"), typeof tab?.url === "string" ? tab.url : undefined, true],
 			];
 		}),
-	}),
-	defineToolView({
-		name: "tab_close", icon: "x", label: () => t("tool.close"), argsMeta: tabIdMeta,
+	},
+	tab_close: {
+		icon: "x", label: () => t("tool.close"), argsMeta: tabIdMeta,
 		body: kvBody((args, result) => [
-			[t("tool.kv.tab"), args.tabId !== undefined ? `#${args.tabId}` : undefined, true],
+			[t("tool.kv.tab"), tabIdMeta(args), true],
 			[t("tool.kv.status"), result && !result.isError ? result.text : undefined],
 		]),
-	}),
-	defineToolView({
-		name: "codemode", icon: "code", label: () => t("tool.code"),
+	},
+	codemode: {
+		icon: "code", label: () => t("tool.code"),
 		resultMeta: (_details, _argsMeta, result) => {
 			if (!result) return undefined;
 			const parsed = parseCodemodeResult(result.text);
 			return parsed ? t("tool.wallTime", parsed.seconds) : undefined;
 		},
 		body: codemodeBody,
-	}),
-	defineToolView({
-		names: ["read", "read_text"], icon: "file", label: () => t("tool.read"), argsMeta: pathMeta,
-		resultMeta: (details, argsMeta, result) => {
-			if (!result || result.isError || !result.text) return undefined;
-			const truncation = record(record(details)?.truncation);
-			const lines = count(truncation?.totalLines) && count(truncation?.outputLines)
-				? `${truncation.outputLines} / ${truncation.totalLines}`
-				: result.text.split("\n").length;
-			return [argsMeta, t("tool.lines", lines)].filter(Boolean).join(" · ");
-		},
-		body: readBody,
-	}),
-	defineToolView({
-		name: "write", icon: "file", label: () => t("tool.write"), argsMeta: pathMeta,
+	},
+	read: readView,
+	read_text: readView,
+	write: {
+		icon: "file", label: () => t("tool.write"), argsMeta: pathMeta,
 		resultMeta: (_details, argsMeta, result) => {
 			if (!result || result.isError) return undefined;
 			const details = readToolDetails(result.details, "write");
 			return details ? [argsMeta, formatBytes(details.bytes)].filter(Boolean).join(" · ") : undefined;
 		},
 		body: writeBody,
-	}),
-	defineToolView({
-		name: "edit", icon: "compose", label: () => t("tool.edit"), argsMeta: pathMeta,
-		body: editBody,
-	}),
-	defineToolView({
-		name: "ls", icon: "folder", label: () => t("tool.ls"), argsMeta: (args) => String(args.path ?? "/workspace"),
+	},
+	edit: { icon: "compose", label: () => t("tool.edit"), argsMeta: pathMeta, body: editBody },
+	ls: {
+		icon: "folder", label: () => t("tool.ls"), argsMeta: (args) => String(args.path ?? "/workspace"),
 		resultMeta: (_details, argsMeta, result) => {
 			if (!result || result.isError) return undefined;
 			const listing = readToolDetails(result.details, "ls");
 			return listing ? [argsMeta, t("tool.items", listing.entries.length)].filter(Boolean).join(" · ") : undefined;
 		},
 		body: lsBody,
-	}),
-	defineToolView({
-		name: "fetch", icon: "download", label: () => t("tool.fetch"),
+	},
+	fetch: {
+		icon: "download", label: () => t("tool.fetch"),
 		argsMeta: (args) => {
 			const target = hostPathOf(args.url);
 			const method = typeof args.method === "string" && args.method !== "GET" ? args.method : "";
@@ -639,7 +584,19 @@ const BUILTIN_VIEWS: readonly ToolView[] = [
 		},
 		resultMeta: fetchResultMeta,
 		body: fetchBody,
-	}),
-];
+	},
+};
 
-for (const view of BUILTIN_VIEWS) registerToolView(view);
+/** Tool names come from the model, so inherited keys like `constructor` must not resolve. */
+export function toolViewFor(name: string): ToolView | undefined {
+	return Object.hasOwn(VIEWS, name) ? VIEWS[name] : undefined;
+}
+
+export function toolLook(name: string, args: Record<string, unknown>): ToolLook {
+	const view = toolViewFor(name);
+	if (!view) return { icon: "tool", label: name };
+	const icon = typeof view.icon === "function" ? view.icon(args) : view.icon;
+	const label = typeof view.label === "function" ? view.label(args) : view.label;
+	const meta = view.argsMeta?.(args);
+	return meta === undefined ? { icon, label } : { icon, label, meta };
+}

@@ -6,7 +6,7 @@ import { Icon, Logo } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { language, t } from "./i18n/index.ts";
 import { ChatActionsMenu } from "./menus.tsx";
-import { toastError } from "./ui.ts";
+import { useAction } from "./ui.ts";
 
 /** Bumped at each midnight so "today/yesterday" groups roll over while the panel stays open. */
 const midnightTick = shallowRef(Date.now());
@@ -43,7 +43,7 @@ const ChatRow = defineComponent({
 		const renaming = shallowRef(false);
 		const draft = shallowRef("");
 		const composing = shallowRef(false);
-		const pending = shallowRef(false);
+		const { pending, run } = useAction();
 		const input = shallowRef<HTMLInputElement>();
 		const row = shallowRef<HTMLElement>();
 		const more = shallowRef<HTMLButtonElement>();
@@ -80,15 +80,13 @@ const ChatRow = defineComponent({
 			});
 		};
 		const save = async () => {
-			if (pending.value || composing.value) return;
-			pending.value = true;
-			try {
-				const source = props.controller.workspace;
-				if (!source) throw new Error("The workspace is not ready.");
+			if (composing.value) return;
+			await run(async () => {
+				const source = props.controller.requireWorkspace();
 				if (draft.value.trim() !== props.summary.title) await source.renameChat({ id: props.summary.id, title: draft.value }, context);
 				renaming.value = false;
 				focusAction("select");
-			} catch (error) { toastError(error); } finally { pending.value = false; }
+			});
 		};
 		const startRename = () => { renaming.value = true; };
 		const cancelRename = () => { renaming.value = false; focusAction("select"); };

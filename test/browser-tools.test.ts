@@ -195,7 +195,7 @@ test("an already open local file takes page tools but not navigation, and tracks
 		assert.match(JSON.stringify(read.content), /Text of One/);
 		assert.equal((await f.call("page_inspect", { selector: "main" }, 7)).isError, false);
 		await f.workspace.setPreference({ key: "confirmActions", enabled: true }, context);
-		await until(() => f.workspace.confirmActions.value || undefined, "the preference");
+		await until(() => f.workspace.preferences.value.confirmActions || undefined, "the preference");
 		// A local file has no host: the approval names the file instead.
 		const click = await f.call("page_click", { ref: "e1" }, 7, () => f.decide("allow", (asked) => assert.equal(asked.site, "笔记 一.html")));
 		assert.equal(click.isError, false);
@@ -231,7 +231,7 @@ test("with confirmation on, unsafe page actions wait for allow/deny and refusals
 	const f = await fixture([tab(7, "example.com")]);
 	try {
 		await f.workspace.setPreference({ key: "confirmActions", enabled: true }, context);
-		await until(() => f.workspace.confirmActions.value || undefined, "the preference");
+		await until(() => f.workspace.preferences.value.confirmActions || undefined, "the preference");
 		const answer = (decision: "allow" | "deny", expectedClicks: number[]) => async () => {
 			const [asked] = await until(() => f.chat.approvals.value.length ? f.chat.approvals.value : undefined, "the approval request");
 			assert.deepEqual({ ...asked, id: "" }, { id: "", tool: "page_click", target: "Buy now (button)", site: "example.com" });
@@ -245,7 +245,7 @@ test("with confirmation on, unsafe page actions wait for allow/deny and refusals
 		const allowed = await f.call("page_click", { ref: "e1" }, 7, answer("allow", []));
 		assert.equal(allowed.isError, false);
 		assert.deepEqual(f.clicks, [7]);
-		assert.deepEqual(allowed.details, { element: { role: "button", name: "Buy now" } });
+		assert.deepEqual(allowed.details, { kind: "page_action", element: { role: "button", name: "Buy now" } });
 		// A second action still asks: there is no per-chat sticky trust.
 		assert.equal((await f.call("page_click", { ref: "e1" }, 7, answer("allow", [7]))).isError, false);
 		assert.deepEqual(f.clicks, [7, 7]);
@@ -468,7 +468,7 @@ test("fetch asks before a non-GET request only when confirmation is on", async (
 	try {
 		assert.equal((await f.call("fetch", { url: "https://api.example/data", method: "POST" })).isError, false);
 		await f.workspace.setPreference({ key: "confirmActions", enabled: true }, context);
-		await until(() => f.workspace.confirmActions.value || undefined, "the preference");
+		await until(() => f.workspace.preferences.value.confirmActions || undefined, "the preference");
 		// GET and HEAD are reads: they never ask for themselves.
 		assert.equal((await f.call("fetch", { url: "https://api.example/data" })).isError, false);
 		assert.equal((await f.call("fetch", { url: "https://api.example/data", method: "HEAD" })).isError, false);
@@ -490,7 +490,7 @@ test("tab_open opens http(s) URLs directly when confirmation is off and asks onl
 		const scheme = await f.call("tab_open", { url: "javascript:alert(1)" }, 7);
 		assert.match(JSON.stringify(scheme.content), /Only http and https/);
 		await f.workspace.setPreference({ key: "confirmActions", enabled: true }, context);
-		await until(() => f.workspace.confirmActions.value || undefined, "the preference");
+		await until(() => f.workspace.preferences.value.confirmActions || undefined, "the preference");
 		const refused = await f.call("tab_open", { url: "https://blocked.example/?q=secret" }, 7, async () => {
 			const [asked] = await until(() => f.chat.approvals.value.length ? f.chat.approvals.value : undefined, "the approval request");
 			assert.equal(asked!.target, "https://blocked.example/?q=secret");
@@ -507,7 +507,7 @@ test("a waiting approval outlives a recycled Engine, and Stop withdraws one", as
 	const f = await fixture([tab(7, "example.com")], { storage: persistentStorage() });
 	try {
 		await f.workspace.setPreference({ key: "confirmActions", enabled: true }, context);
-		await until(() => f.workspace.confirmActions.value || undefined, "the preference");
+		await until(() => f.workspace.preferences.value.confirmActions || undefined, "the preference");
 		const asked = () => until(() => f.chat.approvals.value[0], "the approval request");
 		const clicked = await f.call("page_click", { ref: "e1" }, 7, async () => {
 			const before = await asked();
@@ -528,7 +528,7 @@ test("a waiting approval outlives a recycled Engine, and Stop withdraws one", as
 		const denied = await f.call("page_click", { ref: "e1" }, 7, async () => {
 			const waiting = await asked();
 			await f.workspace.setPreference({ key: "confirmActions", enabled: false }, context);
-			await until(() => !f.workspace.confirmActions.value || undefined, "confirmation off");
+			await until(() => !f.workspace.preferences.value.confirmActions || undefined, "confirmation off");
 			await f.chat.decide({ id: waiting.id, decision: "deny" }, context);
 		});
 		assert.equal(denied.isError, true, "the answer decides, though confirmation was turned off while it waited");

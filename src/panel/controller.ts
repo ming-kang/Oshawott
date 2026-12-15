@@ -64,6 +64,12 @@ export class PanelController {
 
 	get workspace() { return this.session.workspace; }
 
+	requireWorkspace() {
+		const workspace = this.session.workspace;
+		if (!workspace) throw new Error(t("reconnecting"));
+		return workspace;
+	}
+
 	#scheduleView() {
 		this.#viewFrame ??= requestAnimationFrame(() => {
 			this.#viewFrame = undefined;
@@ -88,7 +94,7 @@ export class PanelController {
 		});
 		await this.drafts.opened();
 		this.session.markLoaded();
-		const newest = [...this.session.chats].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+		const newest = [...this.store.chats.value].sort((a, b) => b.updatedAt - a.updatedAt)[0];
 		await this.open(newest?.id, { keepOverlays: true });
 		if (!this.overlays.current.value) this.composer.focus();
 		return held;
@@ -134,8 +140,8 @@ export class PanelController {
 		}
 		if (this.session.configuring) await this.session.configuring;
 		if (this.store.sending.value || !this.session.workspace) return;
-		const delivery = this.session.busyMode;
-		if (!this.session.connected.length) {
+		const delivery = this.store.busyMode.value;
+		if (!this.store.ready.value) {
 			if (given) this.composer.text = given;
 			this.openSettings();
 			return;
@@ -143,11 +149,15 @@ export class PanelController {
 		this.store.sending.value = true;
 		const origin: Origin = { id: this.session.id, revision: this.composer.revision, load: this.drafts.generation };
 		try {
-			const configuration = await this.session.ensureConfiguration();
-			if (files.some((item) => item.mimeType.startsWith("image/")) && !supportsVision(this.session.providers, configuration?.model)) return;
+			// Before the first send creates a chat, its shown configuration becomes the Workspace default.
+			const configuration = this.store.configuration.value;
+			if (configuration && origin.id === undefined && !this.store.matchesDefault(configuration)) {
+				await this.session.workspace.setDefaultConfiguration(configuration, context);
+			}
+			if (files.some((item) => item.mimeType.startsWith("image/")) && !supportsVision(this.store.providers.value, configuration?.model)) return;
 			const id = origin.id ?? await this.createChat(this.session.workspace, raw, files, origin);
 			await this.session.with(id, async (target) => {
-				const configured = configuration && target === this.session.chat && this.session.id === id && this.session.matches(configuration);
+				const configured = configuration && target === this.session.chat && this.session.id === id && this.store.matchesChat(configuration);
 				if (configuration && !configured) await target.configure(configuration, context);
 				const tab = this.tabs.current;
 				await target.send({
@@ -215,7 +225,7 @@ export class PanelController {
 		if (this.session.configuring) return;
 		const anchor = this.composer.modelButton.value;
 		if (this.overlays.current.value?.id === "model") return this.overlays.close();
-		if (!anchor || !this.session.workspace || !this.session.connected.length) return this.openSettings();
+		if (!anchor || !this.session.workspace || !this.store.ready.value) return this.openSettings();
 		this.overlays.open({ id: "model", kind: "popover", anchor, component: ModelMenu, props: { controller: this } });
 	}
 

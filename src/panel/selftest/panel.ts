@@ -10,7 +10,7 @@ import { h } from "../ui.ts";
 type Step = { name: string; ok: boolean; detail?: string };
 type Source = Pick<Reference<typeof Workspace>,
 	"chats" | "createChat" | "deleteChat" | "renameChat" | "busyMode" | "setBusyMode" | "providers" | "defaultModel" | "setDefaultConfiguration"
-	| "autoTitle" | "autoCompaction" | "autoRetry" | "confirmActions" | "setPreference"
+	| "preferences" | "setPreference"
 	| "instructions" | "setInstructions" | "resetInstructions" | "logins" | "removeCredential"
 >;
 
@@ -74,25 +74,25 @@ export async function testPanel(source: Source, origin?: string) {
 	step("delivery defaults to Steer and Settings updates the busy-mode preference", defaultDelivery && document.querySelector('#settings-delivery [data-value="followUp"]')?.getAttribute("aria-checked") === "true");
 	click('#settings-delivery [data-value="steer"]');
 	await until(() => source.busyMode.value === "steer");
-	const defaultTitlePreference = source.autoTitle.value === false && !document.querySelector<HTMLInputElement>("#settings-autoTitle")?.checked;
+	const defaultTitlePreference = source.preferences.value.autoTitle === false && !document.querySelector<HTMLInputElement>("#settings-autoTitle")?.checked;
 	click("#settings-autoTitle");
-	await until(() => source.autoTitle.value && document.querySelector<HTMLInputElement>("#settings-autoTitle")?.checked === true);
+	await until(() => source.preferences.value.autoTitle && document.querySelector<HTMLInputElement>("#settings-autoTitle")?.checked === true);
 	click("#settings-autoTitle");
-	await until(() => !source.autoTitle.value);
+	await until(() => !source.preferences.value.autoTitle);
 	click("#settings-autoCompaction");
-	await until(() => !source.autoCompaction.value);
+	await until(() => !source.preferences.value.autoCompaction);
 	click("#settings-autoRetry");
-	await until(() => !source.autoRetry.value);
+	await until(() => !source.preferences.value.autoRetry);
 	click("#settings-autoCompaction");
-	await until(() => source.autoCompaction.value);
+	await until(() => source.preferences.value.autoCompaction);
 	click("#settings-autoRetry");
-	await until(() => source.autoRetry.value);
-	step("conversation preferences default safely and round-trip through native checkboxes", defaultTitlePreference && source.autoCompaction.value && source.autoRetry.value);
-	const defaultConfirm = !source.confirmActions.value && !document.querySelector<HTMLInputElement>("#settings-confirmActions")?.checked;
+	await until(() => source.preferences.value.autoRetry);
+	step("conversation preferences default safely and round-trip through native checkboxes", defaultTitlePreference && source.preferences.value.autoCompaction && source.preferences.value.autoRetry);
+	const defaultConfirm = !source.preferences.value.confirmActions && !document.querySelector<HTMLInputElement>("#settings-confirmActions")?.checked;
 	click("#settings-confirmActions");
-	await until(() => source.confirmActions.value && document.querySelector<HTMLInputElement>("#settings-confirmActions")?.checked === true);
+	await until(() => source.preferences.value.confirmActions && document.querySelector<HTMLInputElement>("#settings-confirmActions")?.checked === true);
 	click("#settings-confirmActions");
-	await until(() => !source.confirmActions.value);
+	await until(() => !source.preferences.value.confirmActions);
 	step("asking before page actions is off by default and round-trips through its checkbox", defaultConfirm);
 	const originalInstructions = source.instructions.value;
 	const instructions = document.querySelector<HTMLTextAreaElement>("#settings-instructions")!;

@@ -5,7 +5,7 @@ import { ext } from "../platform/webext.ts";
 import { Icon, Logo, Segmented, useConfirmation } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { saveLanguage, savedLanguagePreference, t, type LanguagePreference } from "./i18n/index.ts";
-import { toast, toastError } from "./ui.ts";
+import { toast, useAction } from "./ui.ts";
 
 type Theme = "system" | "light" | "dark";
 const context = BACKGROUND_CONTEXT;
@@ -26,9 +26,9 @@ export const SettingsSheet = defineComponent({
 	setup(props) {
 		const { controller } = props;
 		const theme = shallowRef<Theme>(savedTheme());
-		const deliveryPending = shallowRef(false);
-		const preferencePending = shallowRef(false);
-		const instructionsPending = shallowRef(false);
+		const { pending: deliveryPending, run: runDelivery } = useAction();
+		const { pending: preferencePending, run: runPreference } = useAction();
+		const { pending: instructionsPending, run: runInstructions } = useAction();
 		const instructionsDirty = shallowRef(false);
 		const instructionsDraft = shallowRef("");
 		const instructionsBaseline = shallowRef("");
@@ -50,39 +50,28 @@ export const SettingsSheet = defineComponent({
 			}
 		}, { immediate: true });
 
-		const chooseDelivery = async (mode: BusyMode) => {
-			if (deliveryPending.value) return;
-			const source = controller.workspace;
-			if (!source) return toast(t("reconnecting"), "error");
-			if (source.busyMode.value === mode) return;
-			deliveryPending.value = true;
-			try { await source.setBusyMode(mode, context); } catch (error) { toastError(error); } finally { deliveryPending.value = false; }
-		};
-		const choosePreference = async (key: Preference, enabled: boolean) => {
-			if (preferencePending.value) return;
-			const source = controller.workspace;
-			if (!source) return toast(t("reconnecting"), "error");
-			preferencePending.value = true;
-			try { await source.setPreference({ key, enabled }, context); } catch (error) { toastError(error); } finally { preferencePending.value = false; }
-		};
+		const chooseDelivery = (mode: BusyMode) => runDelivery(async () => {
+			const source = controller.requireWorkspace();
+			if (source.busyMode.value !== mode) await source.setBusyMode(mode, context);
+		});
+		const choosePreference = (key: Preference, enabled: boolean) => runPreference(
+			() => controller.requireWorkspace().setPreference({ key, enabled }, context),
+		);
 		const preference = (key: Preference, label: string) => (
 			<label class="setting-row"><span>{label}</span><input type="checkbox" id={`settings-${key}`}
 				checked={controller.store.preferences.value[key]} disabled={preferencePending.value || !controller.workspace}
 				onChange={(event) => void choosePreference(key, (event.target as HTMLInputElement).checked)} /></label>
 		);
-		const mutateInstructions = async (instructions?: string) => {
-			if (instructionsPending.value) return;
-			const source = controller.workspace;
-			if (!source) return toast(t("reconnecting"), "error");
+		const mutateInstructions = (instructions?: string) => runInstructions(async () => {
+			const source = controller.requireWorkspace();
 			restore.reset();
-			instructionsPending.value = true;
 			instructionsDirty.value = true;
 			awaitingSync.value = undefined;
 			try {
 				awaitingSync.value = instructions === undefined ? await source.resetInstructions(context) : await source.setInstructions({ instructions }, context);
 				toast(t(instructions === undefined ? "settings.instructionsRestored" : "settings.instructionsSaved"));
-			} catch (error) { toastError(error); } finally { instructionsPending.value = false; restore.reset(); }
-		};
+			} finally { restore.reset(); }
+		});
 		const preview = computed(() => {
 			if (instructionsDirty.value) return t("settings.instructionsUnsaved");
 			const value = controller.store.instructions.value.replace(/\s+/g, " ").trim();

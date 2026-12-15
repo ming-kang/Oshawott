@@ -7,7 +7,7 @@ import { t } from "./i18n/index.ts";
 import { LoginCard } from "./login-card.tsx";
 import { DiscoveredModel, Field, ModelEditor } from "./provider-models.tsx";
 import { baseUrlPlaceholder, connectionNote, defaultModel, modelCapabilitiesText, providerRank, validEndpointUrl } from "./provider-utils.ts";
-import { toast, toastError } from "./ui.ts";
+import { toast, toastError, useAction } from "./ui.ts";
 
 type ProviderKind = "builtin" | "custom";
 type FetchState = { kind: "idle" } | { kind: "loading" } | { kind: "error"; message: string } | { kind: "results"; models: ModelConfig[]; truncated: boolean };
@@ -24,8 +24,11 @@ export const ProviderEditorSheet = defineComponent({
 		const kindLocked = shallowRef(props.provider !== undefined);
 		const pendingLogin = props.provider ? undefined : controller.store.logins.value.find((login) => login.status === "pending");
 		const builtinId = shallowRef(existing?.kind === "builtin" ? existing.id : pendingLogin?.provider ?? "");
-		const busyAction = shallowRef<"save" | "refresh" | "delete" | "fetch">();
-		const busy = computed(() => busyAction.value !== undefined);
+		const saving = useAction();
+		const refreshing = useAction();
+		const deleting = useAction();
+		const fetching = useAction();
+		const busy = computed(() => saving.pending.value || refreshing.pending.value || deleting.pending.value || fetching.pending.value);
 		const key = shallowRef("");
 		const search = shallowRef("");
 		const searchInput = shallowRef<HTMLInputElement>();
@@ -119,23 +122,22 @@ export const ProviderEditorSheet = defineComponent({
 			const baseUrl = validEndpointUrl(rawUrl);
 			if (!baseUrl) return refuse("fetch", t("settings.endpointInvalid"));
 			checked.value = undefined;
-			busyAction.value = "fetch";
-			fetchState.value = { kind: "loading" };
-			fetchChecked.value = new Set();
-			fetchSearch.value = "";
-			try {
-				const source = controller.workspace;
-				if (!source) throw new Error("The workspace is not ready.");
-				const result = await source.probeModels({
-					...(summary() ? { provider: id } : {}), baseUrl, api: draft.api, ...(key.value.trim() ? { key: key.value.trim() } : {}),
-				}, context);
-				fetchState.value = { kind: "results", models: result.models, truncated: result.truncated };
-				await nextTick();
-				document.querySelector<HTMLInputElement>("#provider-fetch-search")?.focus({ preventScroll: true });
-			} catch (error) {
-				if (fetchState.value.kind === "loading") fetchState.value = { kind: "error", message: error instanceof Error ? error.message : String(error) };
-				else toastError(error);
-			} finally { busyAction.value = undefined; }
+			await fetching.run(async () => {
+				fetchState.value = { kind: "loading" };
+				fetchChecked.value = new Set();
+				fetchSearch.value = "";
+				try {
+					const result = await controller.requireWorkspace().probeModels({
+						...(summary() ? { provider: id } : {}), baseUrl, api: draft.api, ...(key.value.trim() ? { key: key.value.trim() } : {}),
+					}, context);
+					fetchState.value = { kind: "results", models: result.models, truncated: result.truncated };
+					await nextTick();
+					document.querySelector<HTMLInputElement>("#provider-fetch-search")?.focus({ preventScroll: true });
+				} catch (error) {
+					if (fetchState.value.kind === "loading") fetchState.value = { kind: "error", message: error instanceof Error ? error.message : String(error) };
+					else toastError(error);
+				}
+			});
 		};
 		const saveCustom = async () => {
 			const profile: ProviderProfile = {
@@ -145,24 +147,20 @@ export const ProviderEditorSheet = defineComponent({
 					vision: model.vision, thinkingLevels: model.thinkingLevels.length ? [...model.thinkingLevels] : ["off"],
 				})),
 			};
-			if (!profile.name || !profile.baseUrl || profile.models.some((model) => !model.id)) { refuse("save", t("settings.completeFields")); return false; }
-			if (keyMissing.value) { refuse("save", t("settings.keyRequired")); return false; }
+			if (!profile.name || !profile.baseUrl || profile.models.some((model) => !model.id)) return refuse("save", t("settings.completeFields"));
+			if (keyMissing.value) return refuse("save", t("settings.keyRequired"));
 			checked.value = undefined;
-			busyAction.value = "save";
-			try {
-				const source = controller.workspace;
-				if (!source) throw new Error("The workspace is not ready.");
-				await source.saveProvider({ profile, ...(key.value.trim() ? { key: key.value.trim() } : {}) }, context);
+			await saving.run(async () => {
+				await controller.requireWorkspace().saveProvider({ profile, ...(key.value.trim() ? { key: key.value.trim() } : {}) }, context);
 				kindLocked.value = true;
 				key.value = "";
 				toast(t("settings.providerSaved"));
 				controller.openSettings();
-				return true;
-			} catch (error) { toastError(error); return false; } finally { busyAction.value = undefined; }
+			});
 		};
 		const save = async () => {
 			if (busy.value) return;
-			if (kind.value === "custom") return void await saveCustom();
+			if (kind.value === "custom") return saveCustom();
 			const provider = currentSummary.value;
 			if (!provider) return toast(t("settings.noBuiltinProviders"), "error");
 			if (!key.value.trim()) {
@@ -170,35 +168,31 @@ export const ProviderEditorSheet = defineComponent({
 				else refuse("save", t("settings.keyRequired"));
 				return;
 			}
-			busyAction.value = "save";
-			try {
-				const source = controller.workspace;
-				if (!source) throw new Error("The workspace is not ready.");
-				await source.setApiKey({ provider: provider.id, key: key.value.trim() }, context);
+			await saving.run(async () => {
+				await controller.requireWorkspace().setApiKey({ provider: provider.id, key: key.value.trim() }, context);
 				key.value = "";
 				toast(t("settings.providerSaved"));
 				controller.openSettings();
-			} catch (error) { toastError(error); } finally { busyAction.value = undefined; }
+			});
 		};
 		const discover = async () => {
 			const provider = currentSummary.value;
 			if (!provider || busy.value || kind.value !== "builtin") return;
-			busyAction.value = "refresh";
-			try { await controller.workspace?.refreshProvider({ provider: provider.id }, context); } catch (error) { toastError(error); } finally { busyAction.value = undefined; }
+			await refreshing.run(() => controller.requireWorkspace().refreshProvider({ provider: provider.id }, context));
 		};
 		const remove = async () => {
 			const provider = currentSummary.value;
 			if (!provider || busy.value) return;
 			if (kind.value === "custom" && !removeConfirmation.armed.value) return removeConfirmation.arm();
-			busyAction.value = "delete";
-			try {
-				const source = controller.workspace;
-				if (!source) throw new Error("The workspace is not ready.");
-				if (kind.value === "builtin") await source.removeCredential({ provider: provider.id }, context);
-				else await source.deleteProvider({ provider: provider.id }, context);
-				toast(t("settings.providerDeleted"));
-				controller.openSettings();
-			} catch (error) { toastError(error); removeConfirmation.reset(); } finally { busyAction.value = undefined; }
+			await deleting.run(async () => {
+				try {
+					const source = controller.requireWorkspace();
+					if (kind.value === "builtin") await source.removeCredential({ provider: provider.id }, context);
+					else await source.deleteProvider({ provider: provider.id }, context);
+					toast(t("settings.providerDeleted"));
+					controller.openSettings();
+				} catch (error) { removeConfirmation.reset(); throw error; }
+			});
 		};
 		return () => (
 			<section class="sheet" id="provider-editor" role="dialog" aria-modal="true" aria-label={t("settings.providerEditor")} data-busy={String(busy.value)} ref={sheet}>
@@ -267,7 +261,7 @@ export const ProviderEditorSheet = defineComponent({
 					{kind.value === "builtin" && currentSummary.value?.configured && <section class="section" id="provider-discovery">
 						<div class="section-heading"><h3>{t("settings.discoveredModels")}</h3><button class="btn small" id="builtin-provider-refresh" type="button"
 							disabled={busy.value || currentSummary.value.refreshing} onClick={() => void discover()}>
-							{busyAction.value === "refresh" && <span class="spinner" />}{t(currentSummary.value.refreshing ? "settings.discovering" : "settings.getModels")}</button></div>
+							{refreshing.pending.value && <span class="spinner" />}{t(currentSummary.value.refreshing ? "settings.discovering" : "settings.getModels")}</button></div>
 						<div class="provider-models" id="provider-discovered-models">{currentSummary.value.models.length ? currentSummary.value.models.map((model) => <DiscoveredModel model={model} key={model.id} />) : <div class="list-empty">{t("settings.noDiscoveredModels")}</div>}</div>
 						{(currentSummary.value.refreshing || currentSummary.value.discoveryError) && <p class="provider-status" id="provider-discovery-status" role="status" data-error={String(!currentSummary.value.refreshing && Boolean(currentSummary.value.discoveryError))}>
 							{currentSummary.value.refreshing ? t("settings.discovering") : currentSummary.value.discoveryError}</p>}
@@ -323,10 +317,10 @@ export const ProviderEditorSheet = defineComponent({
 					</section>}
 					<section class="section provider-footer"><div class="provider-actions">
 						{!keyFieldHidden.value && <button class="btn primary" id="provider-save" type="button" disabled={busy.value || (kind.value === "builtin" && !builtinId.value)} onClick={() => void save()}>
-							{busyAction.value === "save" && <span class="spinner" />}{t("settings.save")}</button>}
+							{saving.pending.value && <span class="spinner" />}{t("settings.save")}</button>}
 						{currentSummary.value && (kind.value === "custom" || currentSummary.value.configured) && <button class="btn danger" id="provider-delete" type="button"
 							data-confirm={removeConfirmation.armed.value ? "" : undefined} disabled={busy.value} onClick={() => void remove()}>
-							{busyAction.value === "delete" && <span class="spinner" />}{t(removeConfirmation.armed.value ? "settings.confirmDelete" : "settings.deleteProvider")}</button>}
+							{deleting.pending.value && <span class="spinner" />}{t(removeConfirmation.armed.value ? "settings.confirmDelete" : "settings.deleteProvider")}</button>}
 					</div></section>
 				</div>
 			</section>

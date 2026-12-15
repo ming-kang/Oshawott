@@ -2,7 +2,7 @@ import { computed, shallowRef, type ComputedRef, type ShallowRef } from "vue";
 import type { AgentState, InboxItem, InboxState, LiveState } from "@earendil-works/pi-durable";
 import type { Watchable } from "@earendil-works/chord/watch";
 import { ConversationTranscript, type TranscriptItem as DurableTranscriptItem, type TranscriptView } from "@earendil-works/pi-durable";
-import { DEFAULT_BUSY_MODE, PREFERENCE_DEFAULTS, type ApprovalView, type BusyMode, type LoginView, type ModelRef, type ProviderSummary } from "../contracts/chat.ts";
+import { DEFAULT_BUSY_MODE, PREFERENCE_DEFAULTS, type ApprovalView, type BusyMode, type ChatConfiguration, type ChatSummary, type LoginView, type ModelRef, type Preferences, type ProviderSummary, type ThinkingLevel } from "../contracts/chat.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import type { ChatSession, WorkspaceRef } from "./session.ts";
 import { clampThinking, configuredProviders, sameModel, shownModel, supportedThinkingLevels } from "./models.ts";
@@ -11,7 +11,7 @@ import { watchMember } from "./watch-member.ts";
 export type QueueItem = Extract<InboxItem, { mode: BusyMode }>;
 
 /**
- * The panel's readable state. Chord members remain owned by ChatSession; computed selectors
+ * The panel's only read model. Chord members remain owned by ChatSession; computed selectors
  * republish only the value a component uses, so a streaming token does not redraw settings.
  */
 export class PanelStore {
@@ -19,19 +19,14 @@ export class PanelStore {
 	readonly #transcript = shallowRef<TranscriptView | null>(null);
 	readonly #defaultModel = shallowRef<WorkspaceRef["defaultModel"]["value"]>(null);
 	readonly #defaultThinking = shallowRef<WorkspaceRef["defaultThinkingLevel"]["value"]>("off");
-	readonly #preferences = {
-		autoTitle: shallowRef(PREFERENCE_DEFAULTS.autoTitle),
-		autoCompaction: shallowRef(PREFERENCE_DEFAULTS.autoCompaction),
-		autoRetry: shallowRef(PREFERENCE_DEFAULTS.autoRetry),
-		confirmActions: shallowRef(PREFERENCE_DEFAULTS.confirmActions),
-	};
+	readonly #agent: ComputedRef<AgentState | undefined>;
 	#history: ConversationTranscript | undefined;
 	readonly reconnecting = shallowRef(false);
 	readonly sending = shallowRef(false);
 	readonly forking = shallowRef(false);
 	readonly conversationKey = shallowRef(0);
 
-	readonly chats = shallowRef<ChatSession["chats"]>([]);
+	readonly chats = shallowRef<readonly ChatSummary[]>([]);
 	readonly providers = shallowRef<readonly ProviderSummary[]>([]);
 	readonly connected = computed(() => configuredProviders(this.providers.value));
 	readonly logins = shallowRef<readonly LoginView[]>([]);
@@ -39,23 +34,19 @@ export class PanelStore {
 	readonly status: ComputedRef<ChatSession["status"]>;
 	readonly loaded: ComputedRef<boolean>;
 	readonly model: ComputedRef<ModelRef | undefined>;
-	readonly thinking;
+	readonly thinking: ComputedRef<ThinkingLevel>;
+	readonly configuration: ComputedRef<ChatConfiguration | undefined>;
+	readonly thinkingFor: (model: ModelRef | undefined) => ThinkingLevel;
 	readonly busyMode = shallowRef<BusyMode>(DEFAULT_BUSY_MODE);
 	readonly configuring: ComputedRef<boolean>;
 	readonly ready: ComputedRef<boolean>;
 	readonly title: ComputedRef<string>;
-	readonly view: ComputedRef<TranscriptView | null>;
 	readonly live: ComputedRef<LiveState | undefined>;
 	readonly busy: ComputedRef<boolean>;
 	readonly queue: ComputedRef<readonly QueueItem[]>;
 	readonly approvals: ComputedRef<readonly ApprovalView[]>;
 	readonly target: ComputedRef<number | null>;
-	readonly preferences = computed(() => ({
-		autoTitle: this.#preferences.autoTitle.value,
-		autoCompaction: this.#preferences.autoCompaction.value,
-		autoRetry: this.#preferences.autoRetry.value,
-		confirmActions: this.#preferences.confirmActions.value,
-	}));
+	readonly preferences = shallowRef<Preferences>(PREFERENCE_DEFAULTS);
 	readonly instructions = shallowRef("");
 	readonly transcript: ShallowRef<TranscriptView | null> = this.#transcript;
 
@@ -64,27 +55,41 @@ export class PanelStore {
 		this.id = computed(() => session.id);
 		this.status = computed(() => session.status);
 		this.loaded = computed(() => session.loaded);
-		const agent = computed(() => this.transcript.value?.docs["pi.agent"] as AgentState | undefined);
-		const chatModel = computed(() => agent.value?.model);
+		this.#agent = computed(() => this.transcript.value?.docs["pi.agent"] as AgentState | undefined);
 		this.model = computed((previous) => {
-			const next = shownModel(this.providers.value, chatModel.value ?? this.#defaultModel.value ?? undefined);
+			const next = shownModel(this.providers.value, this.#agent.value?.model ?? this.#defaultModel.value ?? undefined);
 			return sameModel(previous, next) ? previous : next;
 		});
-		this.thinking = computed(() => clampThinking(supportedThinkingLevels(this.providers.value, this.model.value),
-			this.id.value === undefined ? this.#defaultThinking.value : agent.value?.thinkingLevel ?? "off"));
+		const requested = computed<ThinkingLevel>(() =>
+			this.id.value === undefined ? this.#defaultThinking.value : this.#agent.value?.thinkingLevel ?? "off");
+		this.thinkingFor = (model) => clampThinking(supportedThinkingLevels(this.providers.value, model), requested.value);
+		this.thinking = computed(() => this.thinkingFor(this.model.value));
+		this.configuration = computed(() => {
+			const model = this.model.value;
+			return model ? { model, thinkingLevel: this.thinking.value } : undefined;
+		});
 		this.configuring = computed(() => session.configuring !== undefined);
 		this.ready = computed(() => this.connected.value.length > 0);
 		this.title = computed(() => this.chats.value.find((chat) => chat.id === this.id.value)?.title ?? "");
-		this.view = computed(() => this.transcript.value);
-		this.live = computed(() => this.view.value?.docs["pi.live"] as LiveState | undefined);
+		this.live = computed(() => this.transcript.value?.docs["pi.live"] as LiveState | undefined);
 		this.busy = computed(() => Boolean(this.live.value?.run));
-		const inbox = computed(() => this.view.value?.docs["pi.inbox"] as InboxState | undefined);
+		const inbox = computed(() => this.transcript.value?.docs["pi.inbox"] as InboxState | undefined);
 		this.queue = computed(() => (inbox.value?.items ?? []).filter((item): item is QueueItem => item.mode === "steer" || item.mode === "followUp"));
 		this.approvals = computed(() => session.approvals.value);
 		this.target = computed(() => session.target.value);
 	}
 
-	async attachWorkspace(workspace: WorkspaceRef, chatsChanged: (previous: ChatSession["chats"], next: ChatSession["chats"]) => Promise<void>) {
+	/** Whether the visible chat already runs with `configuration`. */
+	matchesChat(configuration: ChatConfiguration) {
+		return sameModel(this.#agent.value?.model, configuration.model) && (this.#agent.value?.thinkingLevel ?? "off") === configuration.thinkingLevel;
+	}
+
+	/** Whether the Workspace default already equals `configuration`. */
+	matchesDefault(configuration: ChatConfiguration) {
+		return sameModel(this.#defaultModel.value ?? undefined, configuration.model) && this.#defaultThinking.value === configuration.thinkingLevel;
+	}
+
+	async attachWorkspace(workspace: WorkspaceRef, chatsChanged: (previous: readonly ChatSummary[], next: readonly ChatSummary[]) => Promise<void>) {
 		const bind = async <T,>(member: Watchable<T>, target: ShallowRef<T>) =>
 			watchMember(await member.watch(BACKGROUND_CONTEXT), (value) => { target.value = value; });
 		const chats = await workspace.chats.watch(BACKGROUND_CONTEXT);
@@ -101,10 +106,7 @@ export class PanelStore {
 			bind(workspace.defaultThinkingLevel, this.#defaultThinking),
 			bind(workspace.busyMode, this.busyMode),
 			bind(workspace.instructions, this.instructions),
-			bind(workspace.autoTitle, this.#preferences.autoTitle),
-			bind(workspace.autoCompaction, this.#preferences.autoCompaction),
-			bind(workspace.autoRetry, this.#preferences.autoRetry),
-			bind(workspace.confirmActions, this.#preferences.confirmActions),
+			bind(workspace.preferences, this.preferences),
 		]);
 	}
 

@@ -1,18 +1,12 @@
 import { prettyJsonValue } from "./json.ts";
 import type { ToolDiagnostic } from "@earendil-works/pi-durable";
+import { TOOL_PREVIEW_CHARS } from "../tools/details.ts";
 import { t } from "./i18n/index.ts";
 import { codeBlock } from "./tool-highlight.ts";
-import { parseCodemodeResult, resolveToolLook, type ToolBodyView, type ToolLook, type ToolResult, toolViewFor } from "./tool-views.ts";
+import { parseCodemodeResult, toolLook, type ToolBodyView, type ToolResult, toolViewFor } from "./tool-views.ts";
 import { copyButton, h, icon } from "./ui.ts";
 
 export type ToolStatus = "pending" | "running" | "done" | "error" | "stopped" | "streaming";
-
-export function toolLook(name: string, args: Record<string, unknown>): ToolLook {
-	return resolveToolLook(name, args);
-}
-
-
-const MAX_SHOWN = 12_000;
 
 export class ToolCard {
 	readonly element: HTMLDetailsElement;
@@ -140,14 +134,14 @@ export class ToolCard {
 		const code = this.#name === "codemode" && typeof this.#args.code === "string" ? this.#args.code : undefined;
 		const argsSource = code ?? (hasArgs ? prettyJsonValue(this.#args) : undefined);
 		if (argsSource !== undefined) {
-			const clamped = argsSource.length > MAX_SHOWN ? `${argsSource.slice(0, MAX_SHOWN)}\n…` : argsSource;
+			const clamped = argsSource.length > TOOL_PREVIEW_CHARS ? `${argsSource.slice(0, TOOL_PREVIEW_CHARS)}\n…` : argsSource;
 			if (hasOutcome) blocks.push(h("div", { class: "tool-raw-label" }, t("tool.args")));
 			blocks.push(codeBlock(clamped, code ? "javascript" : "json", code ? "tool-code code" : "tool-code"));
 		}
 		if (this.#result) {
 			const { text, isError } = this.#result;
 			const shown = prettyJsonValue(text);
-			const clamped = shown.length > MAX_SHOWN ? `${shown.slice(0, MAX_SHOWN)}\n…` : shown;
+			const clamped = shown.length > TOOL_PREVIEW_CHARS ? `${shown.slice(0, TOOL_PREVIEW_CHARS)}\n…` : shown;
 			if (blocks.length) {
 				blocks.push(h("div", { class: "tool-divider" }));
 				blocks.push(h("div", { class: "tool-raw-label" }, t("tool.result")));
@@ -162,7 +156,7 @@ export class ToolCard {
 				blocks.push(h("div", { class: "tool-divider" }));
 				blocks.push(h("div", { class: "tool-raw-label" }, t("tool.output")));
 			}
-			blocks.push(h("pre", { class: "tool-raw-pre" }, this.#outputText.slice(-MAX_SHOWN)));
+			blocks.push(h("pre", { class: "tool-raw-pre" }, this.#outputText.slice(-TOOL_PREVIEW_CHARS)));
 		}
 		const copy = this.#outputText ?? argsSource ?? "";
 		return {
@@ -188,7 +182,7 @@ export class ToolCard {
 			bodyNode = h("div", { class: "tv-stack" },
 				rich!.content,
 				h("div", { class: "tool-divider" }),
-				h("pre", { class: "tool-raw-pre" }, this.#outputText.slice(-MAX_SHOWN)),
+				h("pre", { class: "tool-raw-pre" }, this.#outputText.slice(-TOOL_PREVIEW_CHARS)),
 			);
 		}
 		const copySource = () => (this.#raw || !this.#bodyView ? (this.#result?.text ?? this.#outputText ?? prettyJsonValue(this.#args)) : (this.#bodyView.copyText ?? this.#result?.text ?? ""));

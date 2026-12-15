@@ -8,16 +8,18 @@ import { Page } from "../contracts/page.ts";
 import { mimeForPath } from "../lib/attachments.ts";
 import { toBase64 } from "../lib/base64.ts";
 import { arr, bool, type Context, type Contract, type Host, int, num, obj, oneOf, opt, type ParamsOf, type Reference, str } from "../lib/chord.ts";
+import { KeyedSerial } from "../lib/serial.ts";
 import { pageUrl } from "../page/refs.ts";
 import { hostOf, isFileUrl, isHttpUrl } from "../platform/patterns.ts";
 import { SNAPSHOT_PREVIEW_ELEMENTS, TOOL_PREVIEW_CHARS, type ToolDetails } from "../tools/details.ts";
-import { Done, InspectResult, type PageToolName, pageTools, type SnapshotElement, SnapshotResult } from "../tools/page-tools.ts";
+import { Described, Done, InspectResult, type PageToolName, pageTools, SnapshotResult } from "../tools/page-tools.ts";
 import { renderElement, renderInspect, renderSnapshot } from "../tools/render.ts";
 import { approval, withdrawApproval } from "./approvals.ts";
 import { trimPageReads } from "./context-trim.ts";
-import { TargetDoc, WorkspaceDoc } from "./docs.ts";
+import { TargetDoc, type TargetState } from "./docs.ts";
 import { MAX_FILE_BYTES } from "./files.ts";
 import { envOf } from "./files-tools.ts";
+import { bindOrigin, forgetTab, recordOpened, retarget } from "./target.ts";
 
 type EngineHost = Host<Principal>;
 
@@ -36,10 +38,14 @@ export async function using<C extends Contract, T>(
 	}
 }
 
-export async function callPage(host: EngineHost, tabId: number, tool: PageToolName | "describe" | "settled" | "viewport" | "upload", args: unknown, context: Context): Promise<unknown> {
+export async function withPage<T>(
+	host: EngineHost,
+	tabId: number,
+	context: Context,
+	fn: (page: Reference<typeof Page>) => Promise<T>,
+): Promise<T> {
 	await using(host, Browser, {}, context, (browser) => browser.siteAccess({ tabId }, context));
-	return using(host, Page, { tabId }, context, (page) =>
-		(page[tool] as unknown as (args: unknown, context: Context) => Promise<unknown>).call(page, args, context));
+	return using(host, Page, { tabId }, context, fn);
 }
 
 function text(value: unknown) {
@@ -60,12 +66,8 @@ function siteOf(url: string): string {
 	}
 }
 
-/** Actions whose result reports what the page did next: a navigation, a new dialog, the value a field took. */
-const RECEIPTS = new Set<string>(["page_click", "page_type", "page_select", "page_press", "page_hover", "page_upload"]);
 /** Schemes page tools run on: web pages, plus local files already open in a tab. */
 const isPageUrl = (url: string) => isHttpUrl(url) || isFileUrl(url);
-
-type Described = { role: string; name: string };
 
 function inspectDetails({ url, matched, truncated, elements }: Static<typeof InspectResult>): Extract<ToolDetails, { kind: "page_inspect" }> {
 	// Share the preview budget across rows and across HTML, attributes and styles. The raw tool text has its own limit.
@@ -102,31 +104,53 @@ function inspectDetails({ url, matched, truncated, elements }: Static<typeof Ins
 	return { kind: "page_inspect", url, matched, truncated, elements: previews, ...(previewTruncated ? { previewTruncated: true } : {}) };
 }
 
-function detailsOf(name: string, result: unknown, element: Described | undefined): ToolDetails | { element: Described } | undefined {
-	if (name === "page_snapshot") {
-		const snapshot = result as Static<typeof SnapshotResult>;
-		const firstButtonRef = snapshot.elements.find(({ role }) => role === "button")?.ref;
-		return { kind: name, url: snapshot.url, title: snapshot.title, text: snapshot.text.slice(0, TOOL_PREVIEW_CHARS),
-			elements: snapshot.elements.slice(0, SNAPSHOT_PREVIEW_ELEMENTS), elementCount: snapshot.elements.length,
-			...(firstButtonRef === undefined ? {} : { firstButtonRef }) };
-	}
-	if (name === "page_inspect") {
-		return inspectDetails(result as Static<typeof InspectResult>);
-	}
-	if (name === "page_wait") {
-		const { ok, detail } = result as Static<typeof Done>;
-		return { kind: name, ok, ...(detail === undefined ? {} : { detail }) };
-	}
-	return element && { element: { role: element.role, name: element.name } };
+function snapshotDetails(snapshot: Static<typeof SnapshotResult>): ToolDetails {
+	const firstButtonRef = snapshot.elements.find(({ role }) => role === "button")?.ref;
+	return { kind: "page_snapshot", url: snapshot.url, title: snapshot.title, text: snapshot.text.slice(0, TOOL_PREVIEW_CHARS),
+		elements: snapshot.elements.slice(0, SNAPSHOT_PREVIEW_ELEMENTS), elementCount: snapshot.elements.length,
+		...(firstButtonRef === undefined ? {} : { firstButtonRef }) };
 }
 
-/** What a confirmation quotes of an action's input after the element it acts on. */
-function quoted(name: PageToolName, args: Record<string, unknown>): string {
-	if (name === "page_type") return `: “${String(args.text ?? "").slice(0, 80)}”`;
-	if (name === "page_select") return `: ${String(args.option ?? "")}`;
-	if (name === "page_press") return `: ${String(args.key ?? "")}`;
-	return "";
+type PageActionName = PageToolName | "page_upload";
+type Results = { [N in PageToolName]: Static<(typeof pageTools)[N]["result"]> } & { page_upload: Static<typeof Done> };
+type Target = { ref?: string; x?: number; y?: number };
+
+/** What sets one tool apart in `runPageAction`; a tool states only where it differs from the defaults. */
+interface PageActionRow<R> {
+	/** The element to name before the action, which may remove it; by `ref` unless stated. */
+	readonly describe?: (args: Target) => Target | undefined;
+	/** The result reports what the page did next: a navigation, a new dialog, the value a field took. */
+	readonly receipt?: true;
+	/** The output text; the result as JSON unless this returns nothing. */
+	readonly render?: (result: R, receiptLines: string[]) => string | undefined;
+	readonly details?: (result: R, element: Static<typeof Described> | undefined) => ToolDetails | undefined;
+	/** What an approval quotes of the input after the element it acts on. */
+	readonly quote?: (args: Record<string, unknown>) => string;
 }
+
+const noElement = () => undefined;
+const byRef = ({ ref }: Target) => ref === undefined ? undefined : { ref };
+const receipts = {
+	receipt: true,
+	render: ({ detail }: { detail?: string }, lines: string[]) => [detail, ...lines].filter(Boolean).join("\n") || undefined,
+} as const;
+
+const pageActions: { [N in keyof Results]: PageActionRow<Results[N]> } = {
+	page_snapshot: { describe: noElement, render: renderSnapshot, details: snapshotDetails },
+	page_inspect: { describe: noElement, render: renderInspect, details: inspectDetails },
+	page_click: { ...receipts, describe: ({ ref, x, y }) => ref !== undefined ? { ref } : x !== undefined && y !== undefined ? { x, y } : undefined },
+	page_type: { ...receipts, quote: (args) => `: “${String(args.text ?? "").slice(0, 80)}”` },
+	page_select: { ...receipts, quote: (args) => `: ${String(args.option ?? "")}` },
+	page_press: { ...receipts, quote: (args) => `: ${String(args.key ?? "")}` },
+	page_hover: receipts,
+	page_scroll: {},
+	page_wait: { details: ({ ok, detail }) => ({ kind: "page_wait", ok, ...(detail === undefined ? {} : { detail }) }) },
+	page_upload: receipts,
+};
+
+/** A tool's own Page method, named like the tool and typed by the contract as returning the tool's result. */
+const callPageTool = <N extends PageActionName>(page: Reference<typeof Page>, name: N, args: object, context: Context) =>
+	(page[name as PageToolName] as unknown as (args: object, context: Context) => Promise<Results[N]>).call(page, args, context);
 
 export interface BrowserToolsOptions {
 	readonly host: EngineHost;
@@ -139,9 +163,12 @@ export interface BrowserToolsOptions {
 export function browserExtension({ host, confirmActions, models }: BrowserToolsOptions): Extension {
 	const browser = <T>(context: Context, fn: (browser: Reference<typeof Browser>) => Promise<T>) => using(host, Browser, {}, context, fn);
 
-	const bindOrigin = (api: ToolExecutionApi, origin: string | undefined, context: Context) => api.commit(async (tx) => {
-		(await tx.doc(TargetDoc, api.conversationId)).origin = origin;
+	const editTarget = (api: ToolExecutionApi, context: Context, edit: (doc: TargetState) => void) => api.commit(async (tx) => {
+		edit(await tx.doc(TargetDoc, api.conversationId));
 	}, context);
+
+	/** Serializes same-conversation tab opens, so a parallel second open reads the first's committed groupId and joins its group. */
+	const openings = new KeyedSerial<number>();
 
 	/**
 	 * The tab a call acts on, with a one-time note when the target the user is on moved origins without the agent.
@@ -156,7 +183,7 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 		if (tab && bound != null && target) {
 			const origin = originOf(tab.url);
 			if (origin !== undefined && origin !== bound.origin) {
-				await bindOrigin(api, origin, context);
+				await editTarget(api, context, (doc) => bindOrigin(doc, origin));
 				if (bound.origin !== undefined) {
 					note = `Note: the target tab is now on ${origin} (it was ${bound.origin}); the user or the page moved it. Check it is still the page this task is about.`;
 				}
@@ -168,12 +195,6 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 		if (!active) throw new Error("No tab to act on: open one, or pass tabId.");
 		return { tab: active, target: false };
 	};
-
-	const retarget = (api: ToolExecutionApi, tabId: number | null, origin: string | undefined, context: Context) => api.commit(async (tx) => {
-		const doc = await tx.doc(TargetDoc, api.conversationId);
-		doc.tabId = tabId;
-		doc.origin = origin;
-	}, context);
 
 	/** `approval`, keeping a note `tabOf` made before the call parked for the rerun, which no longer sees it. */
 	const approve = (api: ToolExecutionApi, ask: boolean, tool: string, target: string, url: string, context: Context, note?: string) =>
@@ -195,26 +216,19 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 			if (spawned.length) {
 				// A tab the action opened is this chat's to close, as one it opened itself.
 				const session = await browser(context, (browser) => browser.session(context));
-				await api.commit(async (tx) => {
-					const doc = await tx.doc(TargetDoc, api.conversationId);
-					doc.opened = [...(doc.opened ?? []), ...spawned.map((each) => ({ tabId: each.tabId, session }))];
-				}, context);
+				await editTarget(api, context, (doc) => recordOpened(doc, spawned.map((each) => ({ tabId: each.tabId, session }))));
 			}
 			const openedTabs = newTabs.map((each) =>
 				`Opened tab ${each.tabId}: "${each.title}" ${each.url} — not the target; tab_activate it to work there.`);
 			const spawn = newTabs.length ? { newTabs } : {};
 			if (pageUrl(after.url) !== pageUrl(tab.url)) {
-				if (target) await bindOrigin(api, originOf(after.url), context);
+				if (target) await editTarget(api, context, (doc) => bindOrigin(doc, originOf(after.url)));
 				return {
 					page: { url: after.url, title: after.title, navigated: true, opened: [] as string[], ...spawn },
 					lines: [`Navigated to ${after.url} (${after.title}). Earlier refs are stale: take a new snapshot.`, ...openedTabs],
 				};
 			}
-			const state = await callPage(host, tab.tabId, "settled", { receiptId, ref }, context) as {
-				url: string; title: string; opened: string[];
-				appeared: SnapshotElement[]; appearedMore: boolean;
-				target?: SnapshotElement; targetGone?: boolean;
-			} | null;
+			const state = await withPage(host, tab.tabId, context, (page) => page.settled({ receiptId, ref }, context));
 			if (!state) {
 				return {
 					page: { url: after.url, title: after.title, navigated: false, opened: [] as string[], ...spawn },
@@ -250,23 +264,24 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 		}
 	};
 
-	interface PageActionOptions {
+	interface PageActionOptions<N extends PageActionName> {
 		/** replay "unsafe" waits for approval under confirmActions. */
 		readonly unsafe: boolean;
 		/** The Page call; the tool's own name and args are the default (page_upload sends files, not tool args). */
-		readonly call?: (tab: Tab, rest: Record<string, unknown>) => Promise<Record<string, unknown>>;
-		/** What an approval quotes after the described target, when `quoted` does not cover the tool. */
-		readonly quote?: (rest: Record<string, unknown>) => string;
+		readonly call?: (page: Reference<typeof Page>, receiptId: string | undefined) => Promise<Results[N]>;
+		/** What an approval quotes after the described target, in place of the tool's own. */
+		readonly quote?: string;
 	}
 
 	/** The flow on-page work shares: resolve the tab, describe the target, maybe approve, act, report what changed. */
-	const runPageAction = async (
-		name: PageToolName | "page_upload",
-		args: { tabId?: number; ref?: string; x?: number; y?: number } & Record<string, unknown>,
-		options: PageActionOptions,
+	const runPageAction = async <N extends PageActionName>(
+		name: N,
+		args: { tabId?: number } & Target & Record<string, unknown>,
+		options: PageActionOptions<N>,
 		api: ToolExecutionApi,
 		context: Context,
 	) => {
+		const row: PageActionRow<Results[N]> = pageActions[name];
 		const { tabId: named, ...rest } = args;
 		const { tab, note: seen, target: onTarget } = await tabOf(named, api, context);
 		const note = seen ?? parkedNote(api);
@@ -274,32 +289,25 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 			throw new Error(`Page tools cannot run on ${tab.url || "this tab"}: only on http, https, and local file pages.`);
 		}
 		// Described before the action, which may remove the element; the tool card names it instead of its ref.
-		const element = name === "page_snapshot" || name === "page_inspect" ? undefined
-			: rest.ref !== undefined ? await callPage(host, tab.tabId, "describe", { ref: rest.ref }, context) as Described
-				: name === "page_click" && rest.x !== undefined && rest.y !== undefined
-					? await callPage(host, tab.tabId, "describe", { x: rest.x, y: rest.y }, context) as Described
-					: undefined;
+		const pointed = (row.describe ?? byRef)(rest);
+		const element = pointed && await withPage(host, tab.tabId, context, (page) => page.describe(pointed, context));
 		if (options.unsafe) {
 			const target = element ? `${element.name || element.role} (${element.role})` : tab.title;
-			const park = await approve(api, confirmActions(), name, `${target}${options.quote?.(rest) ?? quoted(name as PageToolName, rest)}`, tab.url, context, note);
+			const park = await approve(api, confirmActions(), name, `${target}${options.quote ?? row.quote?.(rest) ?? ""}`, tab.url, context, note);
 			if (park) return park;
 		}
 		// Tabs the action opens are found by comparing the list before it to the one after it settles.
-		const receipts = RECEIPTS.has(name);
-		const tabsBefore = receipts ? await browser(context, (browser) => browser.listTabs(context)).catch(() => undefined) : undefined;
-		const receiptId = receipts ? crypto.randomUUID() : undefined;
+		const tabsBefore = row.receipt ? await browser(context, (browser) => browser.listTabs(context)).catch(() => undefined) : undefined;
+		const receiptId = row.receipt ? crypto.randomUUID() : undefined;
 		const pageArgs = receiptId === undefined ? rest : { ...rest, receiptId };
-		const result = await (options.call?.(tab, pageArgs) ?? callPage(host, tab.tabId, name as PageToolName, pageArgs, context)) as Record<string, unknown>;
+		const result = await withPage(host, tab.tabId, context, (page) =>
+			options.call?.(page, receiptId) ?? callPageTool(page, name, pageArgs, context));
 		const receipt = receiptId === undefined ? undefined : await receiptOf(tab, onTarget, api, context, receiptId, rest.ref, tabsBefore);
 		const merged = receipt === undefined ? result : { ...result, page: receipt.page };
-		const body = name === "page_snapshot"
-			? renderSnapshot(result as unknown as Static<typeof SnapshotResult>)
-			: name === "page_inspect"
-				? renderInspect(result as unknown as Static<typeof InspectResult>)
-				: receipts
-					? [typeof result.detail === "string" ? result.detail : "", ...(receipt?.lines ?? [])].filter(Boolean).join("\n") || JSON.stringify(merged)
-					: JSON.stringify(merged);
-		return { output: text(note === undefined ? body : `${note}\n${body}`), structuredOutput: merged as never, details: detailsOf(name, merged, element) };
+		const body = row.render?.(result, receipt?.lines ?? []) ?? JSON.stringify(merged);
+		const details = row.details?.(result, element)
+			?? (element && { kind: "page_action" as const, element: { role: element.role, name: element.name } });
+		return { output: text(note === undefined ? body : `${note}\n${body}`), structuredOutput: merged as never, details };
 	};
 
 	const pageTool = <N extends PageToolName>(name: N) => {
@@ -340,8 +348,8 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 			}
 			return runPageAction("page_upload", args as never, {
 				unsafe: true,
-				call: (tab, rest) => callPage(host, tab.tabId, "upload", { ref: rest.ref, receiptId: rest.receiptId, files }, context) as Promise<Record<string, unknown>>,
-				quote: () => `: ${files.map((file) => file.name).join(", ")}`,
+				call: (page, receiptId) => page.upload({ ref: args.ref, receiptId, files }, context),
+				quote: `: ${files.map((file) => file.name).join(", ")}`,
 			}, api, context);
 		},
 	});
@@ -370,19 +378,6 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 		return url.href;
 	};
 
-
-/** Serializes same-conversation tab opens, so a parallel second open reads the first's committed groupId and joins its group. */
-const tabOpenings = new Map<number, Promise<unknown>>();
-function serializedOpen<T>(conversationId: number, run: () => Promise<T>): Promise<T> {
-	const tail = tabOpenings.get(conversationId) ?? Promise.resolve();
-	const opened = tail.then(run, run);
-	tabOpenings.set(conversationId, opened);
-	void opened.finally(() => {
-		if (tabOpenings.get(conversationId) === opened) tabOpenings.delete(conversationId);
-	});
-	return opened;
-}
-
 	const tabOpen = defineTool({
 		name: "tab_open",
 		description:
@@ -394,17 +389,14 @@ function serializedOpen<T>(conversationId: number, run: () => Promise<T>): Promi
 			const url = openableUrl(args.url);
 			const park = await approve(api, confirmActions(), "tab_open", url, url, context);
 			if (park) return park;
-			return serializedOpen(api.conversationId, async () => {
+			return openings.run(api.conversationId, async () => {
 				const doc = await api.snapshot(TargetDoc, api.conversationId, context);
 				const session = await browser(context, (browser) => browser.session(context));
 				const tab = await browser(context, (browser) => browser.openTab({ url, active: args.active, group: doc?.groupId ?? null }, context));
-				await api.commit(async (tx) => {
-					const doc = await tx.doc(TargetDoc, api.conversationId);
-					doc.tabId = tab.tabId;
-					doc.origin = originOf(tab.url);
-					doc.opened = [...(doc.opened ?? []), { tabId: tab.tabId, session }];
-					if (tab.groupId !== undefined) doc.groupId = tab.groupId;
-				}, context);
+				await editTarget(api, context, (doc) => {
+					retarget(doc, tab.tabId, originOf(tab.url));
+					recordOpened(doc, [{ tabId: tab.tabId, session }], tab.groupId);
+				});
 				return { output: text(tab), details: { kind: "tab", tab } satisfies ToolDetails };
 			});
 		},
@@ -428,7 +420,7 @@ function serializedOpen<T>(conversationId: number, run: () => Promise<T>): Promi
 			const park = await approve(api, confirmActions(), "tab_navigate", url ?? HISTORY_LABEL[args.history!]!, url ?? tab.url, context, note);
 			if (park) return park;
 			const next = await browser(context, (browser) => browser.navigateTab({ tabId: tab.tabId, ...(url === undefined ? { history: args.history } : { url }) }, context));
-			if (onTarget) await bindOrigin(api, originOf(next.url), context);
+			if (onTarget) await editTarget(api, context, (doc) => bindOrigin(doc, originOf(next.url)));
 			return { output: text(note === undefined ? next : `${note}\n${JSON.stringify(next)}`), details: { kind: "tab", tab: next } satisfies ToolDetails };
 		},
 	});
@@ -439,7 +431,7 @@ function serializedOpen<T>(conversationId: number, run: () => Promise<T>): Promi
 		parameters: obj({ tabId: int() }),
 		execute: async (args, api, context) => {
 			const tab = await browser(context, (browser) => browser.activateTab(args, context));
-			await retarget(api, tab.tabId, originOf(tab.url), context);
+			await editTarget(api, context, (doc) => retarget(doc, tab.tabId, originOf(tab.url)));
 			return { output: text(tab), details: { kind: "tab", tab } satisfies ToolDetails };
 		},
 	});
@@ -454,18 +446,11 @@ function serializedOpen<T>(conversationId: number, run: () => Promise<T>): Promi
 			if (!tab) throw new Error(`No tab ${args.tabId}: tabs_list shows the open ones.`);
 			const doc = await api.snapshot(TargetDoc, api.conversationId, context);
 			const session = await browser(context, (browser) => browser.session(context));
-			const owned = doc?.opened?.some((item) => item.tabId === args.tabId && item.session === session) === true;
+			const owned = doc?.opened.some((item) => item.tabId === args.tabId && item.session === session) === true;
 			const park = await approve(api, !owned || confirmActions(), "tab_close", tab.title || tab.url, tab.url, context);
 			if (park) return park;
 			await browser(context, (browser) => browser.closeTab(args, context));
-			await api.commit(async (tx) => {
-				const doc = await tx.doc(TargetDoc, api.conversationId);
-				if (doc.opened) doc.opened = doc.opened.filter((item) => item.tabId !== args.tabId);
-				if (doc.tabId === args.tabId) {
-					doc.tabId = null;
-					doc.origin = undefined;
-				}
-			}, context);
+			await editTarget(api, context, (doc) => forgetTab(doc, args.tabId));
 			return { output: text(`Closed tab ${args.tabId}.`) };
 		},
 	});
@@ -486,8 +471,7 @@ function serializedOpen<T>(conversationId: number, run: () => Promise<T>): Promi
 			if (!isPageUrl(tab.url)) {
 				throw new Error(`page_screenshot cannot run on ${tab.url || "this tab"}: only on http, https, and local file pages.`);
 			}
-			const ref = (await api.snapshot(AgentDoc, api.conversationId, context))?.model
-				?? (await api.snapshot(WorkspaceDoc, context))?.defaultModel;
+			const ref = (await api.snapshot(AgentDoc, api.conversationId, context))?.model;
 			const model = ref ? models.getModel(ref.provider, ref.modelId) : undefined;
 			if (!model?.input.includes("image")) throw new Error("The current model cannot see images.");
 			if (args.region !== undefined) {
@@ -496,7 +480,7 @@ function serializedOpen<T>(conversationId: number, run: () => Promise<T>): Promi
 					throw new Error(`Not a region: [${args.region.join(", ")}]. Pass [x0, y0, x1, y1] in viewport CSS pixels.`);
 				}
 			}
-			const view = await callPage(host, tab.tabId, "viewport", {}, context) as { width: number; height: number; dpr: number };
+			const view = await withPage(host, tab.tabId, context, (page) => page.viewport(context));
 			const { dataUrl } = await browser(context, (browser) => browser.capture({ tabId: tab.tabId }, context));
 			const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
 			let blob: Blob;
@@ -535,7 +519,7 @@ function serializedOpen<T>(conversationId: number, run: () => Promise<T>): Promi
 					{ type: "text" as const, text: [note, caption].filter(Boolean).join("\n") },
 					{ type: "image" as const, data: toBase64(new Uint8Array(await blob.arrayBuffer())), mimeType: "image/jpeg" },
 				],
-				details: { screenshot: shot },
+				details: { kind: "page_screenshot", screenshot: shot } satisfies ToolDetails,
 			};
 		},
 	});

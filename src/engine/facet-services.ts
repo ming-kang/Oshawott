@@ -5,16 +5,14 @@ import type { KeyedSerial } from "../lib/serial.ts";
 import type { ConversationActivity } from "./activity.ts";
 import type { FileBackend } from "./files.ts";
 import type { LoginSessions } from "./oauth.ts";
-import type { ProviderAdmin } from "./provider-admin.ts";
-import type { ProviderManager } from "./providers.ts";
+import type { Providers } from "./providers.ts";
 import type { ChatTitles } from "./titles.ts";
 
 export interface EngineServices {
 	readonly harness: Harness;
 	readonly models: MutableModels;
 	readonly credentials: CredentialStore;
-	readonly providers: ProviderManager;
-	readonly admin: ProviderAdmin;
+	readonly providers: Providers;
 	readonly logins: LoginSessions;
 	readonly files: FileBackend;
 	readonly now: () => number;

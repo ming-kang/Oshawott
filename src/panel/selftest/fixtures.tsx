@@ -1,9 +1,13 @@
 import { computed, createApp, h, nextTick, shallowRef, type App } from "vue";
 import { ConversationTranscript, type ConversationView, type InboxState, type LiveState, type TranscriptView } from "@earendil-works/pi-durable";
 import type { PanelController } from "../controller.ts";
+import type { PanelStore } from "../store.ts";
 import { MessageQueue } from "../queue.tsx";
 import { Transcript } from "../transcript.tsx";
 import { h as dom } from "../ui.ts";
+
+/** Fake stores set only what a component reads; their keys must still exist on the real store. */
+type StoreFake = Partial<Record<keyof PanelStore, unknown>>;
 
 export type TranscriptFixtureActions = {
 	suggest(text: string): void; openSettings(): void; chooseModel(): void;
@@ -27,9 +31,9 @@ export class TranscriptFixture {
 	constructor(actions: TranscriptFixtureActions) {
 		const store = {
 			transcript: this.#transcript, status: this.#status, loaded: this.#loaded, ready: this.#ready,
-			view: computed(() => this.#transcript.value), live: this.#live, busy: this.#busy, forking: shallowRef(false),
+			live: this.#live, busy: this.#busy, forking: shallowRef(false),
 			loadEarlier: async () => undefined, fillGap: async () => undefined,
-		};
+		} satisfies StoreFake;
 		this.controller = {
 			store,
 			scroller: shallowRef(),
@@ -74,7 +78,7 @@ export class QueueFixture {
 		update(id: number, change: Record<string, unknown>): Promise<unknown>; cancel(id: number): Promise<unknown>; continue(): Promise<unknown>;
 	}) {
 		const controller = {
-			store: { queue: this.#queue, live: this.#live, view: this.#view },
+			store: { queue: this.#queue, live: this.#live, transcript: this.#view } satisfies StoreFake,
 			session: { opened: {
 				updateQueued: ({ id, ...change }: { id: number }) => actions.update(id, change),
 				cancelQueued: ({ id }: { id: number }) => actions.cancel(id), continueQueued: actions.continue,

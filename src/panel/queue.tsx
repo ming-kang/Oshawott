@@ -7,7 +7,7 @@ import { AttachmentButton, AttachmentTray, Icon } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { t } from "./i18n/index.ts";
 import type { QueueItem } from "./store.ts";
-import { toast, toastError } from "./ui.ts";
+import { toast, useAction } from "./ui.ts";
 
 type Editing = {
 	id: number; text: string; mode: BusyMode; requestId: string;
@@ -22,7 +22,7 @@ export const MessageQueue = defineComponent({
 	setup(props) {
 		const { controller } = props;
 		const editing = shallowRef<Editing>();
-		const pending = shallowRef(false);
+		const { pending, run: perform } = useAction();
 		const composing = shallowRef(false);
 		const failed = computed(() => Boolean(!controller.store.live.value?.run && controller.store.live.value?.runFailure));
 		const closeEditor = () => {
@@ -33,17 +33,12 @@ export const MessageQueue = defineComponent({
 		watch(controller.store.queue, (items) => {
 			if (editing.value && !items.some((item) => item.id === editing.value!.id)) {
 				closeEditor();
-				if (controller.store.view.value) toast(t("queue.unavailable"), "error");
+				if (controller.store.transcript.value) toast(t("queue.unavailable"), "error");
 			}
 			if (!items.length) closeEditor();
 		});
 		onBeforeUnmount(closeEditor);
 
-		const perform = async (action: () => Promise<void>) => {
-			if (pending.value) return;
-			pending.value = true;
-			try { await action(); } catch (error) { toastError(error); } finally { pending.value = false; }
-		};
 		const save = (item: QueueItem) => {
 			const draft = editing.value;
 			if (!draft) return;

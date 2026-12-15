@@ -99,8 +99,10 @@ export type LoginView = Static<typeof LoginView>;
 /** A switch of the Workspace; `confirmActions` asks before each action that changes a page. */
 export const Preference = oneOf("autoTitle", "autoCompaction", "autoRetry", "confirmActions");
 export type Preference = Static<typeof Preference>;
+export const Preferences = obj({ autoTitle: bool(), autoCompaction: bool(), autoRetry: bool(), confirmActions: bool() });
+export type Preferences = Static<typeof Preferences>;
 /** Each switch until the user sets it: automatic titles and confirmations are opt-in. */
-export const PREFERENCE_DEFAULTS: Readonly<Record<Preference, boolean>> = {
+export const PREFERENCE_DEFAULTS: Readonly<Preferences> = {
 	autoTitle: false, autoCompaction: true, autoRetry: true, confirmActions: false,
 };
 
@@ -142,7 +144,7 @@ export type ChatSummary = Static<typeof ChatSummary>;
 export const MAX_INSTRUCTIONS_CHARS = 100_000;
 
 export const Workspace = remote("oshawott.workspace", {
-	version: 11,
+	version: 12,
 	params: {},
 	hostAddress: () => EngineHost(),
 	state: {
@@ -150,10 +152,7 @@ export const Workspace = remote("oshawott.workspace", {
 		defaultModel: union([ModelRef, nul()]),
 		defaultThinkingLevel: ThinkingLevel,
 		busyMode: BusyMode,
-		autoTitle: bool(),
-		autoCompaction: bool(),
-		autoRetry: bool(),
-		confirmActions: bool(),
+		preferences: Preferences,
 		instructions: str(),
 		providers: arr(ProviderSummary),
 		logins: arr(LoginView),

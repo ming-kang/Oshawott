@@ -4,7 +4,7 @@ import type { ApprovalDecision, ApprovalView } from "../contracts/chat.ts";
 import { Icon } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { t } from "./i18n/index.ts";
-import { toolLook } from "./tool-card.ts";
+import { toolLook } from "./tool-views.ts";
 import { toastError } from "./ui.ts";
 
 const ApprovalItem = defineComponent({

@@ -1,11 +1,10 @@
-import type { AgentState, ConversationView } from "@earendil-works/pi-durable";
+import type { ConversationView } from "@earendil-works/pi-durable";
 import { shallowRef } from "vue";
 import {
-	Chat, type ApprovalView, type BusyMode, type ChatConfiguration, DEFAULT_BUSY_MODE, type ModelRef, type ProviderSummary, type ThinkingLevel, type Workspace,
+	Chat, type ApprovalView, type ChatConfiguration, type Workspace,
 } from "../contracts/chat.ts";
 import { BACKGROUND_CONTEXT, type Reference } from "../lib/chord.ts";
 import type { PanelHost } from "./connection.ts";
-import { clampThinking, configuredProviders, sameModel, shownModel, supportedThinkingLevels } from "./models.ts";
 import { toastError } from "./ui.ts";
 import { watchMember } from "./watch-member.ts";
 
@@ -14,7 +13,7 @@ export type ChatRef = Reference<typeof Chat>;
 
 type ChatSessionStatus = "new" | "loading" | "open";
 
-/** The Engine objects the panel is showing (`id` undefined is the new-chat screen) and the model they would run with. */
+/** The Engine objects the panel is showing (`id` undefined is the new-chat screen). Reads go through PanelStore. */
 export class ChatSession {
 	readonly #host: PanelHost;
 	readonly #viewChanged: () => void;
@@ -50,10 +49,6 @@ export class ChatSession {
 
 	get status(): ChatSessionStatus {
 		return this.id === undefined ? "new" : this.chat ? "open" : "loading";
-	}
-
-	get busyMode(): BusyMode {
-		return this.#workspace?.busyMode.value ?? DEFAULT_BUSY_MODE;
 	}
 
 	attachWorkspace(workspace: WorkspaceRef) {
@@ -114,41 +109,12 @@ export class ChatSession {
 		return this.chat;
 	}
 
-	get providers(): readonly ProviderSummary[] {
-		return this.workspace?.providers.value ?? [];
-	}
-
-	get connected() {
-		return configuredProviders(this.providers);
-	}
-
-	get chats() {
-		return this.workspace?.chats.value ?? [];
-	}
-
 	get view(): ConversationView | null {
 		return this.loaded && this.id !== undefined ? this.chat?.view.value ?? null : null;
 	}
 
 	get configuring() {
 		return this.#task.value;
-	}
-
-	get model(): ModelRef | undefined {
-		return shownModel(this.providers, this.#current);
-	}
-
-	get thinking(): ThinkingLevel {
-		return this.thinkingFor(this.model);
-	}
-
-	thinkingFor(model: ModelRef | undefined): ThinkingLevel {
-		return clampThinking(supportedThinkingLevels(this.providers, model), this.#thinking);
-	}
-
-	get configuration(): ChatConfiguration | undefined {
-		const model = this.model;
-		return model ? { model, thinkingLevel: this.thinking } : undefined;
 	}
 
 	async with<T>(id: number, use: (target: ChatRef) => Promise<T>): Promise<T> {
@@ -159,20 +125,6 @@ export class ChatSession {
 		} finally {
 			held.release();
 		}
-	}
-
-	matches(configuration: ChatConfiguration) {
-		return sameModel(this.#chatModel, configuration.model) && (this.#agent?.thinkingLevel ?? "off") === configuration.thinkingLevel;
-	}
-
-	/** Before the first send creates a chat, its shown configuration becomes the Workspace default. */
-	async ensureConfiguration(): Promise<ChatConfiguration | undefined> {
-		const configuration = this.configuration;
-		if (configuration && this.id === undefined && this.workspace
-			&& (!sameModel(configuration.model, this.#current) || configuration.thinkingLevel !== this.#thinking)) {
-			await this.workspace.setDefaultConfiguration(configuration, BACKGROUND_CONTEXT);
-		}
-		return configuration;
 	}
 
 	/** One change at a time; a second caller shares the running one. */
@@ -194,21 +146,5 @@ export class ChatSession {
 		return task.finally(() => {
 			if (this.#task.value === task) this.#task.value = undefined;
 		});
-	}
-
-	get #agent() {
-		return this.view?.docs["pi.agent"] as AgentState | undefined;
-	}
-
-	get #chatModel() {
-		return this.#agent?.model;
-	}
-
-	get #current(): ModelRef | undefined {
-		return this.#chatModel ?? this.workspace?.defaultModel.value ?? undefined;
-	}
-
-	get #thinking(): ThinkingLevel {
-		return this.id === undefined ? this.workspace?.defaultThinkingLevel.value ?? "off" : this.#agent?.thinkingLevel ?? "off";
 	}
 }
