@@ -14,6 +14,13 @@ export function input(selector: string, value: string) {
 	element.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+/** A tool card's text once open: a closed card renders its body when it first opens. */
+export async function openedText(card: Element | null | undefined): Promise<string | undefined> {
+	if (!(card instanceof HTMLDetailsElement)) return undefined;
+	card.open = true;
+	return until(() => card.querySelector(".tool-body")?.textContent, 2_000).catch(() => undefined);
+}
+
 export async function until<T>(read: () => T | undefined | null | false | Promise<T | undefined | null | false>, ms = 10_000): Promise<T> {
 	const deadline = Date.now() + ms;
 	for (;;) {

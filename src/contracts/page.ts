@@ -47,8 +47,8 @@ const methods = {
 };
 
 export const Page = remote("oshawott.page", {
-	version: 6,
+	version: 7,
 	params: { tabId: int() },
 	hostAddress: ({ tabId }) => TabHost({ tabId }),
-	variants: { engine: { methods } },
+	methods,
 });

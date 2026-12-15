@@ -384,7 +384,7 @@ export const Transcript = defineComponent({
 			for (const [id, card] of cards) {
 				if (card.settled) continue;
 				const slot = slots.get(id);
-				if (slot) { card.setStatus(slot.status === "done" ? "running" : slot.status); card.setOutput(slot.output); }
+				if (slot) { card.setStatus(slot.status === "done" || slot.status === "running" ? "running" : "pending"); card.setOutput(slot.output); }
 				else card.setStatus(store.busy.value ? "pending" : "stopped");
 			}
 		};

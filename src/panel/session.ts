@@ -9,8 +9,8 @@ import { clampThinking, configuredProviders, sameModel, shownModel, supportedThi
 import { toastError } from "./ui.ts";
 import { watchMember } from "./watch-member.ts";
 
-export type WorkspaceRef = Extract<Reference<typeof Workspace>, { variant: "owner" }>;
-export type ChatRef = Extract<Reference<typeof Chat>, { variant: "owner" }>;
+export type WorkspaceRef = Reference<typeof Workspace>;
+export type ChatRef = Reference<typeof Chat>;
 
 type ChatSessionStatus = "new" | "loading" | "open";
 
@@ -79,7 +79,7 @@ export class ChatSession {
 		});
 		if (id === undefined) return;
 		const next = await this.#host.get(Chat, { id }, BACKGROUND_CONTEXT);
-		if (generation !== this.#generation || this.id !== id || next.variant !== "owner") {
+		if (generation !== this.#generation || this.id !== id) {
 			next.release();
 			return;
 		}
@@ -154,10 +154,6 @@ export class ChatSession {
 	async with<T>(id: number, use: (target: ChatRef) => Promise<T>): Promise<T> {
 		if (this.id === id && this.chat) return use(this.chat);
 		const held = await this.#host.get(Chat, { id }, BACKGROUND_CONTEXT);
-		if (held.variant !== "owner") {
-			held.release();
-			throw new Error("The Engine refused the chat.");
-		}
 		try {
 			return await use(held);
 		} finally {

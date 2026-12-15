@@ -4,7 +4,7 @@ import { createEditTool, createReadTool, createWriteTool } from "@earendil-works
 import { arr, bool, int, map, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { hostOf } from "../platform/patterns.ts";
 import { TOOL_PREVIEW_CHARS, type ToolDetails } from "../tools/details.ts";
-import type { Approvals } from "./approvals.ts";
+import { approval, withdrawApproval } from "./approvals.ts";
 import { ChatFiles, MAX_FILE_BYTES } from "./files.ts";
 
 const FETCH_TIMEOUT_MS = 60_000;
@@ -45,10 +45,11 @@ const lsTool = defineTool({
 const write = createWriteTool();
 const writeTool = {
 	...write,
-	execute: async (...args: Parameters<typeof write.execute>) => ({
-		...await write.execute(...args),
-		details: { kind: "write", bytes: byteLength(args[0].content) } satisfies ToolDetails,
-	}),
+	execute: async (...args: Parameters<typeof write.execute>) => {
+		const result = await write.execute(...args);
+		if (result.kind !== undefined) return result;
+		return { ...result, details: { kind: "write", bytes: byteLength(args[0].content) } satisfies ToolDetails };
+	},
 };
 
 /** Programs need complete data, not `read`'s 50 KiB line preview. Keep each result bounded and out of model tools. */
@@ -145,11 +146,11 @@ export function redirectGuesses(url: URL): string[] {
 
 export interface FilesToolsOptions {
 	readonly fetch: typeof fetch;
-	readonly approvals?: Approvals;
+	/** The user's "ask before acting" preference, read at each call. */
 	readonly confirmActions?: () => boolean;
 }
 
-function fetchTool({ fetch: request, approvals, confirmActions }: FilesToolsOptions) {
+function fetchTool({ fetch: request, confirmActions }: FilesToolsOptions) {
 	return defineTool({
 		name: "fetch",
 		description:
@@ -177,6 +178,7 @@ function fetchTool({ fetch: request, approvals, confirmActions }: FilesToolsOpti
 		}),
 		// POST, PUT, DELETE and saving a body may have effects; never repeat a cut-off call automatically.
 		replay: "unsafe",
+		cancel: withdrawApproval,
 		execute: async (args, api, context) => {
 			let url: URL;
 			try {
@@ -186,8 +188,9 @@ function fetchTool({ fetch: request, approvals, confirmActions }: FilesToolsOpti
 			}
 			if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("Only http and https URLs can be fetched.");
 			const method = args.method ?? "GET";
-			if (method !== "GET" && method !== "HEAD" && approvals !== undefined && confirmActions?.()) {
-				await approvals.request({ chat: api.conversationId, tool: "fetch", target: `${method} ${url.href}`, site: hostOf(url.href) }, context.abortSignal);
+			if (method !== "GET" && method !== "HEAD") {
+				const park = await approval(api, confirmActions?.() === true, { tool: "fetch", target: `${method} ${url.href}`, site: hostOf(url.href) }, context);
+				if (park) return park;
 			}
 			const signal = AbortSignal.any([AbortSignal.timeout(FETCH_TIMEOUT_MS), ...(context.abortSignal ? [context.abortSignal] : [])]);
 			const attempt = (href: string) => request(href, {

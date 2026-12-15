@@ -7,7 +7,6 @@ import { BrokerHost, EngineHost, type Principal, TabHost } from "../contracts/ho
 import { PAGE_LINK_LIMITS } from "../contracts/page.ts";
 import { type Context, createHost, type Host, type HostError, type Link } from "../lib/chord.ts";
 import { ConversationActivity } from "./activity.ts";
-import { Approvals } from "./approvals.ts";
 import { preference, ProvidersDoc, WorkspaceDoc, type WorkspaceState } from "./docs.ts";
 import { panelFacet } from "./facet.ts";
 import { writeInstructions } from "./instructions.ts";
@@ -52,7 +51,6 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 	const now = options.now ?? Date.now;
 	const providers = new ProviderManager({ models: options.models, modelsStore: options.modelsStore, oauth: options.oauth });
 	const logins = new LoginSessions({ models: options.models, setups: options.oauth, now, timeoutMs: options.loginTimeoutMs });
-	const approvals = new Approvals();
 	/** Observed before scheduling starts; until then the preferences' defaults only cover the open itself. */
 	let workspace: WorkspaceState | undefined;
 
@@ -80,12 +78,14 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 
 	const registry = createRegistry();
 	const confirming = () => preference(workspace, "confirmActions");
-	registry.install(browserExtension({ host, approvals, confirmActions: confirming, models: options.models }));
-	registry.install(filesExtension({ fetch: options.fetch ?? ((input, init) => fetch(input, init)), approvals, confirmActions: confirming }));
+	registry.install(browserExtension({ host, confirmActions: confirming, models: options.models }));
+	registry.install(filesExtension({ fetch: options.fetch ?? ((input, init) => fetch(input, init)), confirmActions: confirming }));
 	for (const extension of options.extensions ?? []) registry.install(extension);
 
 	let closing = false;
 	let wakeTimer: ReturnType<typeof setTimeout> | undefined;
+	// Durable arms its first wake while it opens, before the host has loaded; Chord refuses a hold until then.
+	const loaded = Promise.withResolvers<void>();
 	const armWake = (wake: Wake) => {
 		if (closing) return;
 		// The alarm wakes the Engine after its document was stopped; while the document lives, a local timer resumes
@@ -99,7 +99,7 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 				wakeTimer = undefined;
 				harness.resume();
 			}, Math.max(0, wake.at - now()));
-		void using(host, Browser, {}, context, (browser) => browser.armWake({ active: wake.active, at: wake.at }, context)).catch(
+		void loaded.promise.then(() => using(host, Browser, {}, context, (browser) => browser.armWake({ active: wake.active, at: wake.at }, context))).catch(
 			(error) => {
 				if (!closing) onError(error);
 			},
@@ -188,13 +188,14 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 			{
 				name: "oshawott.panel",
 				facet: panelFacet({
-					harness, models: options.models, credentials: options.credentials, providers, admin, logins, approvals,
+					harness, models: options.models, credentials: options.credentials, providers, admin, logins,
 					files: options.files, now, activity, titles, onError,
 				}),
 			},
 		],
 		context,
 	);
+	loaded.resolve();
 	harness.resume();
 
 	return {
@@ -210,7 +211,6 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 			await host.close(context);
 			loginObservation.detach();
 			logins.close();
-			approvals.close();
 			providers.close();
 			titles.close();
 			workspaceObservation.detach();

@@ -222,9 +222,13 @@ try {
 
 	for (const [method, path] of [["GET", "redirect-302"], ["POST", "redirect-307"]]) {
 		await fresh(`${method === "POST" ? "POST" : "Download"} ${site.url}${path}`);
-		const error = await until(`${method} redirect refused`, () => panel.evaluate(() =>
-			document.body.dataset.busy === "false" && document.querySelector('.tool[data-tool="fetch"][data-status="error"] .tool-body')?.textContent || undefined,
-		), 20_000);
+		const error = await until(`${method} redirect refused`, () => panel.evaluate(() => {
+			const card = document.body.dataset.busy === "false" && document.querySelector('.tool[data-tool="fetch"][data-status="error"]');
+			if (!card) return undefined;
+			// A closed card renders its body when it first opens.
+			card.open = true;
+			return card.querySelector(".tool-body")?.textContent || undefined;
+		}), 20_000);
 		await panel.click("#files-toggle");
 		const empty = await until("no file from the redirect", () => panel.$("#files .files-empty"));
 		step(`${method} ${path} refused without saving`, error.includes("request the final URL directly") && Boolean(empty));

@@ -6,7 +6,7 @@ import { click, control, input, until } from "./dom.ts";
 export { click, control, input, until };
 
 type Step = { name: string; ok: boolean; detail?: string };
-type Source = Pick<Extract<Reference<typeof Workspace>, { variant: "owner" }>, "providers" | "defaultModel" | "setDefaultConfiguration">;
+type Source = Pick<Reference<typeof Workspace>, "providers" | "defaultModel" | "setDefaultConfiguration">;
 const context = BACKGROUND_CONTEXT;
 export async function pickBuiltin(id: string) {
 	const option = await until(() => control<HTMLElement>(`#builtin-provider-list [data-provider="${id}"]`));

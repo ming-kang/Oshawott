@@ -8,7 +8,7 @@ import { testVueComponents } from "./vue.tsx";
 import { h } from "../ui.ts";
 
 type Step = { name: string; ok: boolean; detail?: string };
-type Source = Pick<Extract<Reference<typeof Workspace>, { variant: "owner" }>,
+type Source = Pick<Reference<typeof Workspace>,
 	"chats" | "createChat" | "deleteChat" | "renameChat" | "busyMode" | "setBusyMode" | "providers" | "defaultModel" | "setDefaultConfiguration"
 	| "autoTitle" | "autoCompaction" | "autoRetry" | "confirmActions" | "setPreference"
 	| "instructions" | "setInstructions" | "resetInstructions" | "logins" | "removeCredential"

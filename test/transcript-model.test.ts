@@ -87,7 +87,7 @@ test("retry and final failure reuse the tail notice, while a response folds earl
 	const entries = [user(1), failed(2), failed(3)];
 	const items = transcriptItems(view(entries));
 	const notices = (rows: ReturnType<typeof transcriptRows>["rows"]) => rows.flatMap((row) => row.kind === "item" ? [row.row.notice?.mode] : []);
-	const retry = transcriptRows(items, { run: { taskId, turns: 0, inputs: [] }, generation: { attempt: 2, retry: { at: 100, error: "failure 3" } } });
+	const retry = transcriptRows(items, { run: { taskId, turns: 0, inputs: [] }, generation: { attempt: 2, retry: { from: 0, at: 100, error: "failure 3" } } });
 	assert.deepEqual(notices(retry.rows), [undefined, "recovered", "retrying"]);
 	const failure = transcriptRows(items, { runFailure: { reason: "model_error", inputs: [], taskId } });
 	assert.equal(failure.lastError, "failure 3");

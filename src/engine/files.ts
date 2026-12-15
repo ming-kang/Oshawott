@@ -324,6 +324,16 @@ export class ChatFiles implements ExecutionEnv {
 		});
 	}
 
+	/** A committed IndexedDB transaction is already durable: this only checks that the directory exists. */
+	async flushDir(path: string, context: Context): Promise<Result<void, FileError>> {
+		const target = this.#resolve(path);
+		return this.#run("readonly", context, target, async (tx) => {
+			const entry = await this.#get(tx, target);
+			if (!entry) return notFound(target);
+			return entry.kind === "directory" ? ok(undefined) : fail("not_directory", `Not a directory: ${target}`, target);
+		});
+	}
+
 	async renameFile(sourcePath: string, destinationPath: string, context: Context): Promise<Result<void, FileError>> {
 		const source = this.#resolve(sourcePath);
 		const destination = this.#resolve(destinationPath);

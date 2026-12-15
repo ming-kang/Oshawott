@@ -18,10 +18,10 @@ export const context = BACKGROUND_CONTEXT;
 export const ignore = () => {};
 
 type OnError = (error: unknown) => void;
-export type BrowserMembers = Implementation<typeof Browser>["members"];
-export type PageMembers = Implementation<typeof Page>["members"];
-export type WorkspaceRef = Extract<Reference<typeof Workspace>, { variant: "owner" }>;
-export type ChatRef = Extract<Reference<typeof Chat>, { variant: "owner" }>;
+export type BrowserMembers = Implementation<typeof Browser>;
+export type PageMembers = Implementation<typeof Page>;
+export type WorkspaceRef = Reference<typeof Workspace>;
+export type ChatRef = Reference<typeof Chat>;
 
 const unused = async (): Promise<never> => {
 	throw new Error("unused");
@@ -41,7 +41,7 @@ export function fakeBrowser(overrides: Partial<BrowserMembers> = {}): BrowserMem
 export async function serveBrowser(members = fakeBrowser(), onError: OnError = ignore): Promise<Host<Principal>> {
 	const broker = createHost<Principal>({ address: BrokerHost(), principal: { kind: "broker" }, onError });
 	await broker.load([{ name: "broker", facet: defineFacet<Principal>((host) => {
-		host.serve(Browser, () => ({ variant: "engine", members }));
+		host.serve(Browser, () => members);
 	}) }], context);
 	return broker;
 }
@@ -49,7 +49,7 @@ export async function serveBrowser(members = fakeBrowser(), onError: OnError = i
 export async function servePage(tabId: number, members: PageMembers, onError: OnError = ignore): Promise<Host<Principal>> {
 	const page = createHost<Principal>({ address: TabHost({ tabId }), principal: { kind: "tab", tabId }, onError });
 	await page.load([{ name: "page", facet: defineFacet<Principal>((host) => {
-		host.serve(Page, () => ({ variant: "engine", members }));
+		host.serve(Page, () => members);
 	}) }], context);
 	return page;
 }
@@ -108,13 +108,11 @@ export async function connectPanel(engine: Engine, options: { pair?: LinkPair; o
 	host.connect(panelEnd, { principal: { kind: "engine" } }, context);
 	await host.load([], context);
 	const workspace = await host.get(Workspace, {}, context);
-	if (workspace.variant !== "owner") throw new Error("The Engine did not give the panel its Workspace");
 	const chats = new Set<ChatRef>();
 	return {
 		host, workspace,
 		async chat(id) {
 			const chat = await host.get(Chat, { id }, context);
-			if (chat.variant !== "owner") throw new Error(`The Engine did not give the panel chat ${id}`);
 			chats.add(chat);
 			return chat;
 		},

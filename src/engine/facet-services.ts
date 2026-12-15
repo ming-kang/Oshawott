@@ -3,7 +3,6 @@ import type { Harness } from "@earendil-works/pi-durable";
 import { ChordError } from "../lib/chord.ts";
 import type { KeyedSerial } from "../lib/serial.ts";
 import type { ConversationActivity } from "./activity.ts";
-import type { Approvals } from "./approvals.ts";
 import type { FileBackend } from "./files.ts";
 import type { LoginSessions } from "./oauth.ts";
 import type { ProviderAdmin } from "./provider-admin.ts";
@@ -17,7 +16,6 @@ export interface EngineServices {
 	readonly providers: ProviderManager;
 	readonly admin: ProviderAdmin;
 	readonly logins: LoginSessions;
-	readonly approvals: Approvals;
 	readonly files: FileBackend;
 	readonly now: () => number;
 	readonly activity: ConversationActivity;

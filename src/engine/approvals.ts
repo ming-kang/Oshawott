@@ -1,73 +1,68 @@
+import { type ConversationId, defineDoc, defineSignal, type Harness, type TaskId, type ToolExecutionApi, type ToolPark } from "@earendil-works/pi-durable";
+import type { JsonValue } from "@earendil-works/chord/json";
+import { bool, obj } from "@earendil-works/pi-schema";
 import type { ApprovalDecision, ApprovalView } from "../contracts/chat.ts";
-import { Published } from "./published.ts";
+import type { Context } from "../lib/chord.ts";
 
-export type ApprovalSnapshot = { items: (ApprovalView & { chat: number })[] };
-export type ApprovalRequest = Omit<ApprovalView, "id"> & { chat: number };
-
-type Pending = { view: ApprovalView & { chat: number }; settle(allowed: boolean): void };
+export type ApprovalRequest = Omit<ApprovalView, "id">;
+type ApprovalItem = ApprovalView & { taskId: number };
 
 /** What the model reads when the user says no: an instruction, not a failure to work around. */
 export const DECLINED = "The user declined this action. Do not retry it or reach the same result another way; ask what they want instead.";
 
+/** The user's answer to the one question a tool call may ask. */
+const Answer = defineSignal({ name: "oshawott.approval", version: 1, schema: obj({ allow: bool() }) });
+const ANSWER = "answer";
+
+/** The questions a chat's parked tool calls wait on; a fork starts with none. */
+export const ApprovalsDoc = defineDoc<{ items: ApprovalItem[] }>({
+	kind: "oshawott.approvals",
+	version: 1,
+	scope: "conversation",
+	history: "latest",
+	fork: "initial",
+	initial: () => ({ items: [] }),
+	checkpointWhen: () => true,
+});
+
 /**
- * Actions waiting for the user's yes or no. They live in the Engine's memory: an Engine that is recycled while one
- * waits interrupts that tool call, which is `unsafe` and therefore never replayed.
+ * Asks the user before a tool acts, when `ask`. The call parks holding no Engine, so the question outlives a recycled
+ * Engine; the answer wakes it and `execute()` runs again from the top to here: `undefined` once allowed, `DECLINED`
+ * once denied, also when what made it ask changed meanwhile. `checkpoint` keeps what only the first run saw, for the
+ * rerun (`api.checkpoint`).
  */
-export class Approvals {
-	readonly #pending = new Map<string, Pending>();
-	readonly #published = new Published<ApprovalSnapshot>({ items: [] });
-
-	readonly observe = this.#published.observe.bind(this.#published);
-
-	request(request: ApprovalRequest, signal?: AbortSignal): Promise<void> {
-		signal?.throwIfAborted();
-		return new Promise((resolve, reject) => {
-			const id = crypto.randomUUID();
-			const aborted = () => {
-				this.#pending.delete(id);
-				this.#publish();
-				reject(signal?.reason ?? new Error("aborted"));
-			};
-			signal?.addEventListener("abort", aborted, { once: true });
-			this.#pending.set(id, {
-				view: { ...request, id },
-				settle: (allowed) => {
-					signal?.removeEventListener("abort", aborted);
-					if (allowed) resolve();
-					else reject(new Error(DECLINED));
-				},
-			});
-			this.#publish();
-		});
+export async function approval(api: ToolExecutionApi, ask: boolean, request: ApprovalRequest, context: Context, checkpoint?: JsonValue): Promise<ToolPark | undefined> {
+	if (!ask && api.wake === undefined) return undefined;
+	const answer = await api.readSignal(Answer, ANSWER, context);
+	if (answer?.kind === "value") {
+		if (answer.value.allow) return undefined;
+		throw new Error(DECLINED);
 	}
+	const id = String(api.taskId);
+	await api.commit(async (tx) => {
+		const doc = await tx.doc(ApprovalsDoc, api.conversationId);
+		doc.items = [...doc.items.filter((item) => item.id !== id), { ...request, id, taskId: api.taskId }];
+	}, context);
+	return { kind: "sleep", signals: [Answer.key(ANSWER)], ...(checkpoint === undefined ? {} : { checkpoint }) };
+}
 
-	/** `false` when the request is no longer waiting (answered in another panel, or its run was stopped). */
-	decide(id: string, decision: ApprovalDecision): boolean {
-		const pending = this.#pending.get(id);
-		if (!pending) return false;
-		this.#pending.delete(id);
-		pending.settle(decision === "allow");
-		this.#publish();
-		return true;
-	}
+/** A tool's `cancel`: a parked call that was stopped no longer asks. */
+export async function withdrawApproval(_args: unknown, api: ToolExecutionApi, context: Context): Promise<void> {
+	const id = String(api.taskId);
+	await api.commit(async (tx) => {
+		const doc = await tx.doc(ApprovalsDoc, api.conversationId);
+		if (doc.items.some((item) => item.id === id)) doc.items = doc.items.filter((item) => item.id !== id);
+	}, context);
+}
 
-	/** A reset or removed chat: its waiting actions are declined. */
-	forget(chat: number) {
-		for (const [id, pending] of this.#pending) {
-			if (pending.view.chat !== chat) continue;
-			this.#pending.delete(id);
-			pending.settle(false);
-		}
-		this.#publish();
-	}
-
-	close() {
-		for (const pending of this.#pending.values()) pending.settle(false);
-		this.#pending.clear();
-		this.#published.close();
-	}
-
-	#publish() {
-		this.#published.set({ items: [...this.#pending.values()].map((pending) => ({ ...pending.view })) });
-	}
+/** Delivers the user's answer and drops the question, which is gone already when another panel answered it. */
+export async function decideApproval(harness: Harness, conversationId: ConversationId, id: string, decision: ApprovalDecision, context: Context) {
+	await harness.commit(async (tx) => {
+		const doc = await tx.doc(ApprovalsDoc, conversationId);
+		const item = doc.items.find((each) => each.id === id);
+		if (!item) return;
+		// Before the commit's first write, as `tx.signal()` requires. A call stopped meanwhile answers `closed`.
+		await tx.signal(item.taskId as TaskId, Answer, ANSWER, { allow: decision === "allow" });
+		doc.items = doc.items.filter((each) => each.id !== id);
+	}, context);
 }

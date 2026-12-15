@@ -1,19 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, InMemoryCredentialStore } from "@earendil-works/pi-ai";
+import type { Storage } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { type Tab } from "../src/contracts/browser.ts";
-import { Approvals, DECLINED } from "../src/engine/approvals.ts";
+import { DECLINED } from "../src/engine/approvals.ts";
 import { ChatFiles, type FileBackend } from "../src/engine/files.ts";
 import { readToolDetails } from "../src/tools/details.ts";
 import { openFiles } from "./support/files.ts";
 import { until } from "./support/wait.ts";
-import { type BrowserMembers, connectPanel, context, fakeBrowser, linkTo, openEngine, type PageMembers, serveBrowser, servePage, useModel } from "./support/world.ts";
+import {
+	type BrowserMembers, connectPanel, context, fakeBrowser, linkTo, openEngine, type PageMembers, persistentStorage, serveBrowser, servePage, useModel,
+} from "./support/world.ts";
 
 type ToolResult = { role: "toolResult"; toolName: string; isError: boolean; details?: unknown; content: { type: string; text?: string }[] };
 
 /** An Engine with a scripted model, a browser of `tabs` (the first is active) and one page that counts its clicks. */
-async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>; page?: Partial<PageMembers>; fetch?: typeof fetch; files?: FileBackend } = {}) {
+async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>; page?: Partial<PageMembers>; fetch?: typeof fetch; files?: FileBackend; storage?: Storage } = {}) {
 	const opened: string[] = [];
 	const clicks: number[] = [];
 	const broker = await serveBrowser(fakeBrowser({
@@ -49,18 +52,26 @@ async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>
 	const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux" }] });
 	const models = createModels({ credentials: new InMemoryCredentialStore() });
 	models.setProvider(faux.provider);
-	const engine = await openEngine(broker, { models, files: options.files, tab: async (tabId) => linkTo(await page(tabId)), ...(options.fetch ? { fetch: options.fetch } : {}) });
-	const panel = await connectPanel(engine);
-	const { workspace } = panel;
-	await useModel(workspace, faux);
-	const chatId = await workspace.createChat({}, context);
-	const chat = await panel.chat(chatId);
+	const open = async () => {
+		const engine = await openEngine(broker, {
+			models, files: options.files, storage: options.storage, tab: async (tabId) => linkTo(await page(tabId)), ...(options.fetch ? { fetch: options.fetch } : {}),
+		});
+		return { engine, panel: await connectPanel(engine) };
+	};
+	let { engine, panel } = await open();
+	await useModel(panel.workspace, faux);
+	const chatId = await panel.workspace.createChat({}, context);
+	let chat = await panel.chat(chatId);
 	let request = 0;
+	/** Sends a prompt the model answers with one tool call. */
+	const start = async (tool: string, args: Record<string, unknown>, tabId?: number) => {
+		faux.setResponses([fauxAssistantMessage(fauxToolCall(tool, args as never), { stopReason: "toolUse" }), fauxAssistantMessage("Done.")]);
+		await chat.send({ text: "go", requestId: `r${++request}`, ...(tabId === undefined ? {} : { tabId }) }, context);
+	};
 	/** Sends a prompt the model answers with one tool call, and returns that call's result once the run has ended. */
 	const call = async (tool: string, args: Record<string, unknown>, tabId?: number, during?: () => Promise<void>) => {
-		faux.setResponses([fauxAssistantMessage(fauxToolCall(tool, args as never), { stopReason: "toolUse" }), fauxAssistantMessage("Done.")]);
 		const before = chat.view.value?.entries.length ?? 0;
-		await chat.send({ text: "go", requestId: `r${++request}`, ...(tabId === undefined ? {} : { tabId }) }, context);
+		await start(tool, args, tabId);
 		await during?.();
 		await until(() => {
 			const entries = chat.view.value?.entries ?? [];
@@ -77,7 +88,16 @@ async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>
 		await chat.decide({ id: asked!.id, decision }, context);
 	};
 	return {
-		workspace, chat, chatId, call, clicks, opened, decide,
+		get workspace() { return panel.workspace; },
+		get chat() { return chat; },
+		chatId, start, call, clicks, opened, decide,
+		/** Closes the Engine and opens another on the same storage, as when the browser recycles it. */
+		restart: async () => {
+			await panel.close();
+			await engine.close();
+			({ engine, panel } = await open());
+			chat = await panel.chat(chatId);
+		},
 		close: async () => {
 			await panel.close();
 			await engine.close();
@@ -483,24 +503,37 @@ test("tab_open opens http(s) URLs directly when confirmation is off and asks onl
 	}
 });
 
-test("approvals settle each decision individually and decline waiting items on forget, abort, and close", async () => {
-	const approvals = new Approvals();
-	const request = (chat: number) => approvals.request({ chat, tool: "page_click", target: "x", site: "example.com" });
-	const settled = (promise: Promise<void>) => promise.then(() => "allowed", (error: Error) => error.message);
-	const first = settled(request(1));
-	const second = settled(request(1));
-	const other = settled(request(2));
-	const { value } = await approvals.observe({ advance: () => {}, end: () => {} });
-	assert.equal(value.items.length, 3);
-	assert.equal(approvals.decide(value.items[0]!.id, "allow"), true);
-	assert.equal(await first, "allowed");
-	approvals.forget(2);
-	assert.equal(await other, DECLINED);
-	const aborted = new AbortController();
-	const stopped = settled(approvals.request({ chat: 3, tool: "page_click", target: "x", site: "example.com" }, aborted.signal));
-	aborted.abort(new Error("stopped"));
-	assert.equal(await stopped, "stopped");
-	approvals.close();
-	assert.equal(await second, DECLINED);
-	assert.equal(approvals.decide("gone", "allow"), false);
+test("a waiting approval outlives a recycled Engine, and Stop withdraws one", async () => {
+	const f = await fixture([tab(7, "example.com")], { storage: persistentStorage() });
+	try {
+		await f.workspace.setPreference({ key: "confirmActions", enabled: true }, context);
+		await until(() => f.workspace.confirmActions.value || undefined, "the preference");
+		const asked = () => until(() => f.chat.approvals.value[0], "the approval request");
+		const clicked = await f.call("page_click", { ref: "e1" }, 7, async () => {
+			const before = await asked();
+			await f.restart();
+			assert.deepEqual(await asked(), before, "the question is stored, not held by the Engine that asked it");
+			assert.deepEqual(f.clicks, []);
+			await f.chat.decide({ id: before.id, decision: "allow" }, context);
+		});
+		assert.equal(clicked.isError, false);
+		assert.deepEqual(f.clicks, [7]);
+		assert.equal(f.chat.approvals.value.length, 0);
+
+		await f.start("page_click", { ref: "e1" }, 7);
+		await asked();
+		await f.chat.abort(context);
+		await until(() => f.chat.approvals.value.length === 0 || undefined, "the question Stop withdrew");
+
+		const denied = await f.call("page_click", { ref: "e1" }, 7, async () => {
+			const waiting = await asked();
+			await f.workspace.setPreference({ key: "confirmActions", enabled: false }, context);
+			await until(() => !f.workspace.confirmActions.value || undefined, "confirmation off");
+			await f.chat.decide({ id: waiting.id, decision: "deny" }, context);
+		});
+		assert.equal(denied.isError, true, "the answer decides, though confirmation was turned off while it waited");
+		assert.deepEqual(f.clicks, [7]);
+	} finally {
+		await f.close();
+	}
 });

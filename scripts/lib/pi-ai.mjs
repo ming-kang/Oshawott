@@ -14,7 +14,7 @@ export const BROWSER_FLOWS = {
 	xai: ["loadXaiOAuth", "./xai.js", "xaiOAuth"],
 };
 /** Flows built on a loopback callback server; their providers are registered without OAuth. */
-const NODE_FLOWS = ["loadOpenAIChatGPTOAuth", "loadOpenRouterOAuth", "loadRadiusOAuth"];
+const NODE_FLOWS = ["loadOpenAIChatGPTOAuth", "loadGoogleAiUltraOAuth", "loadOpenRouterOAuth", "loadRadiusOAuth"];
 
 const OAUTH_DIR = /[\\/]pi-ai[\\/]dist[\\/]auth[\\/]oauth[\\/]/;
 
@@ -53,7 +53,8 @@ export function piOAuth() {
 
 /** Pi-AI modules that reach Node (files, environment, the AWS SDK) through `import()` of a variable. */
 const NODE_ONLY = /[\\/]pi-ai[\\/]dist[\\/](?:auth[\\/]context|env-api-keys|api[\\/]bedrock-converse-stream\.lazy)\.js$/;
-const VARIABLE_IMPORT = /\bimport\(__rewriteRelativeImportExtension\((\w+)\)\)/g;
+/** The specifier, bare or resolved against the module (`new URL(specifier, import.meta.url).href`). */
+const VARIABLE_IMPORT = /\bimport\(__rewriteRelativeImportExtension\((?:new URL\((\w+), import\.meta\.url\)\.href|(\w+))\)\)/g;
 
 /**
  * In a browser those imports can only fail (or never run: Bedrock is not offered), so they fail without loading
@@ -65,8 +66,8 @@ export function piNodeOnly() {
 		setup(build) {
 			build.onLoad({ filter: NODE_ONLY }, async (args) => {
 				const source = await readFile(args.path, "utf8");
-				const contents = source.replace(VARIABLE_IMPORT, (_, specifier) =>
-					`Promise.reject(new Error(\`\${${specifier}} is not available in a browser.\`))`);
+				const contents = source.replace(VARIABLE_IMPORT, (_, resolved, bare) =>
+					`Promise.reject(new Error(\`\${${resolved ?? bare}} is not available in a browser.\`))`);
 				if (contents === source) throw new Error(`${args.path} no longer has the import() this build replaces`);
 				return { contents, resolveDir: dirname(args.path), loader: "js" };
 			});

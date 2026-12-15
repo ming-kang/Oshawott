@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
-import type { ToolExecutionApi, ToolExecutionResult } from "@earendil-works/pi-durable";
+import type { ToolExecutionApi, ToolExecutionResult, ToolPark } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { ChatFiles, MAX_FILE_BYTES } from "../src/engine/files.ts";
 import { filesExtension, MAX_READ_CHARS, redirectGuesses } from "../src/engine/files-tools.ts";
@@ -10,7 +10,7 @@ import { readToolDetails } from "../src/tools/details.ts";
 import { openFiles } from "./support/files.ts";
 import { context } from "./support/world.ts";
 
-type FetchCall = (args: Record<string, unknown>, ctx?: Context) => Promise<ToolExecutionResult>;
+type FetchCall = (args: Record<string, unknown>, ctx?: Context) => Promise<ToolExecutionResult | ToolPark>;
 
 async function withFetch(network: typeof fetch, use: (call: FetchCall, files: ChatFiles) => Promise<void>) {
 	const files = new ChatFiles(await openFiles(), 1);
@@ -19,7 +19,7 @@ async function withFetch(network: typeof fetch, use: (call: FetchCall, files: Ch
 	await use(call, files);
 }
 
-const valueOf = (result: ToolExecutionResult) => result.structuredOutput as { bytes: number; body?: string; truncated?: boolean; savedTo?: string };
+const valueOf = (result: ToolExecutionResult | ToolPark) => result.structuredOutput as { bytes: number; body?: string; truncated?: boolean; savedTo?: string };
 
 test("fetch refuses invalid schemes before requesting or writing", async () => {
 	let requests = 0;

@@ -144,7 +144,13 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 		click("#files-back");
 		for (const [method, path] of [["GET", "redirect-302"], ["POST", "redirect-307"]]) {
 			await fresh(`${method === "POST" ? "POST" : "Download"} ${origin}/${path}`);
-			const error = await until(() => document.body.dataset.busy === "false" ? document.querySelector('.tool[data-tool="fetch"][data-status="error"] .tool-body')?.textContent : undefined, 20_000);
+			const error = await until(() => {
+				const card = document.body.dataset.busy === "false" ? document.querySelector<HTMLDetailsElement>('.tool[data-tool="fetch"][data-status="error"]') : null;
+				if (!card) return undefined;
+				// A closed card renders its body when it first opens.
+				card.open = true;
+				return card.querySelector(".tool-body")?.textContent || undefined;
+			}, 20_000);
 			click("#files-toggle");
 			await until(() => document.querySelector("#files .files-empty"));
 			step(`${method} ${path} refused without saving`, error.includes("request the final URL directly"));

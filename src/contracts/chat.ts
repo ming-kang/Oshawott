@@ -142,56 +142,52 @@ export type ChatSummary = Static<typeof ChatSummary>;
 export const MAX_INSTRUCTIONS_CHARS = 100_000;
 
 export const Workspace = remote("oshawott.workspace", {
-	version: 10,
+	version: 11,
 	params: {},
 	hostAddress: () => EngineHost(),
-	variants: {
-		owner: {
-			state: {
-				chats: arr(ChatSummary),
-				defaultModel: union([ModelRef, nul()]),
-				defaultThinkingLevel: ThinkingLevel,
-				busyMode: BusyMode,
-				autoTitle: bool(),
-				autoCompaction: bool(),
-				autoRetry: bool(),
-				confirmActions: bool(),
-				instructions: str(),
-				providers: arr(ProviderSummary),
-				logins: arr(LoginView),
-			},
-			methods: {
-				/** `title` empty or absent: the chat takes its first message's beginning when it is sent. */
-				createChat: method(obj({ title: opt(str()) }), int()),
-				/** Removes the chat from the list (stopping its run) and deletes its files; its record stays in storage. */
-				deleteChat: method(obj({ id: int() })),
-				/** Empty titles restore the first-message fallback but still count as a manual title decision. */
-				renameChat: method(obj({ id: int(), title: str({ max: 500 }) })),
-				/** Starts a new chat from `id`'s history before the user entry `entry` and resends that input (its text replaced by `text` when given). The original chat is unchanged. */
-				forkChat: method(obj({ id: int(), entry: typed<EntryId>(int()), title: str({ max: 500 }), text: opt(str({ max: 1_000_000 })), requestId: str({ min: 1, max: 200 }) }), int()),
-				setPreference: method(obj({ key: Preference, enabled: bool() })),
-				/** Blank text restores the built-in instructions; both return the instructions now in effect. */
-				setInstructions: method(obj({ instructions: str({ max: MAX_INSTRUCTIONS_CHARS }) }), str()),
-				resetInstructions: method(undefined, str()),
-				setApiKey: method(obj({ provider: str(), key: str({ min: 1 }) })),
-				/** Signs out or forgets the API key: cancels any pending sign-in and deletes the provider's stored credential. */
-				removeCredential: method(obj({ provider: str() })),
-				/** Starts an account sign-in, or returns the one already pending for this provider. */
-				startLogin: method(obj({ provider: str() }), str()),
-				answerLogin: method(obj({ id: str(), promptId: str(), value: str({ max: 8192 }) })),
-				cancelLogin: method(obj({ id: str() })),
-				dismissLogin: method(obj({ id: str() })),
-				saveProvider: method(obj({ profile: ProviderProfile, key: opt(str({ min: 1 })) })),
-				deleteProvider: method(obj({ provider: str() })),
-				refreshProvider: method(obj({ provider: str() })),
-				probeModels: method(
-					obj({ provider: opt(str()), baseUrl: str({ min: 1, max: 2048 }), api: ModelApi, key: opt(str({ min: 1 })) }),
-					ProbeModelsResult,
-				),
-				setDefaultConfiguration: method(ChatConfiguration),
-				setBusyMode: method(BusyMode),
-			},
-		},
+	state: {
+		chats: arr(ChatSummary),
+		defaultModel: union([ModelRef, nul()]),
+		defaultThinkingLevel: ThinkingLevel,
+		busyMode: BusyMode,
+		autoTitle: bool(),
+		autoCompaction: bool(),
+		autoRetry: bool(),
+		confirmActions: bool(),
+		instructions: str(),
+		providers: arr(ProviderSummary),
+		logins: arr(LoginView),
+	},
+	methods: {
+		/** `title` empty or absent: the chat takes its first message's beginning when it is sent. */
+		createChat: method(obj({ title: opt(str()) }), int()),
+		/** Removes the chat from the list (stopping its run) and deletes its files; its record stays in storage. */
+		deleteChat: method(obj({ id: int() })),
+		/** Empty titles restore the first-message fallback but still count as a manual title decision. */
+		renameChat: method(obj({ id: int(), title: str({ max: 500 }) })),
+		/** Starts a new chat from `id`'s history before the user entry `entry` and resends that input (its text replaced by `text` when given). The original chat is unchanged. */
+		forkChat: method(obj({ id: int(), entry: typed<EntryId>(int()), title: str({ max: 500 }), text: opt(str({ max: 1_000_000 })), requestId: str({ min: 1, max: 200 }) }), int()),
+		setPreference: method(obj({ key: Preference, enabled: bool() })),
+		/** Blank text restores the built-in instructions; both return the instructions now in effect. */
+		setInstructions: method(obj({ instructions: str({ max: MAX_INSTRUCTIONS_CHARS }) }), str()),
+		resetInstructions: method(undefined, str()),
+		setApiKey: method(obj({ provider: str(), key: str({ min: 1 }) })),
+		/** Signs out or forgets the API key: cancels any pending sign-in and deletes the provider's stored credential. */
+		removeCredential: method(obj({ provider: str() })),
+		/** Starts an account sign-in, or returns the one already pending for this provider. */
+		startLogin: method(obj({ provider: str() }), str()),
+		answerLogin: method(obj({ id: str(), promptId: str(), value: str({ max: 8192 }) })),
+		cancelLogin: method(obj({ id: str() })),
+		dismissLogin: method(obj({ id: str() })),
+		saveProvider: method(obj({ profile: ProviderProfile, key: opt(str({ min: 1 })) })),
+		deleteProvider: method(obj({ provider: str() })),
+		refreshProvider: method(obj({ provider: str() })),
+		probeModels: method(
+			obj({ provider: opt(str()), baseUrl: str({ min: 1, max: 2048 }), api: ModelApi, key: opt(str({ min: 1 })) }),
+			ProbeModelsResult,
+		),
+		setDefaultConfiguration: method(ChatConfiguration),
+		setBusyMode: method(BusyMode),
 	},
 });
 
@@ -201,61 +197,57 @@ export const PanelEntryQuery = obj({
 export type PanelEntryQuery = Static<typeof PanelEntryQuery>;
 
 export const Chat = remote("oshawott.chat", {
-	version: 8,
+	version: 9,
 	params: { id: int() },
 	hostAddress: () => EngineHost(),
-	variants: {
-		owner: {
-			state: {
-				/** Null until Durable produces its first conversation view. */
-				view: typed<ConversationView | null>(unknown()),
-				/** The tab the page tools act on; null before the first message and after that tab is closed. */
-				target: union([int(), nul()]),
-				approvals: arr(ApprovalView),
-			},
-			methods: {
-				/**
-				 * Admits the user's text. `requestId` makes a retried send land once; `tabId` is the tab the panel shows,
-				 * the page tools' default target from now on; `whenBusy` steers the running run or queues a follow-up.
-				 */
-				send: method(
-					obj({
-						text: str({ max: 1_000_000 }),
-						requestId: str({ min: 1, max: 200 }),
-						tabId: opt(int()),
-						whenBusy: opt(BusyMode),
-						attachments: opt(AttachmentInputs),
-					}),
-					int(),
-				),
-				/** Edit content and/or delivery while queued. Removed attachment paths must belong to that queued message. */
-				updateQueued: method(
-					obj({
-						id: int(), text: opt(str({ max: 1_000_000 })), whenBusy: opt(BusyMode),
-						requestId: opt(str({ min: 1, max: 200 })),
-						attachments: opt(AttachmentInputs), removeAttachments: opt(arr(str(), { max: MAX_ATTACHMENTS })),
-					}),
-					QueueUpdateResult,
-				),
-				cancelQueued: method(obj({ id: int() }), QueueCancelResult),
-				/** Continue an idle failed run: tries again from where it stopped, placing any inputs left queued. */
-				continueQueued: method(undefined, int()),
-				decide: method(obj({ id: str(), decision: ApprovalDecision })),
-				abort: method(),
-				/** Cancel the old run and its queued inputs, then start a new context without deleting this chat's files. */
-				reset: method(),
-				/** Updates both in one transaction; an omitted thinking level is clamped from this chat's current level. */
-				configure: method(ChatConfiguration),
-				/** Raw immutable transcript pages; ConversationTranscript merges them with the watched window. */
-				entries: method(
-					obj({ query: PanelEntryQuery, limit: int({ min: 1, max: 200 }), cursor: opt(typed<Cursor>(unknown())) }),
-					typed<Page<EntryRecord, Cursor>>(unknown()),
-				),
-				/** The chat's files below `/workspace` (what the model wrote or downloaded), by path relative to it. */
-				files: method(undefined, arr(ChatFile)),
-				readFile: method(obj({ path: str() }), bytes({ max: MAX_FILE_BYTES })),
-				removeFile: method(obj({ path: str() })),
-			},
-		},
+	state: {
+		/** Null until Durable produces its first conversation view. */
+		view: typed<ConversationView | null>(unknown()),
+		/** The tab the page tools act on; null before the first message and after that tab is closed. */
+		target: union([int(), nul()]),
+		approvals: arr(ApprovalView),
+	},
+	methods: {
+		/**
+		 * Admits the user's text. `requestId` makes a retried send land once; `tabId` is the tab the panel shows,
+		 * the page tools' default target from now on; `whenBusy` steers the running run or queues a follow-up.
+		 */
+		send: method(
+			obj({
+				text: str({ max: 1_000_000 }),
+				requestId: str({ min: 1, max: 200 }),
+				tabId: opt(int()),
+				whenBusy: opt(BusyMode),
+				attachments: opt(AttachmentInputs),
+			}),
+			int(),
+		),
+		/** Edit content and/or delivery while queued. Removed attachment paths must belong to that queued message. */
+		updateQueued: method(
+			obj({
+				id: int(), text: opt(str({ max: 1_000_000 })), whenBusy: opt(BusyMode),
+				requestId: opt(str({ min: 1, max: 200 })),
+				attachments: opt(AttachmentInputs), removeAttachments: opt(arr(str(), { max: MAX_ATTACHMENTS })),
+			}),
+			QueueUpdateResult,
+		),
+		cancelQueued: method(obj({ id: int() }), QueueCancelResult),
+		/** Continue an idle failed run: tries again from where it stopped, placing any inputs left queued. */
+		continueQueued: method(undefined, int()),
+		decide: method(obj({ id: str(), decision: ApprovalDecision })),
+		abort: method(),
+		/** Cancel the old run and its queued inputs, then start a new context without deleting this chat's files. */
+		reset: method(),
+		/** Updates both in one transaction; an omitted thinking level is clamped from this chat's current level. */
+		configure: method(ChatConfiguration),
+		/** Raw immutable transcript pages; ConversationTranscript merges them with the watched window. */
+		entries: method(
+			obj({ query: PanelEntryQuery, limit: int({ min: 1, max: 200 }), cursor: opt(typed<Cursor>(unknown())) }),
+			typed<Page<EntryRecord, Cursor>>(unknown()),
+		),
+		/** The chat's files below `/workspace` (what the model wrote or downloaded), by path relative to it. */
+		files: method(undefined, arr(ChatFile)),
+		readFile: method(obj({ path: str() }), bytes({ max: MAX_FILE_BYTES })),
+		removeFile: method(obj({ path: str() })),
 	},
 });

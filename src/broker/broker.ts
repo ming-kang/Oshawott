@@ -241,72 +241,69 @@ export async function startBroker(context: Context): Promise<Host<Principal>> {
 					self.serve(Browser, (_params, principal) => {
 						if (principal.kind !== "engine") throw new Error("Only the Engine uses the browser.");
 						return {
-							variant: "engine",
-							members: {
-								listTabs: async () => tabsOf(await ext.tabs.query({})),
-								getTab: async ({ tabId }) => {
-									const tab = await ext.tabs.get(tabId).catch(() => undefined);
-									return tab ? tabOf(tab) : null;
-								},
-								activeTab: async ({ windowId }) => {
-									const [tab] = await ext.tabs.query(
-										windowId === undefined ? { active: true, lastFocusedWindow: true } : { active: true, windowId },
-									);
-									return tab ? tabOf(tab) : null;
-								},
-								openTab: async ({ url, active, group }) => {
-									const tab = await ext.tabs.create({ url, active: active ?? true });
-									const groupId = await groupTab(tab.id!, group, tab.windowId);
-									// Already loading: wait for that load, unless it finished before the listener was there.
-									const opened = await loaded(tab.id!, async () => {
-										if ((await ext.tabs.get(tab.id!)).status === "complete") throw DONE;
-									}, true).catch(async (error) => {
-										if (error !== DONE) throw error;
-										return tabOf(await ext.tabs.get(tab.id!));
-									});
-									return { ...opened, ...(groupId === undefined ? {} : { groupId }) };
-								},
-								navigateTab: ({ tabId, url, history }) =>
-									loaded(tabId, () => history === "back" ? ext.tabs.goBack(tabId)
-										: history === "forward" ? ext.tabs.goForward(tabId)
-											: history === "reload" ? ext.tabs.reload(tabId)
-												: ext.tabs.update(tabId, { url: url! })),
-								activateTab: async ({ tabId }) => tabOf(await ext.tabs.update(tabId, { active: true })),
-								closeTab: async ({ tabId }) => {
-									await ext.tabs.remove(tabId);
-									return null;
-								},
-								settle: async ({ tabId }) => settleTab(tabId),
-								capture: async ({ tabId }) => {
-									const tab = await ext.tabs.get(tabId);
-									if (!tab.active || tab.windowId === undefined) {
-										throw new Error(`Tab ${tabId} is not visible: bring it to the front with tab_activate first.`);
-									}
-									const capture = ext.tabs.captureVisibleTab;
-									if (!capture) throw new Error("This browser cannot capture screenshots.");
-									return { dataUrl: await capture.call(ext.tabs, tab.windowId, { format: "jpeg", quality: 85 }) };
-								},
-								session: async () => {
-									const store = ext.storage?.session;
-									if (!store) return sessionId ??= crypto.randomUUID();
-									const stored = await store.get("oshawott-session");
-									if (typeof stored["oshawott-session"] === "string") return stored["oshawott-session"];
-									const id = sessionId = crypto.randomUUID();
-									await store.set({ "oshawott-session": id });
-									return id;
-								},
-								attach: async ({ tabId }) => {
-									await injectPage(tabId);
-									return null;
-								},
-								siteAccess: async ({ tabId }, ctx) => {
-									await siteAccess(tabId, ctx);
-									return null;
-								},
-								armWake: async (wake) => {
-									await armWake(wake);
-									return null;
-								},
+							listTabs: async () => tabsOf(await ext.tabs.query({})),
+							getTab: async ({ tabId }) => {
+								const tab = await ext.tabs.get(tabId).catch(() => undefined);
+								return tab ? tabOf(tab) : null;
+							},
+							activeTab: async ({ windowId }) => {
+								const [tab] = await ext.tabs.query(
+									windowId === undefined ? { active: true, lastFocusedWindow: true } : { active: true, windowId },
+								);
+								return tab ? tabOf(tab) : null;
+							},
+							openTab: async ({ url, active, group }) => {
+								const tab = await ext.tabs.create({ url, active: active ?? true });
+								const groupId = await groupTab(tab.id!, group, tab.windowId);
+								// Already loading: wait for that load, unless it finished before the listener was there.
+								const opened = await loaded(tab.id!, async () => {
+									if ((await ext.tabs.get(tab.id!)).status === "complete") throw DONE;
+								}, true).catch(async (error) => {
+									if (error !== DONE) throw error;
+									return tabOf(await ext.tabs.get(tab.id!));
+								});
+								return { ...opened, ...(groupId === undefined ? {} : { groupId }) };
+							},
+							navigateTab: ({ tabId, url, history }) =>
+								loaded(tabId, () => history === "back" ? ext.tabs.goBack(tabId)
+									: history === "forward" ? ext.tabs.goForward(tabId)
+										: history === "reload" ? ext.tabs.reload(tabId)
+											: ext.tabs.update(tabId, { url: url! })),
+							activateTab: async ({ tabId }) => tabOf(await ext.tabs.update(tabId, { active: true })),
+							closeTab: async ({ tabId }) => {
+								await ext.tabs.remove(tabId);
+								return null;
+							},
+							settle: async ({ tabId }) => settleTab(tabId),
+							capture: async ({ tabId }) => {
+								const tab = await ext.tabs.get(tabId);
+								if (!tab.active || tab.windowId === undefined) {
+									throw new Error(`Tab ${tabId} is not visible: bring it to the front with tab_activate first.`);
+								}
+								const capture = ext.tabs.captureVisibleTab;
+								if (!capture) throw new Error("This browser cannot capture screenshots.");
+								return { dataUrl: await capture.call(ext.tabs, tab.windowId, { format: "jpeg", quality: 85 }) };
+							},
+							session: async () => {
+								const store = ext.storage?.session;
+								if (!store) return sessionId ??= crypto.randomUUID();
+								const stored = await store.get("oshawott-session");
+								if (typeof stored["oshawott-session"] === "string") return stored["oshawott-session"];
+								const id = sessionId = crypto.randomUUID();
+								await store.set({ "oshawott-session": id });
+								return id;
+							},
+							attach: async ({ tabId }) => {
+								await injectPage(tabId);
+								return null;
+							},
+							siteAccess: async ({ tabId }, ctx) => {
+								await siteAccess(tabId, ctx);
+								return null;
+							},
+							armWake: async (wake) => {
+								await armWake(wake);
+								return null;
 							},
 						};
 					});

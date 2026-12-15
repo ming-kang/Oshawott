@@ -29,22 +29,19 @@ async function start(tabId: number) {
 					self.serve(Page, (_params, principal) => {
 						if (principal.kind !== "engine") throw new Error("Only the Engine uses page tools.");
 						return {
-							variant: "engine",
-							members: {
-								page_snapshot: async (args) => snapshot(args),
-								page_inspect: async (args) => inspect(args),
-								page_click: receipts.run(click),
-								page_type: receipts.run(type),
-								page_select: receipts.run(select),
-								page_press: receipts.run(press),
-								page_hover: receipts.run(hover),
-								page_scroll: async (args) => scroll(args),
-								page_wait: (args) => wait(args),
-								describe: async (args) => describe(args),
-								settled: async (args) => receipts.settled(args),
-								viewport: async () => viewport(),
-								upload: receipts.run(upload),
-							},
+							page_snapshot: async (args) => snapshot(args),
+							page_inspect: async (args) => inspect(args),
+							page_click: receipts.run(click),
+							page_type: receipts.run(type),
+							page_select: receipts.run(select),
+							page_press: receipts.run(press),
+							page_hover: receipts.run(hover),
+							page_scroll: async (args) => scroll(args),
+							page_wait: (args) => wait(args),
+							describe: async (args) => describe(args),
+							settled: async (args) => receipts.settled(args),
+							viewport: async () => viewport(),
+							upload: receipts.run(upload),
 						};
 					});
 				}),

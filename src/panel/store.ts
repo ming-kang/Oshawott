@@ -1,6 +1,6 @@
 import { computed, shallowRef, type ComputedRef, type ShallowRef } from "vue";
 import type { AgentState, InboxItem, InboxState, LiveState } from "@earendil-works/pi-durable";
-import type { Watchable } from "@earendil-works/chord";
+import type { Watchable } from "@earendil-works/chord/watch";
 import { ConversationTranscript, type TranscriptItem as DurableTranscriptItem, type TranscriptView } from "@earendil-works/pi-durable";
 import { DEFAULT_BUSY_MODE, PREFERENCE_DEFAULTS, type ApprovalView, type BusyMode, type LoginView, type ModelRef, type ProviderSummary } from "../contracts/chat.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";

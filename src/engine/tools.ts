@@ -13,7 +13,7 @@ import { hostOf, isFileUrl, isHttpUrl } from "../platform/patterns.ts";
 import { SNAPSHOT_PREVIEW_ELEMENTS, TOOL_PREVIEW_CHARS, type ToolDetails } from "../tools/details.ts";
 import { Done, InspectResult, type PageToolName, pageTools, type SnapshotElement, SnapshotResult } from "../tools/page-tools.ts";
 import { renderElement, renderInspect, renderSnapshot } from "../tools/render.ts";
-import type { Approvals } from "./approvals.ts";
+import { approval, withdrawApproval } from "./approvals.ts";
 import { trimPageReads } from "./context-trim.ts";
 import { TargetDoc, WorkspaceDoc } from "./docs.ts";
 import { MAX_FILE_BYTES } from "./files.ts";
@@ -130,14 +130,13 @@ function quoted(name: PageToolName, args: Record<string, unknown>): string {
 
 export interface BrowserToolsOptions {
 	readonly host: EngineHost;
-	readonly approvals: Approvals;
 	/** The user's "ask before acting" preference, read at each call. */
 	readonly confirmActions: () => boolean;
 	/** The model catalog, for the vision check page_screenshot needs. */
 	readonly models: MutableModels;
 }
 
-export function browserExtension({ host, approvals, confirmActions, models }: BrowserToolsOptions): Extension {
+export function browserExtension({ host, confirmActions, models }: BrowserToolsOptions): Extension {
 	const browser = <T>(context: Context, fn: (browser: Reference<typeof Browser>) => Promise<T>) => using(host, Browser, {}, context, fn);
 
 	const bindOrigin = (api: ToolExecutionApi, origin: string | undefined, context: Context) => api.commit(async (tx) => {
@@ -176,8 +175,10 @@ export function browserExtension({ host, approvals, confirmActions, models }: Br
 		doc.origin = origin;
 	}, context);
 
-	const approve = (api: ToolExecutionApi, tool: string, target: string, url: string, context: Context) =>
-		approvals.request({ chat: api.conversationId, tool, target, site: siteOf(url) }, context.abortSignal);
+	/** `approval`, keeping a note `tabOf` made before the call parked for the rerun, which no longer sees it. */
+	const approve = (api: ToolExecutionApi, ask: boolean, tool: string, target: string, url: string, context: Context, note?: string) =>
+		approval(api, ask, { tool, target, site: siteOf(url) }, context, note === undefined ? undefined : { note });
+	const parkedNote = (api: ToolExecutionApi) => (api.checkpoint as { note?: string } | undefined)?.note;
 
 	/**
 	 * What the page did after an action: a navigation (refs are then stale and the origin re-binds silently), or its
@@ -267,7 +268,8 @@ export function browserExtension({ host, approvals, confirmActions, models }: Br
 		context: Context,
 	) => {
 		const { tabId: named, ...rest } = args;
-		const { tab, note, target: onTarget } = await tabOf(named, api, context);
+		const { tab, note: seen, target: onTarget } = await tabOf(named, api, context);
+		const note = seen ?? parkedNote(api);
 		if (!isPageUrl(tab.url)) {
 			throw new Error(`Page tools cannot run on ${tab.url || "this tab"}: only on http, https, and local file pages.`);
 		}
@@ -277,9 +279,10 @@ export function browserExtension({ host, approvals, confirmActions, models }: Br
 				: name === "page_click" && rest.x !== undefined && rest.y !== undefined
 					? await callPage(host, tab.tabId, "describe", { x: rest.x, y: rest.y }, context) as Described
 					: undefined;
-		if (options.unsafe && confirmActions()) {
+		if (options.unsafe) {
 			const target = element ? `${element.name || element.role} (${element.role})` : tab.title;
-			await approve(api, name, `${target}${options.quote?.(rest) ?? quoted(name as PageToolName, rest)}`, tab.url, context);
+			const park = await approve(api, confirmActions(), name, `${target}${options.quote?.(rest) ?? quoted(name as PageToolName, rest)}`, tab.url, context, note);
+			if (park) return park;
 		}
 		// Tabs the action opens are found by comparing the list before it to the one after it settles.
 		const receipts = RECEIPTS.has(name);
@@ -307,6 +310,7 @@ export function browserExtension({ host, approvals, confirmActions, models }: Br
 			parameters: obj({ ...spec.args, tabId: opt(int()) }),
 			structuredOutputSchema: spec.result,
 			replay: spec.replay,
+			...(spec.replay === "unsafe" ? { cancel: withdrawApproval } : {}),
 			execute: (args, api, context) => runPageAction(name, args as never, { unsafe: spec.replay === "unsafe" }, api, context),
 		});
 	};
@@ -321,6 +325,7 @@ export function browserExtension({ host, approvals, confirmActions, models }: Br
 		parameters: obj({ ref: str(), paths: arr(str(), { min: 1, max: 10 }), tabId: opt(int()) }),
 		structuredOutputSchema: Done,
 		replay: "unsafe",
+		cancel: withdrawApproval,
 		execute: async (args, api, context) => {
 			// Read everything before touching the page: a bad path or size fails the call, not the upload.
 			const env = envOf(api);
@@ -352,7 +357,7 @@ export function browserExtension({ host, approvals, confirmActions, models }: Br
 		},
 	});
 
-	const openableUrl = async (api: ToolExecutionApi, tool: string, raw: string, context: Context) => {
+	const openableUrl = (raw: string) => {
 		// A bare host (example.com, localhost:3000) opens as https; `localhost:3000` alone parses with
 		// protocol "localhost:", which is why the "://" test — not URL parsing — decides.
 		const bare = !raw.includes("://");
@@ -362,7 +367,6 @@ export function browserExtension({ host, approvals, confirmActions, models }: Br
 			if (isHttpUrl(parsed.href) && (!bare || parsed.hostname.includes(".") || parsed.hostname === "localhost")) url = parsed;
 		} catch { /* unparseable input gets the same error as a non-http(s) scheme */ }
 		if (url === undefined) throw new Error(`Only http and https URLs can be opened: ${raw}`);
-		if (confirmActions()) await approve(api, tool, url.href, url.href, context);
 		return url.href;
 	};
 
@@ -385,8 +389,11 @@ function serializedOpen<T>(conversationId: number, run: () => Promise<T>): Promi
 			"Open a URL in a new tab and make it the target of the page tools; returns once the page has loaded. " +
 			"To go somewhere in the tab you are already working in, use tab_navigate.",
 		parameters: obj({ url: str(), active: opt(bool()) }),
+		cancel: withdrawApproval,
 		execute: async (args, api, context) => {
-			const url = await openableUrl(api, "tab_open", args.url, context);
+			const url = openableUrl(args.url);
+			const park = await approve(api, confirmActions(), "tab_open", url, url, context);
+			if (park) return park;
 			return serializedOpen(api.conversationId, async () => {
 				const doc = await api.snapshot(TargetDoc, api.conversationId, context);
 				const session = await browser(context, (browser) => browser.session(context));
@@ -412,11 +419,14 @@ function serializedOpen<T>(conversationId: number, run: () => Promise<T>): Promi
 			"move in its history: `back`, `forward` or `reload`; returns once the page has loaded. Earlier refs " +
 			"are stale afterwards: take a new snapshot.",
 		parameters: obj({ url: opt(str()), history: opt(oneOf("back", "forward", "reload")), tabId: opt(int()) }),
+		cancel: withdrawApproval,
 		execute: async (args, api, context) => {
 			if ((args.url === undefined) === (args.history === undefined)) throw new Error("Pass either url or history.");
-			const { tab, note, target: onTarget } = await tabOf(args.tabId, api, context);
-			const url = args.url === undefined ? undefined : await openableUrl(api, "tab_navigate", args.url, context);
-			if (url === undefined && confirmActions()) await approve(api, "tab_navigate", HISTORY_LABEL[args.history!]!, tab.url, context);
+			const { tab, note: seen, target: onTarget } = await tabOf(args.tabId, api, context);
+			const note = seen ?? parkedNote(api);
+			const url = args.url === undefined ? undefined : openableUrl(args.url);
+			const park = await approve(api, confirmActions(), "tab_navigate", url ?? HISTORY_LABEL[args.history!]!, url ?? tab.url, context, note);
+			if (park) return park;
 			const next = await browser(context, (browser) => browser.navigateTab({ tabId: tab.tabId, ...(url === undefined ? { history: args.history } : { url }) }, context));
 			if (onTarget) await bindOrigin(api, originOf(next.url), context);
 			return { output: text(note === undefined ? next : `${note}\n${JSON.stringify(next)}`), details: { kind: "tab", tab: next } satisfies ToolDetails };
@@ -438,13 +448,15 @@ function serializedOpen<T>(conversationId: number, run: () => Promise<T>): Promi
 		name: "tab_close",
 		description: "Close a tab, by id. Closing a tab this chat did not open always asks for confirmation.",
 		parameters: obj({ tabId: int() }),
+		cancel: withdrawApproval,
 		execute: async (args, api, context) => {
 			const tab = await browser(context, (browser) => browser.getTab(args, context));
 			if (!tab) throw new Error(`No tab ${args.tabId}: tabs_list shows the open ones.`);
 			const doc = await api.snapshot(TargetDoc, api.conversationId, context);
 			const session = await browser(context, (browser) => browser.session(context));
 			const owned = doc?.opened?.some((item) => item.tabId === args.tabId && item.session === session) === true;
-			if (!owned || confirmActions()) await approve(api, "tab_close", tab.title || tab.url, tab.url, context);
+			const park = await approve(api, !owned || confirmActions(), "tab_close", tab.title || tab.url, tab.url, context);
+			if (park) return park;
 			await browser(context, (browser) => browser.closeTab(args, context));
 			await api.commit(async (tx) => {
 				const doc = await tx.doc(TargetDoc, api.conversationId);

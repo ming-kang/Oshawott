@@ -7,7 +7,7 @@ import { OverlayHost } from "../overlay-host.tsx";
 import type { PanelController } from "../controller.ts";
 import { t } from "../i18n/index.ts";
 import { h } from "../ui.ts";
-import { until } from "./dom.ts";
+import { openedText, until } from "./dom.ts";
 import { QueueFixture, TranscriptFixture } from "./fixtures.tsx";
 
 type Step = (name: string, ok: boolean, detail?: string) => void;
@@ -90,13 +90,13 @@ export async function testVueComponents(fixture: HTMLElement, step: Step, escape
 		const running = transcript.busy && card.dataset.status === "running" && Boolean(transcript.element.querySelector(".msg[data-live]"));
 		const result: EntryRecord = { id: 3 as EntryId, conversationId, kind: "pi.tool-result", model: [{ role: "toolResult", toolCallId: "call-1", toolName: "read", content: [{ type: "text", text: "File contents" }], isError: false, timestamp: 0 }] };
 		await transcript.update({ kind: "conversation", view: { ...view, entries: [...entries, result], docs: {} }, ready: true });
-		step("canonical Durable state preserves incremental rows and tool settlement", running && !transcript.busy && card.dataset.status === "done" && transcript.element.querySelector(".msg.user") === user && card.textContent?.includes("File contents") === true);
+		step("canonical Durable state preserves incremental rows and tool settlement", running && !transcript.busy && card.dataset.status === "done" && transcript.element.querySelector(".msg.user") === user && (await openedText(card))?.includes("File contents") === true);
 		const failure: RunFailure = { taskId: 1 as TaskId, inputs: [], reason: "restart_limit", detail: "Retry exhausted" };
 		await transcript.update({ kind: "conversation", view: { ...view, entries: [...entries, result], docs: { "pi.live": { runFailure: failure } } }, ready: true });
 		step("all upstream failure reasons remain renderable", transcript.element.querySelector<HTMLElement>(".notice")?.dataset.reason === "restart_limit");
 		const failed = fauxAssistantMessage("", { stopReason: "error", errorMessage: `500: {"message":"The server had an error while processing your request","type":"server_error"}` });
 		const failedEntry: EntryRecord = { id: 4 as EntryId, conversationId, kind: "pi.assistant", model: [failed] };
-		const retrying: LiveState = { run: { taskId: 1 as TaskId, inputs: [], turns: 0 }, generation: { attempt: 2, retry: { at: Date.now() + 60_000, error: failed.errorMessage! } } };
+		const retrying: LiveState = { run: { taskId: 1 as TaskId, inputs: [], turns: 0 }, generation: { attempt: 2, retry: { from: Date.now(), at: Date.now() + 60_000, error: failed.errorMessage! } } };
 		await transcript.update({ kind: "conversation", view: { ...view, entries: [...entries, result, failedEntry], docs: { "pi.live": retrying } }, ready: true });
 		const retryNotices = [...transcript.element.querySelectorAll<HTMLElement>(".notice")];
 		step("a pending retry reuses the failed answer's notice instead of adding a retry row and typing indicator",
@@ -127,7 +127,7 @@ export async function testVueComponents(fixture: HTMLElement, step: Step, escape
 			{ id: 5 as EntryId, conversationId, kind: "pi.assistant", model: [fauxAssistantMessage(fauxToolCall("read", { path: "late.txt" }, { id: "late-call" }))] }, lateResult,
 		], docs: {} } });
 		step("loading an older call adopts its previously orphaned result", paged.element.querySelectorAll(".tool").length === 1
-			&& paged.element.querySelector(".msg.assistant .tool")?.textContent?.includes("Late result") === true);
+			&& (await openedText(paged.element.querySelector(".msg.assistant .tool")))?.includes("Late result") === true);
 		paged.dispose();
 
 		const changes: { id: number; text?: string; whenBusy?: string }[] = [];

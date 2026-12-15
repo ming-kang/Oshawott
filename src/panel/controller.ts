@@ -79,7 +79,6 @@ export class PanelController {
 		await engineConnector(this.host, (reconnecting) => { this.store.reconnecting.value = reconnecting; })();
 		await this.host.load([], context);
 		const held = await this.host.get(Workspace, {}, context);
-		if (held.variant !== "owner") throw new Error("The Engine refused the panel.");
 		this.session.attachWorkspace(held);
 		await this.store.attachWorkspace(held, async (previous, next) => {
 			const current = new Set(next.map((chat) => chat.id));
