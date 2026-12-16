@@ -6,6 +6,19 @@ import { clip, squash, take } from "./limits.ts";
 import { atPoint, CAPTIONED, deepMatching, element, focusedElement, foreignFrame, HIGHLIGHT_TAG, inputType, INTERACTIVE, isAnchor, isButton, isDisabled, isHtml, isInput, isSelect, isTextArea, lineOf, matching, nameOf, own, parentOf, peek, roleOf, tagOf, textOf, topRect, visible } from "./tree.ts";
 
 const DIALOGS = "dialog[open], [role=dialog], [role=alertdialog]";
+
+/** The page's recent uncaught errors, numbered, as its own world reported them. */
+const pageErrors: { seq: number; message: string }[] = [];
+let errorSeq = 0;
+const KEEP_ERRORS = 20;
+
+export function watchErrors(name: string) {
+	document.addEventListener(name, (event) => {
+		pageErrors.push({ seq: ++errorSeq, message: clip(squash(String((event as CustomEvent).detail)), LIMITS.errorMessage)[0] });
+		if (pageErrors.length > KEEP_ERRORS) pageErrors.shift();
+	});
+}
+
 const openDialogs = () => matching(DIALOGS).filter(visible);
 /** How many interactive candidates the pre-action scan reads at most. */
 const RECORD_SCAN = 5_000;
@@ -16,7 +29,7 @@ function recordBefore() {
 		if (++scanned > RECORD_SCAN) break;
 		if (visible(candidate)) interactive.add(candidate);
 	}
-	return { dialogs: new Set(openDialogs()), interactive };
+	return { dialogs: new Set(openDialogs()), interactive, errorSeq };
 }
 
 function dialogName(dialog: Element): string {
@@ -38,6 +51,7 @@ function settled(name: string | undefined, before: ReturnType<typeof recordBefor
 		appeared.push(lineOf(candidate));
 	}
 	const target = name === undefined ? undefined : peek(name);
+	const errors = [...new Set(pageErrors.filter(({ seq }) => seq > before.errorSeq).map(({ message }) => message))].slice(0, LIMITS.errors);
 	return {
 		url: clip(location.href, LIMITS.url)[0],
 		title: clip(document.title, LIMITS.title)[0],
@@ -46,6 +60,7 @@ function settled(name: string | undefined, before: ReturnType<typeof recordBefor
 		appearedMore,
 		...(target?.isConnected ? { target: lineOf(target) } : {}),
 		...(name !== undefined && !target?.isConnected ? { targetGone: true } : {}),
+		...(errors.length ? { errors } : {}),
 	};
 }
 

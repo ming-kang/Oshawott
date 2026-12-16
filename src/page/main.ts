@@ -3,18 +3,21 @@ import { PORTS, type Principal, TabHost } from "../contracts/hosts.ts";
 import { BACKGROUND_CONTEXT, createHost, defineFacet } from "../lib/chord.ts";
 import { type PortLink, portLink } from "../link/port-link.ts";
 import { ext } from "../platform/webext.ts";
-import { actionReceipts, aim, click, drag, field, hover, press, scroll, select, type, upload, wait } from "./act.ts";
+import { actionReceipts, aim, click, drag, field, hover, press, scroll, select, type, upload, wait, watchErrors } from "./act.ts";
 import { describe, extract, inspect, snapshot, viewport } from "./read.ts";
 
 declare global {
 	// Set by the Broker's first injection step, read here: a content script cannot learn its tab id by itself.
 	var __oshawottTabId: number | undefined;
+	/** The event name the Broker's watcher in the page's own world reports uncaught errors under. */
+	var __oshawottErrors: string | undefined;
 	var __oshawottPage: { connect(): void } | undefined;
 }
 
 const context = BACKGROUND_CONTEXT;
 
 async function start(tabId: number) {
+	if (globalThis.__oshawottErrors) watchErrors(globalThis.__oshawottErrors);
 	const receipts = actionReceipts();
 	const host = createHost<Principal>({
 		address: TabHost({ tabId }),

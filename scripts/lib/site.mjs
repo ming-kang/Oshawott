@@ -14,6 +14,7 @@ export const ACTIONS_PAGE = `<!doctype html><title>Actions fixture</title>
 <label><input type="checkbox" id="agree" checked> Agree</label>
 <button id="menu" aria-expanded="false" onpointerdown="this.setAttribute('aria-expanded','true');log('pointerdown')" onmousedown="log('mousedown')" onclick="log('click')">Menu</button>
 <button id="off" disabled>Off</button>
+<button id="break" onclick="Promise.reject(new Error('nope'));null.boom">Break</button>
 <div id="hover" role="button" tabindex="0" onmouseover="log('hover')">Hover me</div>
 <div id="rich" contenteditable="true" aria-label="Rich">old</div>
 <button id="later" onclick="setTimeout(()=>{const p=document.createElement('p');p.id='late';p.textContent='Arrived';document.body.append(p)},300)">Later</button>

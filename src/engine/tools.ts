@@ -368,6 +368,7 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 				lines.push("Appeared:", ...state.appeared.map(renderElement));
 				if (state.appearedMore) lines.push("…and more: take a snapshot.");
 			}
+			if (state.errors?.length) lines.push(`The page's scripts threw: ${state.errors.map((error) => `“${error}”`).join("; ")}.`);
 			lines.push(...observed.lines, ...openedTabs);
 			return {
 				page: {
@@ -375,6 +376,7 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 					...(state.appeared.length ? { appeared: state.appeared, appearedMore: state.appearedMore } : {}),
 					...(state.target === undefined ? {} : { target: state.target }),
 					...(state.targetGone ? { targetGone: true } : {}),
+					...(state.errors?.length ? { errors: state.errors } : {}),
 					...extra,
 				},
 				lines,

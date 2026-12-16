@@ -77,6 +77,7 @@ const methods = {
 		appearedMore: bool(),
 		target: opt(Element),
 		targetGone: opt(bool()),
+		errors: opt(arr(str())),
 	}), nul()])),
 	/** Not a tool: viewport metrics for page_screenshot's CSS-pixel regions. */
 	viewport: method(undefined, obj({ width: num(), height: num(), dpr: num() })),

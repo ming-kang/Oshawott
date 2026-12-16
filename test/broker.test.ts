@@ -71,6 +71,7 @@ const request = (stage: WebRequestStage, details: object) => {
 			throw new Error("Missing host permission for the tab");
 		}
 		if (!siteGranted && !tabGranted) throw new Error("Missing host permission for the tab");
+		return [{}];
 	} },
 	tabs: {
 		create: async ({ url }: { url: string }) => {

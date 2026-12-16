@@ -118,6 +118,10 @@ export async function testPageTools(origin: string, call: PageCall): Promise<Ste
 		const control = (elements: Seen[], name: string) => elements.find((each) => each.name === name)!;
 		const logged = async () => (await page("page_inspect", { selector: "#log", include: ["html"] })).elements[0].html as string;
 		let seen = await see();
+		await page("page_click", { ref: control(seen, "Break").ref, receiptId: "break" });
+		const broke = await page("settled", { receiptId: "break" });
+		step("an action's result reports what the page's scripts threw", broke?.errors?.length === 2 && broke.errors.some((each: string) => each.startsWith("TypeError"))
+			&& broke.errors.includes("Unhandled rejection: Error: nope"), JSON.stringify(broke?.errors));
 		step("a snapshot names controls by caption, label and image text", ["Size", "Query", "Search", "Picture link", "Agree", "Menu", "Rich"].every((name) => control(seen, name)), seen.map((each) => each.name).join("|"));
 		step("a snapshot carries each control's state and never a password", control(seen, "Size").value === "Small" && control(seen, "Agree").checked === true
 			&& control(seen, "Off").disabled === true && control(seen, "Menu").expanded === false && control(seen, "Picture link").href?.endsWith("#pic") === true

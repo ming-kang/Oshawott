@@ -106,7 +106,8 @@ export interface WebExt {
 			files?: string[];
 			func?: (...args: never[]) => unknown;
 			args?: unknown[];
-		}): Promise<unknown>;
+			world?: "ISOLATED" | "MAIN";
+		}): Promise<{ result?: unknown }[]>;
 	};
 	readonly alarms: {
 		create(name: string, info: { when: number }): Promise<void> | void;

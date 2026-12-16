@@ -21,6 +21,9 @@ export const LIMITS = {
 	items: 100,
 	item: 200,
 	frames: 10,
+	/** Uncaught page errors an action's result lists, each cut to `errorMessage`. */
+	errors: 3,
+	errorMessage: 300,
 	extractItems: 100,
 	extractItemsMax: 1_000,
 	extractFields: 20,

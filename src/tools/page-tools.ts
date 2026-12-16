@@ -141,6 +141,8 @@ export const Done = obj({
 		dialog: opt(DialogSchema),
 		/** With native input: the page asked for files, which only page_upload can give. */
 		fileChooser: opt(bool()),
+		/** Uncaught errors the page's scripts threw after the action began. */
+		errors: opt(arr(str())),
 	})),
 });
 
