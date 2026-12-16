@@ -237,7 +237,7 @@ function captureVisible(tabId: number): Promise<string> {
 	const capture = ext.tabs.captureVisibleTab;
 	if (!capture) return Promise.reject(new Error("This browser cannot capture screenshots."));
 	return captures.run(async () => {
-		await sleep(lastCapture + CAPTURE_SPACING_MS - Date.now());
+		await sleep(Math.max(0, lastCapture + CAPTURE_SPACING_MS - Date.now()));
 		let moved = false;
 		let windowId: number | undefined;
 		const activated = (info: { tabId: number; windowId: number }) => {
