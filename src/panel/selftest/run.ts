@@ -42,6 +42,7 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 		const background = (await (ext.runtime as unknown as { getBackgroundPage(): Promise<Window> }).getBackgroundPage()) as Window & {
 			oshawott: {
 				page(tabId: number, tool: string, args: object): Promise<any>;
+				browser(method: string, args: object): Promise<any>;
 				codemode(code: string): Promise<{ ok: boolean; value?: unknown; output?: { text?: string }[] }>;
 			};
 		};
@@ -60,6 +61,9 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 		await page("page_click", { ref: button.ref });
 		const after = await page("page_snapshot", {});
 		step("page_type + page_click act on the page", after.text.includes("searched: otters"), after.text.split("\n").at(-1));
+		const active = (await ext.tabs.get(target!.id!)).active;
+		const { dataUrl } = await background.oshawott.browser("capture", { tabId: target!.id! });
+		step("page_screenshot pictures the target tab", dataUrl.startsWith("data:image/"), `${active ? "active" : "background"} tab; ${dataUrl.length} chars`);
 
 		steps.push(...await testPageTools(origin, (tabId, tool, args) => background.oshawott.page(tabId, tool, args)));
 		steps.push(...await testLocalFilePage(origin, (tabId, tool, args) => background.oshawott.page(tabId, tool, args)));

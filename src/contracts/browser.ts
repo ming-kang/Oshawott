@@ -1,4 +1,5 @@
 import { arr, bool, int, method, nul, num, obj, oneOf, opt, remote, type Static, str, union } from "../lib/chord.ts";
+import { DialogSchema, MODIFIERS, RequestSchema } from "../tools/page-tools.ts";
 import { BrokerHost } from "./hosts.ts";
 
 export const TabSchema = obj({
@@ -12,8 +13,34 @@ export const TabSchema = obj({
 });
 export type Tab = Static<typeof TabSchema>;
 
+export type Dialog = Static<typeof DialogSchema>;
+export type Request = Static<typeof RequestSchema>;
+
+/**
+ * One step of native input, in top-viewport CSS pixels: the pointer moves, presses, releases or scrolls; a key is
+ * pressed and released with `modifiers` held; text is inserted as an input method would; or the input pauses.
+ */
+export const InputStep = obj({
+	kind: oneOf("move", "down", "up", "wheel", "key", "text", "pause"),
+	x: opt(num()),
+	y: opt(num()),
+	button: opt(oneOf("left", "right", "middle")),
+	clickCount: opt(int({ min: 1, max: 3 })),
+	deltaX: opt(num()),
+	deltaY: opt(num()),
+	key: opt(str({ max: 32 })),
+	text: opt(str()),
+	modifiers: opt(arr(oneOf(...MODIFIERS), { max: MODIFIERS.length })),
+	ms: opt(int({ min: 0, max: 1_000 })),
+});
+export type InputStep = Static<typeof InputStep>;
+
+/** Why native input is not driving a tab: no debugger here, the user stopped it, or another debugger (DevTools) holds the tab. */
+export const NativeUnavailable = oneOf("unsupported", "declined", "busy", "failed");
+export type NativeUnavailable = Static<typeof NativeUnavailable>;
+
 export const Browser = remote("oshawott.browser", {
-	version: 7,
+	version: 8,
 	params: {},
 	hostAddress: () => BrokerHost(),
 	methods: {
@@ -27,12 +54,24 @@ export const Browser = remote("oshawott.browser", {
 		activateTab: method(obj({ tabId: int() }), TabSchema),
 		closeTab: method(obj({ tabId: int() })),
 		/**
-		 * The tab after an action: waits briefly for a navigation the action started and for that load to finish,
-		 * then returns the tab as it is.
+		 * The tab after an action: waits briefly for a navigation the action started and for that load to finish, then —
+		 * with the `cursor` native input returned before the action — for the XHR and fetch requests it started. Reports
+		 * those requests, alerts the page showed (accepted at once) and a dialog left open.
 		 */
-		settle: method(obj({ tabId: int() }), TabSchema),
-		/** A JPEG of the visible tab's viewport as a data URL; the tab must be the active one of its window. */
-		capture: method(obj({ tabId: int() }), obj({ dataUrl: str() })),
+		settle: method(obj({ tabId: int(), cursor: opt(int()) }), obj({
+			tab: TabSchema,
+			requests: opt(arr(RequestSchema)),
+			requestsMore: opt(bool()),
+			alerts: opt(arr(str())),
+			dialog: opt(DialogSchema),
+			fileChooser: opt(bool()),
+		})),
+		/**
+		 * A JPEG of the tab's viewport as a data URL. With `native`, the debugger captures that very tab, in the
+		 * background too when it can; otherwise the tab must be the active one of its window, except where the browser
+		 * captures tabs by id (Firefox).
+		 */
+		capture: method(obj({ tabId: int(), native: opt(bool()) }), obj({ dataUrl: str() })),
 		/** One id per browser session, kept in storage.session; tab ids repeat after a restart, this does not. */
 		session: method(undefined, str()),
 		/**
@@ -40,11 +79,25 @@ export const Browser = remote("oshawott.browser", {
 		 * its Port and the Engine's route to `TabHost({ tabId })` completes.
 		 */
 		attach: method(obj({ tabId: int() })),
+		/** Waits for site access to the tab; fails at once while a JavaScript dialog freezes its page. */
 		siteAccess: method(obj({ tabId: int() })),
 		/**
 		 * Arms the Engine's wakeup from Durable's `Wake` (`onWake`): an alarm at `at`, a recovery heartbeat while
-		 * `active`, none when both are absent. The alarm brings the Engine back, which reopens and resumes.
+		 * `active`, none when both are absent. The alarm brings the Engine back, which reopens and resumes. Without
+		 * active work, the debugger lets go of every tab.
 		 */
 		armWake: method(obj({ active: bool(), at: opt(num()) })),
+		/**
+		 * Attaches the debugger to the tab for native input, or gives the `reason` it cannot. `cursor`, present once
+		 * attached, marks the tab's network activity so far, for `settle`.
+		 */
+		native: method(obj({ tabId: int() }), obj({ cursor: opt(int()), reason: opt(NativeUnavailable) })),
+		/** Runs native input steps on an attached tab; stops early, reporting it, when a dialog opens. */
+		input: method(obj({ tabId: int(), steps: arr(InputStep, { min: 1, max: 64 }) }), obj({ dialog: opt(DialogSchema) })),
+		/** The dialog open on an attached tab, if any; waits up to `waitMs` for one to open. */
+		dialog: method(obj({ tabId: int(), waitMs: opt(int({ min: 0, max: 120_000 })) }), union([DialogSchema, nul()])),
+		answerDialog: method(obj({ tabId: int(), accept: bool(), text: opt(str()) })),
+		/** Lets go of every tab now; `forget` also forgets that the user stopped native input. */
+		releaseNative: method(obj({ forget: opt(bool()) })),
 	},
 });

@@ -439,7 +439,9 @@ const VIEWS: Record<string, ToolView> = {
 		argsMeta: (args) => Array.isArray(args.region) ? `[${args.region.join(", ")}]` : "",
 		resultMeta: (details) => {
 			const shot = record(record(details)?.screenshot);
-			return shot && count(shot.width) && count(shot.height) ? `${shot.width}×${shot.height}` : undefined;
+			const saved = record(details)?.savedTo;
+			const size = shot && count(shot.width) && count(shot.height) ? `${shot.width}×${shot.height}` : undefined;
+			return [size, typeof saved === "string" ? saved : undefined].filter(Boolean).join(" · ") || undefined;
 		},
 	},
 	page_click: pageAction({
@@ -471,6 +473,28 @@ const VIEWS: Record<string, ToolView> = {
 	page_hover: pageAction({ icon: "pointer", label: () => t("tool.hover"), argsMeta: refMeta }, {
 		rows: (_args, element) => [element],
 	}),
+	page_drag: pageAction({
+		icon: "move", label: () => t("tool.drag"),
+		argsMeta: (args) => args.ref !== undefined ? String(args.ref) : args.x !== undefined && args.y !== undefined ? `${args.x}, ${args.y}` : "",
+	}, {
+		rows: (args, element) => [
+			element,
+			[t("tool.kv.point"), args.x !== undefined && args.y !== undefined ? `${args.x}, ${args.y}` : undefined, true],
+			[t("tool.kv.dropOn"), args.toRef !== undefined ? String(args.toRef) : args.toX !== undefined && args.toY !== undefined ? `${args.toX}, ${args.toY}` : undefined, true],
+		],
+	}),
+	page_dialog: {
+		icon: "alert", label: () => t("tool.dialog"),
+		argsMeta: (args) => t(args.accept === true ? "tool.accept" : "tool.dismiss"),
+		body: kvBody((args, result) => {
+			const data = result && !result.isError ? readToolDetails(result.details, "page_dialog") : undefined;
+			return [
+				[t("tool.kv.dialog"), data ? (data.dialog.type === "beforeunload" ? data.dialog.type : `${data.dialog.type}: ${data.dialog.message}`) : undefined],
+				[t("tool.kv.answer"), t(args.accept === true ? "tool.accept" : "tool.dismiss")],
+				[t("tool.kv.text"), typeof args.text === "string" ? args.text : undefined],
+			];
+		}),
+	},
 	page_upload: pageAction({
 		icon: "paperclip", label: () => t("tool.upload"),
 		argsMeta: (args) => Array.isArray(args.paths) ? args.paths.join(", ") : "",

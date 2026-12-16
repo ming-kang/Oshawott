@@ -1,6 +1,6 @@
 import type { Properties } from "@earendil-works/pi-schema";
-import { arr, bool, bytes, int, method, nul, num, obj, opt, remote, type Schema, type Static, str, union } from "../lib/chord.ts";
-import { Described, Done, Element, type PageToolSpec, pageTools as t } from "../tools/page-tools.ts";
+import { arr, bool, bytes, int, method, nul, num, obj, oneOf, opt, remote, type Schema, type Static, str, union } from "../lib/chord.ts";
+import { Described, Done, Element, MODIFIERS, type PageToolSpec, pageTools as t } from "../tools/page-tools.ts";
 import { MAX_FILE_BYTES } from "./chat.ts";
 import { TabHost } from "./hosts.ts";
 
@@ -18,6 +18,40 @@ const uploadArgs = {
 const UploadArgs = obj(uploadArgs);
 export type UploadArgs = Static<typeof UploadArgs>;
 
+/** The tool's own arguments, for `aim`: what to act on and how. */
+export const AimArgs = obj({
+	action: oneOf("click", "hover", "type", "press", "drag"),
+	ref: opt(str()),
+	x: opt(num()),
+	y: opt(num()),
+	toRef: opt(str()),
+	toX: opt(num()),
+	toY: opt(num()),
+	button: opt(oneOf("left", "right", "middle")),
+	count: opt(int({ min: 1, max: 3 })),
+	modifiers: opt(arr(oneOf(...MODIFIERS), { max: MODIFIERS.length })),
+	key: opt(str({ max: 32 })),
+	...receiptArgs,
+});
+export type AimArgs = Static<typeof AimArgs>;
+
+/**
+ * A native action, ready: the point to press (and `to`, a drag's drop point) in top-viewport CSS pixels, and the
+ * result's `detail`. `native` false leaves it to the tool's page-event implementation: the target is a native widget
+ * a trusted press would open out of reach (a dropdown, a date or file picker), or something covers it.
+ */
+export const Aimed = obj({
+	native: bool(),
+	x: opt(num()),
+	y: opt(num()),
+	toX: opt(num()),
+	toY: opt(num()),
+	detail: opt(str()),
+	/** page_type: a password field, whose value is never read back. */
+	secret: opt(bool()),
+});
+export type Aimed = Static<typeof Aimed>;
+
 const methods = {
 	page_snapshot: method(obj(t.page_snapshot.args), t.page_snapshot.result),
 	page_inspect: method(obj(t.page_inspect.args), t.page_inspect.result),
@@ -26,6 +60,7 @@ const methods = {
 	page_select: action(t.page_select),
 	page_press: action(t.page_press),
 	page_hover: action(t.page_hover),
+	page_drag: action(t.page_drag),
 	page_scroll: method(obj(t.page_scroll.args), t.page_scroll.result),
 	page_wait: method(obj(t.page_wait.args), t.page_wait.result),
 	/** Not a tool: names the element an action targets — by ref, or at a viewport point — so a confirmation can say what it is. */
@@ -42,12 +77,16 @@ const methods = {
 	}), nul()])),
 	/** Not a tool: viewport metrics for page_screenshot's CSS-pixel regions. */
 	viewport: method(undefined, obj({ width: num(), height: num(), dpr: num() })),
+	/** Not a tool: readies a native action — scrolls, focuses, selects a field's text — and records its receipt's baseline. */
+	aim: method(AimArgs, Aimed),
+	/** Not a tool: the value page_type left in the field, and a note when the page did not keep `text`. */
+	field: method(obj({ ref: str(), text: str() }), obj({ value: opt(str()), note: opt(str()) })),
 	/** Not a tool: page_upload's files, which a page tool's JSON args could not carry. */
 	upload: method(obj({ ...uploadArgs, ...receiptArgs }), Done),
 };
 
 export const Page = remote("oshawott.page", {
-	version: 7,
+	version: 8,
 	params: { tabId: int() },
 	hostAddress: ({ tabId }) => TabHost({ tabId }),
 	methods,

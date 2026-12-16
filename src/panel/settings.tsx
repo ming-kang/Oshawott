@@ -57,8 +57,8 @@ export const SettingsSheet = defineComponent({
 		const choosePreference = (key: Preference, enabled: boolean) => runPreference(
 			() => controller.requireWorkspace().setPreference({ key, enabled }, context),
 		);
-		const preference = (key: Preference, label: string) => (
-			<label class="setting-row"><span>{label}</span><input type="checkbox" id={`settings-${key}`}
+		const preference = (key: Preference, label: string, hint?: string) => (
+			<label class="setting-row"><span>{label}{hint ? <small class="setting-hint">{hint}</small> : null}</span><input type="checkbox" id={`settings-${key}`}
 				checked={controller.store.preferences.value[key]} disabled={preferencePending.value || !controller.workspace}
 				onChange={(event) => void choosePreference(key, (event.target as HTMLInputElement).checked)} /></label>
 		);
@@ -106,7 +106,9 @@ export const SettingsSheet = defineComponent({
 								}) : <div class="list-empty" id="providers-empty">{t("settings.noProviders")}</div>}
 							</div>
 						</section>
-						<section class="section"><h3>{t("settings.safety")}</h3><div class="card">{preference("confirmActions", t("settings.confirmActions"))}</div></section>
+						<section class="section"><h3>{t("settings.safety")}</h3><div class="card">{preference("confirmActions", t("settings.confirmActions"))}
+							{/* Native input is Chromium's debugger, which Firefox does not give extensions. */}
+							{ext.debugger ? preference("nativeInput", t("settings.nativeInput"), t("settings.nativeInputHint")) : null}</div></section>
 						<section class="section"><h3>{t("settings.conversation")}</h3><div class="card">
 							{preference("autoTitle", t("settings.autoTitle"))}{preference("autoCompaction", t("settings.autoCompaction"))}{preference("autoRetry", t("settings.autoRetry"))}
 						</div></section>

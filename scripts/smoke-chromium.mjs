@@ -264,6 +264,49 @@ try {
 	const languageRestored = await until("the restored language preference after a second panel reload", () => languageState(initialLanguage, initialPreference));
 	step("system and explicit language selections persist and apply across panel reloads", switched === nextLanguage && languageRestored === initialLanguage,
 		`${initialPreference} → ${nextLanguage} → ${initialPreference}`);
+
+	const nativeTab = await browser.newPage();
+	await nativeTab.goto(`${site.url}native`);
+	const engine = await browser.waitForTarget((t) => t.url().endsWith("/engine.html"), { timeout: 5_000 });
+	const nativeId = await panel.evaluate(async (url) => (await chrome.tabs.query({ url }))[0]?.id, `${site.url}native`);
+	const call = (method, args = {}) => evaluateIn(engine, `oshawott.browser(${JSON.stringify(method)}, ${JSON.stringify({ tabId: nativeId, ...args })})`);
+	const page = (tool, args) => evaluateIn(engine, `oshawott.page(${nativeId}, ${JSON.stringify(tool)}, ${JSON.stringify(args)})`);
+	const log = () => nativeTab.$eval("#log", (p) => p.textContent);
+	const refs = Object.fromEntries((await page("page_snapshot", {})).elements.map((e) => [e.name, e.ref]));
+	const press = (at) => [{ kind: "move", x: at.x, y: at.y }, { kind: "down", x: at.x, y: at.y }, { kind: "up", x: at.x, y: at.y }];
+	const click = async (name) => call("input", { steps: press(await page("aim", { action: "click", ref: refs[name] })) });
+
+	const { cursor } = await call("native");
+	await click("Trusted");
+	const typed = await page("aim", { action: "type", ref: refs.Field });
+	await call("input", { steps: [{ kind: "text", text: "otters" }, { kind: "key", key: "Enter" }] });
+	const readBack = await page("field", { ref: refs.Field, text: "otters" });
+	step("native click and typing reach the page as trusted input", typeof cursor === "number" && typed.native && readBack.value === "otters"
+		&& await log() === "click:true input:true enter:true:otters ", await log());
+
+	const confirmed = await click("Ask");
+	const blocked = await call("siteAccess").then(() => "allowed", (error) => error.message.split("\n")[0]);
+	await call("answerDialog", { accept: true });
+	step("a confirm() stops native input and blocks the page until answered", confirmed.dialog?.type === "confirm" && confirmed.dialog.message === "Delete it?"
+		&& blocked.includes("page_dialog") && (await log()).endsWith("confirm:true "), `${JSON.stringify(confirmed.dialog)}; ${blocked}`);
+
+	const { cursor: before } = await call("native");
+	await click("Save");
+	const settled = await call("settle", { cursor: before });
+	const failed = settled.requests?.find((r) => r.url.endsWith("/api/save"));
+	step("settle reports the request an action started", failed?.method === "POST" && failed.status === 500, JSON.stringify(settled.requests));
+
+	const drag = await page("aim", { action: "drag", ref: refs.Card, toRef: refs["Drop zone"] });
+	const moves = Array.from({ length: 8 }, (_, i) => ({ kind: "move", x: drag.x + (drag.toX - drag.x) * (i + 1) / 8, y: drag.y + (drag.toY - drag.y) * (i + 1) / 8 }));
+	await call("input", { steps: [{ kind: "move", x: drag.x, y: drag.y }, { kind: "down", x: drag.x, y: drag.y }, ...moves, { kind: "pause", ms: 100 }, { kind: "up", x: drag.toX, y: drag.toY }] });
+	const dropped = await until("the native drop", async () => (await log()).includes("drop:card") || undefined, 3_000).catch(() => false);
+	step("native mouse input drives an HTML5 drag and drop", dropped, await log());
+
+	const shot = await call("capture", { native: true });
+	await evaluateIn(engine, `oshawott.browser("releaseNative", {})`);
+	// Puppeteer is attached to every tab too, so ask whether this extension still is.
+	const released = await evaluateIn(worker, `chrome.debugger.detach({ tabId: ${nativeId} }).then(() => false, () => true)`);
+	step("CDP screenshots, then the debugger detaches on release", shot.dataUrl.startsWith("data:image/") && released, `${shot.dataUrl.length} chars`);
 } catch (error) {
 	const panel = (await browser.pages()).find((p) => p.url().endsWith("/panel.html"));
 	if (panel) {

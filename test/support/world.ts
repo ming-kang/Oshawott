@@ -27,13 +27,15 @@ const unused = async (): Promise<never> => {
 	throw new Error("unused");
 };
 
-/** A browser with no tabs; `overrides` supply what a test exercises. */
+/** A browser with no tabs and no native input (as Firefox); `overrides` supply what a test exercises. */
 export function fakeBrowser(overrides: Partial<BrowserMembers> = {}): BrowserMembers {
 	return {
 		listTabs: async () => [], activeTab: async () => null, getTab: async () => null,
 		openTab: unused, navigateTab: unused, activateTab: unused, closeTab: async () => null,
 		settle: unused, capture: unused, session: async () => "test-session",
 		attach: async () => null, siteAccess: async () => null, armWake: async () => null,
+		native: async () => ({ reason: "unsupported" as const }), input: unused, dialog: async () => null,
+		answerDialog: unused, releaseNative: async () => null,
 		...overrides,
 	};
 }

@@ -73,6 +73,17 @@ export const NESTED_FRAME = `<!doctype html><title>Inner frame</title>
 <button id="fb" onclick="document.getElementById('flog').textContent='frame-clicked'">Frame button</button>
 <p id="flog"></p>`;
 
+/** Native-input fixture: each control logs whether the event the browser gave it was trusted. */
+export const NATIVE_PAGE = `<!doctype html><title>Native fixture</title>
+<style>body{margin:20px}.zone{width:160px;height:60px;border:2px dashed #888;margin:8px;display:inline-block}</style>
+<button id="trusted" onclick="log('click:'+event.isTrusted)">Trusted</button>
+<input id="field" aria-label="Field" oninput="log('input:'+event.isTrusted)" onkeydown="if(event.key==='Enter')log('enter:'+event.isTrusted+':'+this.value)">
+<button id="ask" onclick="log('confirm:'+confirm('Delete it?'))">Ask</button>
+<button id="save" onclick="fetch('/api/save',{method:'POST'}).then(r=>log('saved:'+r.status))">Save</button>
+<div id="card" class="zone" draggable="true" tabindex="0" aria-label="Card" ondragstart="event.dataTransfer.setData('text/plain','card')">Card</div>
+<div id="drop" class="zone" tabindex="0" aria-label="Drop zone" ondragover="event.preventDefault()" ondrop="event.preventDefault();log('drop:'+event.dataTransfer.getData('text/plain'))">Drop here</div>
+<pre id="log"></pre><script>function log(t){document.getElementById('log').textContent+=t+' '}</script>`;
+
 export const TEST_DOWNLOAD = `${JSON.stringify({ items: [1, 2, 3], note: "Oshawott 文件" })}\n`;
 export const TEST_LARGE_DOWNLOAD = JSON.stringify({ padding: "x".repeat(1_100_000), ending: "complete" });
 
@@ -131,6 +142,8 @@ export async function testSite({ page = TEST_PAGE, routes = {} } = {}) {
 		if (req.url === "/actions") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(ACTIONS_PAGE);
 		if (req.url === "/nested") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NESTED_PAGE);
 		if (req.url === "/nested-frame") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NESTED_FRAME);
+		if (req.url === "/native") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NATIVE_PAGE);
+		if (req.method === "POST" && req.url === "/api/save") return res.writeHead(500, { "content-type": "application/json" }).end("{}");
 		if (req.url?.startsWith("/inspect")) {
 			const strict = req.url === "/inspect-csp" ? { "content-security-policy": "default-src 'none'; script-src 'none'" } : {};
 			return res.writeHead(200, { "content-type": "text/html; charset=utf-8", ...strict }).end(INSPECT_PAGE);

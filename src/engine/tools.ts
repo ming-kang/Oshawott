@@ -2,12 +2,13 @@ import { AgentDoc, defineExtension, defineTool, type Extension, GenerationTask, 
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import type { MutableModels } from "@earendil-works/pi-ai";
 import type { Static } from "@earendil-works/pi-schema";
-import { Browser, type Tab } from "../contracts/browser.ts";
+import { Browser, type Dialog, type InputStep, type NativeUnavailable, type Request, type Tab, TabSchema } from "../contracts/browser.ts";
 import type { Principal } from "../contracts/hosts.ts";
-import { Page } from "../contracts/page.ts";
+import { type AimArgs, type Aimed, Page } from "../contracts/page.ts";
 import { mimeForPath } from "../lib/attachments.ts";
 import { toBase64 } from "../lib/base64.ts";
-import { arr, bool, type Context, type Contract, type Host, int, num, obj, oneOf, opt, type ParamsOf, type Reference, str } from "../lib/chord.ts";
+import { arr, bool, type Context, type Contract, type Host, int, num, obj, oneOf, opt, type ParamsOf, type Reference, str, withAbortSignal } from "../lib/chord.ts";
+import { knownKey } from "../lib/keys.ts";
 import { KeyedSerial } from "../lib/serial.ts";
 import { pageUrl } from "../page/refs.ts";
 import { hostOf, isFileUrl, isHttpUrl } from "../platform/patterns.ts";
@@ -126,6 +127,8 @@ interface PageActionRow<R> {
 	readonly details?: (result: R, element: Static<typeof Described> | undefined) => ToolDetails | undefined;
 	/** What an approval quotes of the input after the element it acts on. */
 	readonly quote?: (args: Record<string, unknown>) => string;
+	/** The native form of the action, when the browser's own input can perform it. */
+	readonly native?: (args: Record<string, unknown>) => AimArgs["action"] | undefined;
 }
 
 const noElement = () => undefined;
@@ -135,14 +138,17 @@ const receipts = {
 	render: ({ detail }: { detail?: string }, lines: string[]) => [detail, ...lines].filter(Boolean).join("\n") || undefined,
 } as const;
 
+const refOrPoint = ({ ref, x, y }: Target) => ref !== undefined ? { ref } : x !== undefined && y !== undefined ? { x, y } : undefined;
+
 const pageActions: { [N in keyof Results]: PageActionRow<Results[N]> } = {
 	page_snapshot: { describe: noElement, render: renderSnapshot, details: snapshotDetails },
 	page_inspect: { describe: noElement, render: renderInspect, details: inspectDetails },
-	page_click: { ...receipts, describe: ({ ref, x, y }) => ref !== undefined ? { ref } : x !== undefined && y !== undefined ? { x, y } : undefined },
-	page_type: { ...receipts, quote: (args) => `: “${String(args.text ?? "").slice(0, 80)}”` },
+	page_click: { ...receipts, describe: refOrPoint, native: () => "click" },
+	page_type: { ...receipts, quote: (args) => `: “${String(args.text ?? "").slice(0, 80)}”`, native: () => "type" },
 	page_select: { ...receipts, quote: (args) => `: ${String(args.option ?? "")}` },
-	page_press: { ...receipts, quote: (args) => `: ${String(args.key ?? "")}` },
-	page_hover: receipts,
+	page_press: { ...receipts, quote: (args) => `: ${String(args.key ?? "")}`, native: (args) => knownKey(String(args.key ?? "")) ? "press" : undefined },
+	page_hover: { ...receipts, native: () => "hover" },
+	page_drag: { ...receipts, describe: refOrPoint, native: () => "drag" },
 	page_scroll: {},
 	page_wait: { details: ({ ok, detail }) => ({ kind: "page_wait", ok, ...(detail === undefined ? {} : { detail }) }) },
 	page_upload: receipts,
@@ -152,15 +158,114 @@ const pageActions: { [N in keyof Results]: PageActionRow<Results[N]> } = {
 const callPageTool = <N extends PageActionName>(page: Reference<typeof Page>, name: N, args: object, context: Context) =>
 	(page[name as PageToolName] as unknown as (args: object, context: Context) => Promise<Results[N]>).call(page, args, context);
 
+/** What `aim` takes of a tool's arguments: where to act and how, not what (a typed text stays with the Engine). */
+const AIM_FIELDS = ["ref", "x", "y", "toRef", "toX", "toY", "button", "count", "modifiers", "key"] as const;
+
+function aimArgs(action: AimArgs["action"], args: Record<string, unknown>, receiptId: string | undefined): AimArgs {
+	const picked = Object.fromEntries(AIM_FIELDS.filter((field) => args[field] !== undefined).map((field) => [field, args[field]]));
+	return { action, ...picked, ...(receiptId === undefined ? {} : { receiptId }) } as AimArgs;
+}
+
+/** How long a page-event action watches for a dialog its page might freeze on, when the debugger can see one. */
+const DIALOG_WATCH_MS = 60_000;
+/** A drag moves in steps, so drag libraries see a pointer travel rather than jump. */
+const DRAG_STEPS = 8;
+
+/** The browser's own input for an action the page readied: where to press, and how. */
+function inputSteps(action: AimArgs["action"], args: Record<string, unknown>, aimed: Aimed): InputStep[] {
+	const modifiers = args.modifiers as InputStep["modifiers"];
+	const at = { x: aimed.x ?? 0, y: aimed.y ?? 0 };
+	switch (action) {
+		case "click": {
+			const button = (args.button as InputStep["button"]) ?? "left";
+			const taps = button === "left" ? (args.count as number | undefined) ?? 1 : 1;
+			const steps: InputStep[] = [{ kind: "move", ...at, modifiers }];
+			for (let tap = 1; tap <= taps; tap++) {
+				steps.push({ kind: "down", ...at, button, clickCount: tap, modifiers }, { kind: "up", ...at, button, clickCount: tap, modifiers });
+			}
+			return steps;
+		}
+		case "hover":
+			return [{ kind: "move", ...at }];
+		case "press":
+			return [{ kind: "key", key: String(args.key), modifiers }];
+		case "type": {
+			const text = String(args.text ?? "");
+			// The page selected the field's content: text replaces it, and an empty text deletes it.
+			return [text ? { kind: "text", text } : { kind: "key", key: "Delete" }];
+		}
+		case "drag": {
+			const to = { x: aimed.toX ?? at.x, y: aimed.toY ?? at.y };
+			const steps: InputStep[] = [{ kind: "move", ...at }, { kind: "down", ...at, button: "left" }, { kind: "pause", ms: 50 }];
+			for (let step = 1; step <= DRAG_STEPS; step++) {
+				const share = step / DRAG_STEPS;
+				steps.push({ kind: "move", x: at.x + (to.x - at.x) * share, y: at.y + (to.y - at.y) * share }, { kind: "pause", ms: 16 });
+			}
+			steps.push({ kind: "pause", ms: 50 }, { kind: "up", ...to, button: "left" });
+			return steps;
+		}
+	}
+}
+
+function dialogLine(dialog: Dialog): string {
+	if (dialog.type === "beforeunload") return "The page asks whether to leave it, and is frozen until answered: answer with page_dialog.";
+	const prompt = dialog.defaultPrompt === undefined ? "" : ` (prefilled “${dialog.defaultPrompt}”)`;
+	return `The page waits on a ${dialog.type} dialog: “${dialog.message}”${prompt}. It is frozen until answered: answer with page_dialog (accept or not) before anything else.`;
+}
+
+function requestLine(request: Request, page: string): string {
+	let where = request.url;
+	try {
+		const url = new URL(request.url);
+		if (isHttpUrl(page) && url.origin === new URL(page).origin) where = `${url.pathname}${url.search}`;
+	} catch { /* shown as it came */ }
+	const outcome = request.status !== undefined ? String(request.status)
+		: request.error !== undefined ? `failed (${request.error})` : request.pending ? "still loading" : "done";
+	return `${request.method} ${where} → ${outcome}`;
+}
+
+interface Observed {
+	readonly requests?: Request[];
+	readonly requestsMore?: boolean;
+	readonly alerts?: string[];
+	readonly dialog?: Dialog;
+	readonly fileChooser?: boolean;
+}
+
+/** What native input saw during an action, as receipt lines and as the result's page fields. */
+function observedOf(observed: Observed, pageUrl: string) {
+	const lines: string[] = [];
+	for (const alert of observed.alerts ?? []) lines.push(`The page showed an alert, accepted: “${alert}”.`);
+	if (observed.requests?.length) {
+		lines.push(`Requests: ${observed.requests.map((request) => requestLine(request, pageUrl)).join(", ")}${observed.requestsMore ? ", …" : ""}.`);
+	}
+	if (observed.fileChooser) lines.push("The page asked for files: attach them with page_upload on its file input.");
+	if (observed.dialog) lines.push(dialogLine(observed.dialog));
+	const page = {
+		...(observed.requests?.length ? { requests: observed.requests, ...(observed.requestsMore ? { requestsMore: true } : {}) } : {}),
+		...(observed.alerts?.length ? { alerts: observed.alerts } : {}),
+		...(observed.dialog ? { dialog: observed.dialog } : {}),
+		...(observed.fileChooser ? { fileChooser: true } : {}),
+	};
+	return { lines, page };
+}
+
+const UNAVAILABLE_NOTES: Partial<Record<NativeUnavailable, string>> = {
+	declined: "Native input is off for this browser session: the user stopped it from the browser's debugging bar. Page events acted instead.",
+	busy: "Native input cannot reach this tab while DevTools or another debugger is attached to it. Page events acted instead.",
+};
+
 export interface BrowserToolsOptions {
 	readonly host: EngineHost;
 	/** The user's "ask before acting" preference, read at each call. */
 	readonly confirmActions: () => boolean;
+	/** The user's "native input" preference, read at each call: the browser's own input acts where it can. */
+	readonly nativeInput: () => boolean;
 	/** The model catalog, for the vision check page_screenshot needs. */
 	readonly models: MutableModels;
 }
 
-export function browserExtension({ host, confirmActions, models }: BrowserToolsOptions): Extension {
+export function browserExtension({ host, confirmActions, nativeInput, models }: BrowserToolsOptions): Extension {
 	const browser = <T>(context: Context, fn: (browser: Reference<typeof Browser>) => Promise<T>) => using(host, Browser, {}, context, fn);
 
 	const editTarget = (api: ToolExecutionApi, context: Context, edit: (doc: TargetState) => void) => api.commit(async (tx) => {
@@ -203,13 +308,19 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 
 	/**
 	 * What the page did after an action: a navigation (refs are then stale and the origin re-binds silently), or its
-	 * title, newly opened dialogs, elements that appeared, the target's new state and tabs the action opened.
+	 * title, newly opened dialogs, elements that appeared, the target's new state and tabs the action opened; with
+	 * native input (`cursor`), also the requests it started, alerts it showed and a JavaScript dialog it waits on.
 	 * A failure here must never fail an action that succeeded, so this reports nothing when the tab or the page
-	 * cannot be read.
+	 * cannot be read — except a dialog native input already saw.
 	 */
-	const receiptOf = async (tab: Tab, target: boolean, api: ToolExecutionApi, context: Context, receiptId: string, ref?: string, tabsBefore?: Tab[]) => {
+	const receiptOf = async (
+		tab: Tab, target: boolean, api: ToolExecutionApi, context: Context, receiptId: string,
+		{ ref, tabsBefore, cursor, dialog }: { ref?: string; tabsBefore?: Tab[]; cursor?: number; dialog?: Dialog } = {},
+	) => {
 		try {
-			const after = await browser(context, (browser) => browser.settle({ tabId: tab.tabId }, context));
+			const settled = await browser(context, (browser) => browser.settle({ tabId: tab.tabId, ...(cursor === undefined ? {} : { cursor }) }, context));
+			const after = settled.tab;
+			const observed = observedOf({ ...settled, dialog: settled.dialog ?? dialog }, after.url);
 			const tabs = tabsBefore === undefined ? [] : await browser(context, (browser) => browser.listTabs(context));
 			const spawned = tabs.filter((each) => !tabsBefore!.some((seen) => seen.tabId === each.tabId));
 			const newTabs = spawned.map(({ tabId, url, title }) => ({ tabId, url, title }));
@@ -220,19 +331,20 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 			}
 			const openedTabs = newTabs.map((each) =>
 				`Opened tab ${each.tabId}: "${each.title}" ${each.url} — not the target; tab_activate it to work there.`);
-			const spawn = newTabs.length ? { newTabs } : {};
+			const extra = { ...(newTabs.length ? { newTabs } : {}), ...observed.page };
 			if (pageUrl(after.url) !== pageUrl(tab.url)) {
 				if (target) await editTarget(api, context, (doc) => bindOrigin(doc, originOf(after.url)));
 				return {
-					page: { url: after.url, title: after.title, navigated: true, opened: [] as string[], ...spawn },
-					lines: [`Navigated to ${after.url} (${after.title}). Earlier refs are stale: take a new snapshot.`, ...openedTabs],
+					page: { url: after.url, title: after.title, navigated: true, opened: [] as string[], ...extra },
+					lines: [`Navigated to ${after.url} (${after.title}). Earlier refs are stale: take a new snapshot.`, ...observed.lines, ...openedTabs],
 				};
 			}
-			const state = await withPage(host, tab.tabId, context, (page) => page.settled({ receiptId, ref }, context));
+			// A page frozen on a dialog cannot say what changed until the dialog is answered.
+			const state = observed.page.dialog ? null : await withPage(host, tab.tabId, context, (page) => page.settled({ receiptId, ref }, context));
 			if (!state) {
 				return {
-					page: { url: after.url, title: after.title, navigated: false, opened: [] as string[], ...spawn },
-					lines: openedTabs,
+					page: { url: after.url, title: after.title, navigated: false, opened: [] as string[], ...extra },
+					lines: [...observed.lines, ...openedTabs],
 				};
 			}
 			const lines: string[] = [];
@@ -248,19 +360,40 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 				lines.push("Appeared:", ...state.appeared.map(renderElement));
 				if (state.appearedMore) lines.push("…and more: take a snapshot.");
 			}
-			lines.push(...openedTabs);
+			lines.push(...observed.lines, ...openedTabs);
 			return {
 				page: {
 					url: state.url, title: state.title, navigated: false, opened: state.opened,
 					...(state.appeared.length ? { appeared: state.appeared, appearedMore: state.appearedMore } : {}),
 					...(state.target === undefined ? {} : { target: state.target }),
 					...(state.targetGone ? { targetGone: true } : {}),
-					...spawn,
+					...extra,
 				},
 				lines,
 			};
 		} catch {
-			return undefined;
+			return dialog === undefined ? undefined : {
+				page: { url: tab.url, title: tab.title, navigated: false, opened: [] as string[], dialog },
+				lines: [dialogLine(dialog)],
+			};
+		}
+	};
+
+	/**
+	 * A page-event action on a tab the debugger watches: a dialog the page opens freezes it before it can answer, so
+	 * the dialog ends the wait instead. The action's own answer, if it ever comes, is dropped.
+	 */
+	const orDialog = async <R>(acting: Promise<R>, tabId: number, context: Context): Promise<{ value: R } | { dialog: Dialog }> => {
+		acting.catch(() => {});
+		const stop = new AbortController();
+		const watching = withAbortSignal(AbortSignal.any([stop.signal, ...(context.abortSignal ? [context.abortSignal] : [])]), context);
+		const watched: Promise<Dialog | null> = browser(watching, (browser) => browser.dialog({ tabId, waitMs: DIALOG_WATCH_MS }, watching)).catch(() => null);
+		type Outcome = { value: R } | { dialog: Dialog };
+		const acted = (): Promise<Outcome> => acting.then((value) => ({ value }));
+		try {
+			return await Promise.race([acted(), watched.then((dialog): Outcome | Promise<Outcome> => (dialog ? { dialog } : acted()))]);
+		} finally {
+			stop.abort();
 		}
 	};
 
@@ -272,6 +405,24 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 		/** What an approval quotes after the described target, in place of the tool's own. */
 		readonly quote?: string;
 	}
+
+	/**
+	 * Performs a readied native action. page_type reads back what the field kept before its Enter, as page events do.
+	 * Never retried with page events once input went out: a click that already landed must not land twice.
+	 */
+	const actNatively = async (
+		page: Reference<typeof Page>, tabId: number, action: AimArgs["action"], args: Record<string, unknown>, aimed: Aimed, context: Context,
+	): Promise<{ result: Static<typeof Done>; dialog?: Dialog }> => {
+		const input = (steps: InputStep[]) => browser(context, (browser) => browser.input({ tabId, steps }, context));
+		const { dialog } = await input(inputSteps(action, args, aimed));
+		if (action !== "type" || dialog) return { result: { ok: true, ...(aimed.detail ? { detail: aimed.detail } : {}) }, dialog };
+		const back = aimed.secret ? {} : await page.field({ ref: String(args.ref), text: String(args.text ?? "") }, context);
+		const submitted = args.submit === true ? await input([{ kind: "key", key: "Enter" }]) : {};
+		return {
+			result: { ok: true, detail: [aimed.detail, back.note].filter(Boolean).join(" "), ...(back.value === undefined ? {} : { value: back.value }) },
+			dialog: submitted.dialog,
+		};
+	};
 
 	/** The flow on-page work shares: resolve the tab, describe the target, maybe approve, act, report what changed. */
 	const runPageAction = async <N extends PageActionName>(
@@ -300,11 +451,33 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 		const tabsBefore = row.receipt ? await browser(context, (browser) => browser.listTabs(context)).catch(() => undefined) : undefined;
 		const receiptId = row.receipt ? crypto.randomUUID() : undefined;
 		const pageArgs = receiptId === undefined ? rest : { ...rest, receiptId };
-		const result = await withPage(host, tab.tabId, context, (page) =>
-			options.call?.(page, receiptId) ?? callPageTool(page, name, pageArgs, context));
-		const receipt = receiptId === undefined ? undefined : await receiptOf(tab, onTarget, api, context, receiptId, rest.ref, tabsBefore);
+		// Attached before the page measures anything: the debugging bar that attaching opens moves the page.
+		const action = row.native?.(rest);
+		const native = row.receipt && nativeInput() ? await browser(context, (browser) => browser.native({ tabId: tab.tabId }, context)) : undefined;
+		const cursor = native?.cursor;
+		let dialog: Dialog | undefined;
+		const result = await withPage(host, tab.tabId, context, async (page): Promise<Results[N]> => {
+			if (cursor !== undefined && action !== undefined) {
+				const aimed = await page.aim(aimArgs(action, rest, receiptId), context);
+				if (aimed.native) {
+					const done = await actNatively(page, tab.tabId, action, rest, aimed, context);
+					dialog = done.dialog;
+					return done.result as Results[N];
+				}
+			}
+			const acting = options.call?.(page, receiptId) ?? callPageTool(page, name, pageArgs, context);
+			if (cursor === undefined) return acting;
+			const outcome = await orDialog(acting, tab.tabId, context);
+			if ("value" in outcome) return outcome.value;
+			dialog = outcome.dialog;
+			return { ok: true } as Results[N];
+		});
+		const receipt = receiptId === undefined ? undefined
+			: await receiptOf(tab, onTarget, api, context, receiptId, { ref: rest.ref, tabsBefore, cursor, dialog });
+		const unavailable = native?.reason === undefined ? undefined : UNAVAILABLE_NOTES[native.reason];
+		const lines = [...(receipt?.lines ?? []), ...(unavailable ? [unavailable] : [])];
 		const merged = receipt === undefined ? result : { ...result, page: receipt.page };
-		const body = row.render?.(result, receipt?.lines ?? []) ?? JSON.stringify(merged);
+		const body = row.render?.(result, lines) ?? JSON.stringify(merged);
 		const details = row.details?.(result, element)
 			?? (element && { kind: "page_action" as const, element: { role: element.role, name: element.name } });
 		return { output: text(note === undefined ? body : `${note}\n${body}`), structuredOutput: merged as never, details };
@@ -358,10 +531,11 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 		name: "tabs_list",
 		description: "List the open tabs: id, window, URL, title, and whether each is active.",
 		parameters: obj({}),
+		structuredOutputSchema: arr(TabSchema),
 		replay: "safe",
 		execute: async (_args, _api, context) => {
 			const tabs = await browser(context, (browser) => browser.listTabs(context));
-			return { output: text(tabs), details: { kind: "tabs_list", tabs } satisfies ToolDetails };
+			return { output: text(tabs), structuredOutput: tabs, details: { kind: "tabs_list", tabs } satisfies ToolDetails };
 		},
 	});
 
@@ -384,6 +558,7 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 			"Open a URL in a new tab and make it the target of the page tools; returns once the page has loaded. " +
 			"To go somewhere in the tab you are already working in, use tab_navigate.",
 		parameters: obj({ url: str(), active: opt(bool()) }),
+		structuredOutputSchema: TabSchema,
 		cancel: withdrawApproval,
 		execute: async (args, api, context) => {
 			const url = openableUrl(args.url);
@@ -397,7 +572,7 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 					retarget(doc, tab.tabId, originOf(tab.url));
 					recordOpened(doc, [{ tabId: tab.tabId, session }], tab.groupId);
 				});
-				return { output: text(tab), details: { kind: "tab", tab } satisfies ToolDetails };
+				return { output: text(tab), structuredOutput: tab, details: { kind: "tab", tab } satisfies ToolDetails };
 			});
 		},
 	});
@@ -411,6 +586,7 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 			"move in its history: `back`, `forward` or `reload`; returns once the page has loaded. Earlier refs " +
 			"are stale afterwards: take a new snapshot.",
 		parameters: obj({ url: opt(str()), history: opt(oneOf("back", "forward", "reload")), tabId: opt(int()) }),
+		structuredOutputSchema: TabSchema,
 		cancel: withdrawApproval,
 		execute: async (args, api, context) => {
 			if ((args.url === undefined) === (args.history === undefined)) throw new Error("Pass either url or history.");
@@ -421,7 +597,7 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 			if (park) return park;
 			const next = await browser(context, (browser) => browser.navigateTab({ tabId: tab.tabId, ...(url === undefined ? { history: args.history } : { url }) }, context));
 			if (onTarget) await editTarget(api, context, (doc) => bindOrigin(doc, originOf(next.url)));
-			return { output: text(note === undefined ? next : `${note}\n${JSON.stringify(next)}`), details: { kind: "tab", tab: next } satisfies ToolDetails };
+			return { output: text(note === undefined ? next : `${note}\n${JSON.stringify(next)}`), structuredOutput: next, details: { kind: "tab", tab: next } satisfies ToolDetails };
 		},
 	});
 
@@ -429,10 +605,11 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 		name: "tab_activate",
 		description: "Make an open tab the target of the page tools and bring it to the front.",
 		parameters: obj({ tabId: int() }),
+		structuredOutputSchema: TabSchema,
 		execute: async (args, api, context) => {
 			const tab = await browser(context, (browser) => browser.activateTab(args, context));
 			await editTarget(api, context, (doc) => retarget(doc, tab.tabId, originOf(tab.url)));
-			return { output: text(tab), details: { kind: "tab", tab } satisfies ToolDetails };
+			return { output: text(tab), structuredOutput: tab, details: { kind: "tab", tab } satisfies ToolDetails };
 		},
 	});
 
@@ -440,6 +617,7 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 		name: "tab_close",
 		description: "Close a tab, by id. Closing a tab this chat did not open always asks for confirmation.",
 		parameters: obj({ tabId: int() }),
+		structuredOutputSchema: obj({ closed: int() }),
 		cancel: withdrawApproval,
 		execute: async (args, api, context) => {
 			const tab = await browser(context, (browser) => browser.getTab(args, context));
@@ -451,29 +629,35 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 			if (park) return park;
 			await browser(context, (browser) => browser.closeTab(args, context));
 			await editTarget(api, context, (doc) => forgetTab(doc, args.tabId));
-			return { output: text(`Closed tab ${args.tabId}.`) };
+			return { output: text(`Closed tab ${args.tabId}.`), structuredOutput: { closed: args.tabId } };
 		},
 	});
 
 	const SHOT_LONG_SIDE = 1280;
 	const SHOT_MAX_ZOOM = 4;
+	const SAVED_JPEG_QUALITY = 0.92;
 
 	const screenshot = defineTool({
 		name: "page_screenshot",
 		description:
 			"Capture an image of the target tab's visible viewport, or of `region` [x0, y0, x1, y1] in viewport CSS " +
-			"pixels (the space page_inspect's `box` uses). The tab must be at the front of its window: use tab_activate " +
-			"first when needed.",
-		parameters: obj({ region: opt(arr(num(), { min: 4, max: 4 })), tabId: opt(int()) }),
+			"pixels (the space page_inspect's `box` uses). With `saveTo`, the picture is saved at full resolution to that " +
+			"file of this chat (a .png name saves a PNG, any other a JPEG) instead of being shown: it needs no model that " +
+			"sees images, and a codemode script shows a saved one with `image(await tools.read({ path }))`. A tab in the " +
+			"background may have no picture to give: tab_activate it first.",
+		parameters: obj({ region: opt(arr(num(), { min: 4, max: 4 })), saveTo: opt(str()), tabId: opt(int()) }),
+		structuredOutputSchema: obj({ caption: str(), width: int(), height: int(), savedTo: opt(str()) }),
 		replay: "safe",
 		execute: async (args, api, context) => {
 			const { tab, note } = await tabOf(args.tabId, api, context);
 			if (!isPageUrl(tab.url)) {
 				throw new Error(`page_screenshot cannot run on ${tab.url || "this tab"}: only on http, https, and local file pages.`);
 			}
-			const ref = (await api.snapshot(AgentDoc, api.conversationId, context))?.model;
-			const model = ref ? models.getModel(ref.provider, ref.modelId) : undefined;
-			if (!model?.input.includes("image")) throw new Error("The current model cannot see images.");
+			if (args.saveTo === undefined) {
+				const ref = (await api.snapshot(AgentDoc, api.conversationId, context))?.model;
+				const model = ref ? models.getModel(ref.provider, ref.modelId) : undefined;
+				if (!model?.input.includes("image")) throw new Error("The current model cannot see images: pass saveTo to keep the screenshot as a file instead.");
+			}
 			if (args.region !== undefined) {
 				const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = args.region;
 				if (!(x1 > x0 && y1 > y0)) {
@@ -481,8 +665,9 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 				}
 			}
 			const view = await withPage(host, tab.tabId, context, (page) => page.viewport(context));
-			const { dataUrl } = await browser(context, (browser) => browser.capture({ tabId: tab.tabId }, context));
+			const { dataUrl } = await browser(context, (browser) => browser.capture({ tabId: tab.tabId, native: nativeInput() }, context));
 			const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
+			const type = args.saveTo !== undefined && /\.png$/i.test(args.saveTo) ? "image/png" : "image/jpeg";
 			let blob: Blob;
 			let caption: string;
 			let shot = { width: 0, height: 0 };
@@ -504,22 +689,83 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 					crop = { x: left, y: top, width: right - left, height: bottom - top };
 					caption = `Zoom of [${args.region.join(",")}]`;
 				}
-				const zoom = Math.min(SHOT_MAX_ZOOM, SHOT_LONG_SIDE / Math.max(crop.width, crop.height));
+				// A saved picture keeps the captured pixels; one shown to the model is scaled to what it reads well.
+				const zoom = args.saveTo !== undefined ? 1 : Math.min(SHOT_MAX_ZOOM, SHOT_LONG_SIDE / Math.max(crop.width, crop.height));
 				const canvas = new OffscreenCanvas(Math.max(1, Math.round(crop.width * zoom)), Math.max(1, Math.round(crop.height * zoom)));
 				const drawing = canvas.getContext("2d");
 				if (!drawing) throw new Error("This browser cannot draw screenshots.");
 				drawing.drawImage(bitmap, crop.x, crop.y, crop.width, crop.height, 0, 0, canvas.width, canvas.height);
-				blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.85 });
+				blob = await canvas.convertToBlob({ type, quality: args.saveTo !== undefined ? SAVED_JPEG_QUALITY : 0.85 });
 				shot = { width: canvas.width, height: canvas.height };
 			} finally {
 				bitmap.close();
 			}
+			const bytes = new Uint8Array(await blob.arrayBuffer());
+			const detailsOf = (savedTo?: string) => ({ kind: "page_screenshot", screenshot: shot, ...(savedTo === undefined ? {} : { savedTo }) }) satisfies ToolDetails;
+			if (args.saveTo !== undefined) {
+				const env = envOf(api);
+				const path = getOrThrow(await env.absolutePath(args.saveTo, context));
+				getOrThrow(await env.writeFile(path, bytes, context));
+				const line = `${caption}, saved to ${path} (${shot.width}×${shot.height} px).`;
+				return {
+					output: text([note, line].filter(Boolean).join("\n")),
+					structuredOutput: { caption, ...shot, savedTo: path },
+					details: detailsOf(path),
+				};
+			}
 			return {
 				output: [
 					{ type: "text" as const, text: [note, caption].filter(Boolean).join("\n") },
-					{ type: "image" as const, data: toBase64(new Uint8Array(await blob.arrayBuffer())), mimeType: "image/jpeg" },
+					{ type: "image" as const, data: toBase64(bytes), mimeType: type },
 				],
-				details: { kind: "page_screenshot", screenshot: shot } satisfies ToolDetails,
+				structuredOutput: { caption, ...shot },
+				details: detailsOf(),
+			};
+		},
+	});
+
+	const dialogTool = defineTool({
+		name: "page_dialog",
+		description:
+			"Answer the JavaScript dialog the target tab's page waits on — a confirm, a prompt, or a question whether to " +
+			"leave the page: `accept` true is OK (or Leave), false is Cancel (or Stay); `text` fills a prompt before it is " +
+			"accepted. Page action results report a dialog when one opens; until it is answered the page is frozen and the " +
+			"other page tools fail. Alerts need no answer: they are accepted at once and reported.",
+		parameters: obj({ accept: bool(), text: opt(str({ max: 10_000 })), tabId: opt(int()) }),
+		structuredOutputSchema: Done,
+		replay: "unsafe",
+		cancel: withdrawApproval,
+		execute: async (args, api, context) => {
+			const { tab, note: seen, target: onTarget } = await tabOf(args.tabId, api, context);
+			const note = seen ?? parkedNote(api);
+			let open = await browser(context, (browser) => browser.dialog({ tabId: tab.tabId }, context));
+			let reason: NativeUnavailable | "off" | undefined;
+			if (!open) {
+				// Not watching this tab yet: attaching reports a dialog already open.
+				const native: { cursor?: number; reason?: NativeUnavailable | "off" } = nativeInput()
+					? await browser(context, (browser) => browser.native({ tabId: tab.tabId }, context)) : { reason: "off" };
+				reason = native.reason;
+				if (native.cursor !== undefined) open = await browser(context, (browser) => browser.dialog({ tabId: tab.tabId, waitMs: 300 }, context));
+			}
+			if (!open) {
+				throw new Error(reason === undefined ? `No dialog is open on tab ${tab.tabId}.`
+					: reason === "off" ? "Dialogs are answered through native input, which the user switched off: ask the user to answer it."
+						: reason === "unsupported" ? "This browser gives extensions no way to answer page dialogs: ask the user to answer it."
+							: "Native input, which answers dialogs, cannot reach this tab now: ask the user to answer it.");
+			}
+			const asked = open.type === "beforeunload" ? "the question whether to leave the page" : `${open.type} “${open.message.slice(0, 120)}”`;
+			const answer = !args.accept ? "Cancel" : open.type === "prompt" && args.text !== undefined ? `OK with “${args.text.slice(0, 80)}”` : "OK";
+			const park = await approve(api, confirmActions(), "page_dialog", `${asked}: ${answer}`, tab.url, context, note);
+			if (park) return park;
+			const { cursor } = await browser(context, (browser) => browser.native({ tabId: tab.tabId }, context));
+			await browser(context, (browser) => browser.answerDialog({ tabId: tab.tabId, accept: args.accept, ...(args.text === undefined ? {} : { text: args.text }) }, context));
+			const receipt = await receiptOf(tab, onTarget, api, context, crypto.randomUUID(), { cursor });
+			const detail = `${args.accept ? "Accepted" : "Dismissed"} ${asked}.`;
+			const body = [detail, ...(receipt?.lines ?? [])].join("\n");
+			return {
+				output: text(note === undefined ? body : `${note}\n${body}`),
+				structuredOutput: { ok: true, detail, ...(receipt ? { page: receipt.page } : {}) },
+				details: { kind: "page_dialog", dialog: open, accept: args.accept } satisfies ToolDetails,
 			};
 		},
 	});
@@ -534,14 +780,17 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 					"the interactive elements — inside page components and same-origin frames too — with a `ref` each, " +
 					"and an `offscreen` mark on those outside the viewport. Act on elements by their ref: a ref stays " +
 					"valid for its element until the tab navigates, so scoped snapshots never invalidate them. " +
-					"page_click, page_type, page_select and page_press act as the user would (page_click also takes " +
-					"viewport x/y coordinates, a right or middle button, and a count for double or triple clicks), and " +
-					"a result reports what happened — a navigation, an opened dialog, the value a field took, elements " +
-					"that appeared, a tab the action opened — so a new snapshot is often unnecessary; take one when " +
-					"refs went stale or you need to see more, and use page_wait when the result loads later. " +
+					"page_click, page_type, page_select, page_press, page_hover and page_drag act as the user would, with " +
+					"the browser's own input where it has it (page_click also takes viewport x/y coordinates, a right or " +
+					"middle button, and a count for double or triple clicks), and a result reports what happened — a " +
+					"navigation, an opened dialog, the value a field took, elements that appeared, a tab the action opened, " +
+					"requests the page made and how they ended — so a new snapshot is often unnecessary; take one when " +
+					"refs went stale or you need to see more, and use page_wait when the result loads later. A JavaScript " +
+					"confirm, prompt or leave-page question freezes the page until you answer it with page_dialog; alerts " +
+					"are accepted for you and reported. " +
 					"Use page_inspect for an element's HTML, attributes, styles or box, page_snapshot with `structure` for " +
 					"tables and lists or `textOffset` to continue a cut page text, and page_screenshot for an image of the " +
-					"viewport or a region. page_upload attaches files from this chat's files to a file input. " +
+					"viewport or a region (`saveTo` keeps it as a file). page_upload attaches files from this chat's files to a file input. " +
 					"Page tools act on the chat's target tab — the tab the user was on, or the one " +
 					"you last opened or activated — unless you pass tabId. Page tools also work on a file:// document already open in a tab, " +
 					"but tab_open, tab_navigate and fetch only take HTTP(S) URLs. " +
@@ -575,7 +824,7 @@ export function browserExtension({ host, confirmActions, models }: BrowserToolsO
 		],
 		tools: [
 			...(Object.keys(pageTools) as PageToolName[]).map(pageTool),
-			screenshot, upload,
+			screenshot, upload, dialogTool,
 			tabsList, tabOpen, tabNavigate, tabActivate, tabClose,
 		],
 		// What a request carries: superseded page reads shrink to stubs, old screenshots to notes. History is untouched.

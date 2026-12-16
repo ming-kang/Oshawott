@@ -7,7 +7,7 @@ Oshawott 将 Agent 核心、浏览器操作、用户界面和页面 DOM 拆成�
 | 组件 | 职责 | 运行位置 |
 |:-:|:-:|:-:|
 | **Engine** | 对话、模型、工具、文件和凭据 | Chromium offscreen 文档；Firefox 事件页 |
-| **Broker** | 标签页、页面脚本注入和定时唤醒 | Chromium Service Worker；Firefox 事件页 |
+| **Broker** | 标签页、页面脚本注入、截图、原生输入和定时唤醒 | Chromium Service Worker；Firefox 事件页 |
 | **Panel** | 侧边栏中的对话、设置和文件界面 | Chromium side panel；Firefox sidebar |
 | **Page** | 页面工具的 DOM 实现 | 按需注入标签页 |
 
@@ -26,7 +26,7 @@ Oshawott 将 Agent 核心、浏览器操作、用户界面和页面 DOM 拆成�
 flowchart LR
     Panel["Panel<br/>对话 · 设置 · 文件"]
     Engine["Engine<br/>Harness · 模型 · 工具"]
-    Broker["Broker<br/>标签页 · 注入 · alarm"]
+    Broker["Broker<br/>标签页 · 注入 · CDP · alarm"]
     DB[("IndexedDB<br/>对话 · 文件 · 凭据")]
 
     subgraph Tab["标签页"]
@@ -37,6 +37,7 @@ flowchart LR
     Engine -- "oshawott:broker<br/>Browser" --> Broker
     Engine -- "oshawott:tab<br/>Page" --> Page
     Broker -. "注入 page.js" .-> Tab
+    Broker -. "chrome.debugger（仅 Chromium）<br/>输入 · 对话框 · 网络 · 截图" .-> Tab
     Engine --- DB
 ```
 
@@ -61,6 +62,8 @@ sequenceDiagram
 ```
 
 后台被回收时，Broker 用 alarm `oshawott:wake` 唤醒 Engine，Harness 从最后一次提交继续运行
+
+Chromium 上，页面动作默认由 Page 定位、Broker 通过 CDP 发送可信的鼠标和键盘事件；无法原生输入时退回 Page 的 DOM 事件。Broker 只在有任务运行时保持 debugger 会话，用户在提示条上取消后，本次浏览器会话内不再附加
 
 ## Panel 状态与组件
 

@@ -96,14 +96,17 @@ export const LoginView = obj({
 });
 export type LoginView = Static<typeof LoginView>;
 
-/** A switch of the Workspace; `confirmActions` asks before each action that changes a page. */
-export const Preference = oneOf("autoTitle", "autoCompaction", "autoRetry", "confirmActions");
+/**
+ * A switch of the Workspace; `confirmActions` asks before each action that changes a page, `nativeInput` acts with the
+ * browser's own input (Chromium's debugger) where it can.
+ */
+export const Preference = oneOf("autoTitle", "autoCompaction", "autoRetry", "confirmActions", "nativeInput");
 export type Preference = Static<typeof Preference>;
-export const Preferences = obj({ autoTitle: bool(), autoCompaction: bool(), autoRetry: bool(), confirmActions: bool() });
+export const Preferences = obj({ autoTitle: bool(), autoCompaction: bool(), autoRetry: bool(), confirmActions: bool(), nativeInput: bool() });
 export type Preferences = Static<typeof Preferences>;
 /** Each switch until the user sets it: automatic titles and confirmations are opt-in. */
 export const PREFERENCE_DEFAULTS: Readonly<Preferences> = {
-	autoTitle: false, autoCompaction: true, autoRetry: true, confirmActions: false,
+	autoTitle: false, autoCompaction: true, autoRetry: true, confirmActions: false, nativeInput: true,
 };
 
 export const ApprovalDecision = oneOf("allow", "deny");

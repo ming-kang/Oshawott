@@ -1,4 +1,4 @@
-import type { Tab } from "../contracts/browser.ts";
+import type { Dialog, Tab } from "../contracts/browser.ts";
 import type { Static } from "../lib/chord.ts";
 import type { Done, InspectResult, SnapshotResult } from "./page-tools.ts";
 
@@ -10,7 +10,8 @@ export type ToolDetails =
 	| ({ kind: "page_inspect"; previewTruncated?: true } & Static<typeof InspectResult>)
 	| ({ kind: "page_wait" } & Pick<Static<typeof Done>, "ok" | "detail">)
 	| { kind: "page_action"; element: { role: string; name: string } }
-	| { kind: "page_screenshot"; screenshot: { width: number; height: number } }
+	| { kind: "page_screenshot"; screenshot: { width: number; height: number }; savedTo?: string }
+	| { kind: "page_dialog"; dialog: Dialog; accept: boolean }
 	| { kind: "tab"; tab: Tab }
 	| { kind: "tabs_list"; tabs: Tab[] }
 	| { kind: "ls"; root: string; entries: { path: string; kind: "file" | "directory"; size: number }[]; limit?: number }

@@ -40,13 +40,18 @@ type WorkspaceV1 = Omit<WorkspaceState, "chats" | "defaultThinkingLevel" | "busy
 
 export const WorkspaceDoc = defineDoc<WorkspaceState>({
 	kind: "oshawott.workspace",
-	version: 2,
+	version: 3,
 	scope: "session",
 	initial: () => ({
 		chats: [], defaultModel: null, defaultThinkingLevel: "off", busyMode: DEFAULT_BUSY_MODE, preferences: { ...PREFERENCE_DEFAULTS },
 	}),
 	// A v1 document lacks what later releases added; an empty title without a source still follows the first message.
-	migrate: (value) => {
+	// A v2 document has its switches, but not the ones added since.
+	migrate: (value, fromVersion) => {
+		if (fromVersion >= 2) {
+			const current = value as unknown as WorkspaceState;
+			return { ...current, preferences: { ...PREFERENCE_DEFAULTS, ...current.preferences } };
+		}
 		const { autoTitle, autoCompaction, autoRetry, confirmActions, chats, defaultThinkingLevel, busyMode, ...rest } = value as unknown as WorkspaceV1;
 		return {
 			...rest,
@@ -56,6 +61,7 @@ export const WorkspaceDoc = defineDoc<WorkspaceState>({
 			defaultThinkingLevel: defaultThinkingLevel ?? "off",
 			busyMode: busyMode ?? DEFAULT_BUSY_MODE,
 			preferences: {
+				...PREFERENCE_DEFAULTS,
 				autoTitle: autoTitle ?? PREFERENCE_DEFAULTS.autoTitle,
 				autoCompaction: autoCompaction ?? PREFERENCE_DEFAULTS.autoCompaction,
 				autoRetry: autoRetry ?? PREFERENCE_DEFAULTS.autoRetry,

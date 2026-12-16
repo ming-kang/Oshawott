@@ -1,8 +1,10 @@
-import { Browser, type Tab } from "../contracts/browser.ts";
+import { Browser, type Dialog, type Tab } from "../contracts/browser.ts";
 import { BrokerHost, type Principal } from "../contracts/hosts.ts";
 import { type Context, createHost, defineFacet, type Host } from "../lib/chord.ts";
+import { Serial } from "../lib/serial.ts";
 import { isFileUrl } from "../platform/patterns.ts";
 import { ext, type TabInfo } from "../platform/webext.ts";
+import { Debuggers } from "./cdp.ts";
 
 export const WAKE_ALARM = "oshawott:wake";
 /** While a run is active, a recovery alarm this far ahead (Chromium's minimum alarm delay is 30 s). */
@@ -21,8 +23,13 @@ const LOCAL_FILE_ACCESS_REQUIRED =
 	"Oshawott cannot read this local page. Ask the user to enable local file access in the browser's extension settings " +
 	"(‘Allow access to file URLs’ in Chromium, or ‘Access local files on your computer’ in Firefox 153+), then retry. " +
 	"The file must already be open as a regular document; built-in PDF viewers are not supported.";
+/** Chromium allows two captureVisibleTab calls a second; spacing them keeps a burst of screenshots from failing. */
+const CAPTURE_SPACING_MS = 550;
+const CAPTURE_QUOTA = /MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND/;
+const JPEG = { format: "jpeg", quality: 85 };
 /** Without storage.session: one id per broker lifetime, so closed tabs are still foreign after a restart. */
 let sessionId: string | undefined;
+let debuggers: Debuggers | undefined;
 
 function tabOf(tab: TabInfo): Tab {
 	return {
@@ -180,6 +187,84 @@ async function siteAccess(tabId: number, context: Context): Promise<void> {
 	});
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The error a page tool gets while a dialog freezes the page: none of its scripts, the page tools' included, run. */
+export function dialogBlocks(dialog: Dialog): string {
+	const asked = dialog.type === "beforeunload" ? "a question whether to leave the page" : `a ${dialog.type} dialog: “${dialog.message}”`;
+	return `The page shows ${asked}. It is frozen until the dialog is answered: answer it with page_dialog first.`;
+}
+
+const captures = new Serial();
+let lastCapture = 0;
+
+/**
+ * The visible tab of a window, checked to be `tabId` before and after: captureVisibleTab takes a window, not a tab,
+ * so a switch during the capture would hand over whatever the user turned to. Such a capture is discarded.
+ */
+function captureVisible(tabId: number): Promise<string> {
+	const capture = ext.tabs.captureVisibleTab;
+	if (!capture) return Promise.reject(new Error("This browser cannot capture screenshots."));
+	return captures.run(async () => {
+		await sleep(lastCapture + CAPTURE_SPACING_MS - Date.now());
+		let moved = false;
+		let windowId: number | undefined;
+		const activated = (info: { tabId: number; windowId: number }) => {
+			if (info.windowId === windowId && info.tabId !== tabId) moved = true;
+		};
+		const updated = (id: number, change: { status?: string; url?: string }) => {
+			if (id === tabId && (change.url !== undefined || change.status === "loading")) moved = true;
+		};
+		ext.tabs.onActivated.addListener(activated);
+		ext.tabs.onUpdated.addListener(updated);
+		try {
+			const tab = await ext.tabs.get(tabId);
+			windowId = tab.windowId;
+			if (!tab.active || windowId === undefined) {
+				throw new Error(`Tab ${tabId} is not visible: bring it to the front with tab_activate first.`);
+			}
+			let dataUrl: string;
+			try {
+				dataUrl = await capture.call(ext.tabs, windowId, JPEG);
+			} catch (error) {
+				if (!CAPTURE_QUOTA.test(String(error))) throw error;
+				await sleep(1_000);
+				dataUrl = await capture.call(ext.tabs, windowId, JPEG);
+			} finally {
+				lastCapture = Date.now();
+			}
+			const after = await ext.tabs.get(tabId);
+			if (moved || !after.active || after.windowId !== windowId || after.url !== tab.url) {
+				throw new Error(`Tab ${tabId} changed while it was being captured, so the picture was discarded: try again.`);
+			}
+			return dataUrl;
+		} finally {
+			ext.tabs.onActivated.removeListener(activated);
+			ext.tabs.onUpdated.removeListener(updated);
+		}
+	});
+}
+
+/** The tab's picture: by id where the browser can (Firefox; the debugger), else from its window once it is checked. */
+async function captureTab(tabId: number, native: boolean): Promise<string> {
+	if (ext.tabs.captureTab) return ext.tabs.captureTab(tabId, JPEG);
+	if (native && debuggers?.supported) {
+		const tab = await ext.tabs.get(tabId);
+		// The visible tab needs no debugger; a background one has no other way, so it attaches for it.
+		const ready = debuggers.attached(tabId) || (!tab.active && (await debuggers.native(tabId)).cursor !== undefined);
+		if (ready) {
+			try {
+				return await debuggers.capture(tabId);
+			} catch (error) {
+				if (!tab.active) {
+					throw new Error(`Tab ${tabId} is in the background and gave no picture: bring it to the front with tab_activate first.`, { cause: error });
+				}
+			}
+		}
+	}
+	return captureVisible(tabId);
+}
+
 export async function injectPage(tabId: number) {
 	try {
 		await ext.scripting.executeScript({
@@ -204,6 +289,7 @@ export async function armWake({ active, at }: { active: boolean; at?: number | u
 }
 
 export async function startBroker(context: Context): Promise<Host<Principal>> {
+	const native = debuggers ??= new Debuggers();
 	const host = createHost<Principal>({
 		address: BrokerHost(),
 		principal: { kind: "broker" },
@@ -246,16 +332,11 @@ export async function startBroker(context: Context): Promise<Host<Principal>> {
 								await ext.tabs.remove(tabId);
 								return null;
 							},
-							settle: ({ tabId }) => waitForLoad(tabId, { settleMs: SETTLE_WINDOW_MS }),
-							capture: async ({ tabId }) => {
-								const tab = await ext.tabs.get(tabId);
-								if (!tab.active || tab.windowId === undefined) {
-									throw new Error(`Tab ${tabId} is not visible: bring it to the front with tab_activate first.`);
-								}
-								const capture = ext.tabs.captureVisibleTab;
-								if (!capture) throw new Error("This browser cannot capture screenshots.");
-								return { dataUrl: await capture.call(ext.tabs, tab.windowId, { format: "jpeg", quality: 85 }) };
+							settle: async ({ tabId, cursor }) => {
+								const tab = await waitForLoad(tabId, { settleMs: SETTLE_WINDOW_MS });
+								return { tab, ...(cursor === undefined ? {} : await native.observe(tabId, cursor)) };
 							},
+							capture: async ({ tabId, native: wanted }) => ({ dataUrl: await captureTab(tabId, wanted === true) }),
 							session: async () => {
 								const store = ext.storage?.session;
 								if (!store) return sessionId ??= crypto.randomUUID();
@@ -270,11 +351,25 @@ export async function startBroker(context: Context): Promise<Host<Principal>> {
 								return null;
 							},
 							siteAccess: async ({ tabId }, ctx) => {
+								const dialog = native.openDialog(tabId);
+								if (dialog) throw new Error(dialogBlocks(dialog));
 								await siteAccess(tabId, ctx);
 								return null;
 							},
 							armWake: async (wake) => {
+								if (!wake.active) await native.release();
 								await armWake(wake);
+								return null;
+							},
+							native: ({ tabId }) => native.native(tabId),
+							input: ({ tabId, steps }) => native.input(tabId, steps),
+							dialog: ({ tabId, waitMs }, ctx) => native.dialog(tabId, waitMs, ctx.abortSignal),
+							answerDialog: async ({ tabId, accept, text }) => {
+								await native.answerDialog(tabId, accept, text);
+								return null;
+							},
+							releaseNative: async ({ forget }) => {
+								await native.release({ forget });
 								return null;
 							},
 						};

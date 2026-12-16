@@ -86,6 +86,22 @@ export const InspectResult = obj({
 export const MODIFIERS = ["Alt", "Control", "Meta", "Shift"] as const;
 export const WAIT = { default: 5_000, max: 30_000 } as const;
 
+/** A JavaScript dialog the page opened: while one is open, the page's scripts, the page tools' included, are frozen. */
+export const DialogSchema = obj({
+	type: oneOf("alert", "confirm", "prompt", "beforeunload"),
+	message: str(),
+	defaultPrompt: opt(str()),
+});
+
+/** An XHR or fetch the page made during an action, as native input saw it. */
+export const RequestSchema = obj({
+	method: str(),
+	url: str(),
+	status: opt(int()),
+	error: opt(str()),
+	pending: opt(bool()),
+});
+
 export const Done = obj({
 	ok: bool(),
 	detail: opt(str()),
@@ -105,6 +121,14 @@ export const Done = obj({
 		targetGone: opt(bool()),
 		/** Tabs the action opened. */
 		newTabs: opt(arr(obj({ tabId: int(), url: str(), title: str() }))),
+		/** With native input: the XHR and fetch requests the action started, and whether more than these exist. */
+		requests: opt(arr(RequestSchema)),
+		requestsMore: opt(bool()),
+		/** With native input: what alerts said (each accepted at once), and a dialog the page waits on. */
+		alerts: opt(arr(str())),
+		dialog: opt(DialogSchema),
+		/** With native input: the page asked for files, which only page_upload can give. */
+		fileChooser: opt(bool()),
 	})),
 });
 
@@ -199,6 +223,15 @@ export const pageTools = {
 		args: { ref: str() },
 		result: Done,
 		replay: "safe",
+	}),
+	page_drag: spec({
+		description:
+			"Drag from the element with this `ref` — or from viewport point `x`/`y` — and drop on the element with " +
+			"`toRef`, or at point `toX`/`toY`, as a pointer would: reordering lists, moving cards between columns, " +
+			"sliders, canvas objects. Both ends must be on screen together. The result reports what changed.",
+		args: { ref: opt(str()), x: opt(num()), y: opt(num()), toRef: opt(str()), toX: opt(num()), toY: opt(num()) },
+		result: Done,
+		replay: "unsafe",
 	}),
 	page_scroll: spec({
 		description: "Scroll the element with this `ref` into view, or the page by `pixels` (negative scrolls up).",

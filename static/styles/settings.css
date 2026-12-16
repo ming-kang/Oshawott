@@ -102,6 +102,13 @@
 	background: var(--fill-ghost-active);
 }
 
+.setting-hint {
+	display: block;
+	margin-top: 2px;
+	color: var(--text-2);
+	font: var(--font-ui-secondary);
+}
+
 .card > .setting-row + .setting-row {
 	border-top: 1px solid var(--line);
 }

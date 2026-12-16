@@ -76,7 +76,7 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 
 	const registry = createRegistry();
 	const confirming = () => preferences.confirmActions;
-	registry.install(browserExtension({ host, confirmActions: confirming, models: options.models }));
+	registry.install(browserExtension({ host, confirmActions: confirming, nativeInput: () => preferences.nativeInput, models: options.models }));
 	registry.install(filesExtension({ fetch: options.fetch ?? ((input, init) => fetch(input, init)), confirmActions: confirming }));
 	for (const extension of options.extensions ?? []) registry.install(extension);
 
@@ -152,7 +152,17 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 	const activity = new ConversationActivity({ harness, now, onError });
 	await activity.start(context);
 	const acceptWorkspace = (value: WorkspaceState | undefined, ctx: Context) => {
+		const native = preferences.nativeInput;
 		preferences = value?.preferences ?? PREFERENCE_DEFAULTS;
+		// Switched off, native input lets go of every tab at once; switched on, it forgets that the user stopped it.
+		if (preferences.nativeInput !== native) {
+			const forget = preferences.nativeInput;
+			void loaded.promise.then(() => using(host, Browser, {}, context, (browser) => browser.releaseNative({ forget }, context))).catch(
+				(error) => {
+					if (!closing) onError(error);
+				},
+			);
+		}
 		activity.setChats(value?.chats ?? [], ctx);
 	};
 	let workspaceRevision = 0;

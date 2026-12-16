@@ -25,6 +25,23 @@ let newTabStatus = "loading";
 const fire = (tabId: number, status: string) => {
 	for (const listener of [...listeners]) listener(tabId, { status });
 };
+const activatedListeners = new Set<(info: { tabId: number; windowId: number }) => void>();
+/** The window's picture: what the test's capture returns, and what happens during it. */
+let onCapture: (windowId: number) => Promise<string> = async () => "data:image/jpeg;base64,";
+const sessionStore: Record<string, unknown> = {};
+
+type Debuggee = { tabId?: number };
+const debuggerEvents = new Set<(source: Debuggee, method: string, params?: unknown) => void>();
+const debuggerDetaches = new Set<(source: Debuggee, reason: string) => void>();
+const attached = new Set<number>();
+/** Tabs another debugger (DevTools) holds: this extension can neither attach to them nor detach them. */
+const foreign = new Set<number>();
+const commands: { tabId: number; method: string; params?: Record<string, unknown> }[] = [];
+/** How the page answers each command: by default at once; a test may hold one back or emit events. */
+let onCommand: (tabId: number, method: string, params?: Record<string, unknown>) => Promise<unknown> = async () => ({});
+const emit = (tabId: number, method: string, params: unknown) => {
+	for (const listener of [...debuggerEvents]) listener({ tabId }, method, params);
+};
 
 (globalThis as { browser?: unknown }).browser = {
 	permissions: {
@@ -62,6 +79,36 @@ const fire = (tabId: number, status: string) => {
 			addListener: (listener: (tabId: number) => void) => removedListeners.add(listener),
 			removeListener: (listener: (tabId: number) => void) => removedListeners.delete(listener),
 		},
+		onActivated: {
+			addListener: (listener: (info: { tabId: number; windowId: number }) => void) => activatedListeners.add(listener),
+			removeListener: (listener: (info: { tabId: number; windowId: number }) => void) => activatedListeners.delete(listener),
+		},
+		captureVisibleTab: (windowId: number) => onCapture(windowId),
+	},
+	storage: { session: {
+		get: async (key: string) => ({ [key]: sessionStore[key] }),
+		set: async (items: Record<string, unknown>) => { Object.assign(sessionStore, items); },
+	} },
+	debugger: {
+		attach: async ({ tabId }: Debuggee) => {
+			if (attached.has(tabId!) || foreign.has(tabId!)) throw new Error(`Another debugger is already attached to the tab with id: ${tabId}.`);
+			attached.add(tabId!);
+		},
+		detach: async ({ tabId }: Debuggee) => {
+			if (!attached.delete(tabId!)) throw new Error(`Debugger is not attached to the tab with id: ${tabId}.`);
+		},
+		sendCommand: async ({ tabId }: Debuggee, method: string, params?: Record<string, unknown>) => {
+			commands.push({ tabId: tabId!, method, ...(params === undefined ? {} : { params }) });
+			return onCommand(tabId!, method, params);
+		},
+		onEvent: {
+			addListener: (listener: (source: Debuggee, method: string, params?: unknown) => void) => debuggerEvents.add(listener),
+			removeListener: (listener: (source: Debuggee, method: string, params?: unknown) => void) => debuggerEvents.delete(listener),
+		},
+		onDetach: {
+			addListener: (listener: (source: Debuggee, reason: string) => void) => debuggerDetaches.add(listener),
+			removeListener: (listener: (source: Debuggee, reason: string) => void) => debuggerDetaches.delete(listener),
+		},
 	},
 };
 
@@ -86,6 +133,8 @@ async function client() {
 		attach: (tabId: number) => browser.attach({ tabId }, context),
 		settle: (tabId: number) => browser.settle({ tabId }, context),
 		openTab: (url: string) => browser.openTab({ url }, context),
+		capture: (tabId: number, native = false) => browser.capture({ tabId, native }, context),
+		browser,
 		close: async () => {
 			browser.release();
 			await host.close(context);
@@ -209,7 +258,7 @@ test("settle returns once the load an action started completes, not at the load 
 			tabs.get(7)!.status = "complete";
 			fire(7, "complete");
 		}, 200);
-		assert.equal((await pending).tabId, 7);
+		assert.equal((await pending).tab.tabId, 7);
 		const elapsed = performance.now() - at;
 		assert.ok(elapsed < 5_000, `settle on a navigating tab took ${Math.round(elapsed)}ms`);
 	} finally {
@@ -244,7 +293,7 @@ test("settle returns quickly when an action starts no load, and when one is alre
 	try {
 		tabs.set(7, tab(7));
 		const quiet = performance.now();
-		assert.equal((await settle(7)).tabId, 7);
+		assert.equal((await settle(7)).tab.tabId, 7);
 		const idle = performance.now() - quiet;
 		assert.ok(idle < 2_000, `settle on a quiet tab took ${Math.round(idle)}ms`);
 
@@ -255,7 +304,7 @@ test("settle returns quickly when an action starts no load, and when one is alre
 			tabs.get(8)!.status = "complete";
 			fire(8, "complete");
 		}, 150);
-		assert.equal((await pending).tabId, 8);
+		assert.equal((await pending).tab.tabId, 8);
 		const elapsed = performance.now() - at;
 		assert.ok(elapsed < 5_000, `settle on a loading tab took ${Math.round(elapsed)}ms`);
 	} finally {
@@ -285,6 +334,132 @@ test("openTab waits for the load it started, and returns at once when that load 
 		assert.equal(removedListeners.size, 0);
 	} finally {
 		newTabStatus = "loading";
+		await close();
+	}
+});
+
+test("a screenshot is discarded when the user turns to another tab during the capture, never handed over", async () => {
+	const { capture, close } = await client();
+	try {
+		tabs.set(7, tab(7));
+		onCapture = async (windowId) => {
+			// The user switches to tab 9 of the same window while the browser captures it.
+			for (const listener of [...activatedListeners]) listener({ tabId: 9, windowId });
+			return "data:image/jpeg;base64,b3RoZXI=";
+		};
+		await assert.rejects(capture(7), /changed while it was being captured/);
+		onCapture = async () => "data:image/jpeg;base64,c2VsZg==";
+		assert.deepEqual(await capture(7), { dataUrl: "data:image/jpeg;base64,c2VsZg==" });
+		assert.equal(activatedListeners.size, 0);
+	} finally {
+		onCapture = async () => "data:image/jpeg;base64,";
+		await close();
+	}
+});
+
+test("native input stops at a dialog it opens, page tools refuse the frozen page until the dialog is answered", async () => {
+	const { browser, siteAccess, close } = await client();
+	const held = Promise.withResolvers<void>();
+	try {
+		tabs.set(21, tab(21));
+		onCommand = async (tabId, method, params) => {
+			if (method === "Input.dispatchMouseEvent" && params?.type === "mouseReleased") {
+				// The click handler calls confirm(): the release returns only once the dialog closes.
+				emit(tabId, "Page.javascriptDialogOpening", { type: "confirm", message: "Delete it?" });
+				await held.promise;
+			}
+			if (method === "Page.handleJavaScriptDialog") {
+				emit(tabId, "Page.javascriptDialogClosed", { result: true });
+				held.resolve();
+			}
+			return {};
+		};
+		const { cursor } = await browser.native({ tabId: 21 }, context);
+		assert.equal(typeof cursor, "number");
+		const at = { x: 10, y: 20 };
+		const outcome = await browser.input({ tabId: 21, steps: [
+			{ kind: "move", ...at }, { kind: "down", ...at, clickCount: 1 }, { kind: "up", ...at, clickCount: 1 },
+			{ kind: "down", ...at, clickCount: 2 }, { kind: "up", ...at, clickCount: 2 },
+		] }, context);
+		assert.deepEqual(outcome.dialog, { type: "confirm", message: "Delete it?" });
+		// The second press, which the model never saw happen, is not sent after the dialog.
+		assert.equal(commands.filter((each) => each.tabId === 21 && each.params?.type === "mousePressed").length, 1);
+		await assert.rejects(siteAccess(21), /confirm dialog: “Delete it\?”.*page_dialog/);
+		await browser.answerDialog({ tabId: 21, accept: true }, context);
+		assert.deepEqual(commands.at(-1), { tabId: 21, method: "Page.handleJavaScriptDialog", params: { accept: true } });
+		await siteAccess(21);
+		assert.equal(await browser.dialog({ tabId: 21 }, context), null);
+
+		// A mousedown handler's dialog drops the release; the next input lets go of the button before it moves.
+		onCommand = async (tabId, method, params) => {
+			if (params?.type === "mousePressed") {
+				emit(tabId, "Page.javascriptDialogOpening", { type: "confirm", message: "Sure?" });
+				await new Promise<void>((resolve) => { onCommand = async () => { resolve(); return {}; }; });
+				emit(tabId, "Page.javascriptDialogClosed", { result: true });
+			}
+			return {};
+		};
+		assert.equal((await browser.input({ tabId: 21, steps: [{ kind: "down", ...at }, { kind: "up", ...at }] }, context)).dialog?.message, "Sure?");
+		await browser.answerDialog({ tabId: 21, accept: true }, context);
+		const sent = commands.length;
+		await browser.input({ tabId: 21, steps: [{ kind: "move", x: 50, y: 60 }] }, context);
+		assert.deepEqual(commands.slice(sent).map(({ params }) => [params?.type, params?.x, params?.buttons]), [["mouseReleased", 10, 0], ["mouseMoved", 50, 0]]);
+	} finally {
+		onCommand = async () => ({});
+		await browser.releaseNative({}, context);
+		await close();
+	}
+});
+
+test("settle waits for the requests an action started and reports how they ended, and alerts the page showed", async () => {
+	const { browser, close } = await client();
+	try {
+		tabs.set(22, tab(22));
+		const { cursor } = await browser.native({ tabId: 22 }, context);
+		emit(22, "Network.requestWillBeSent", { requestId: "old", type: "Fetch", request: { method: "GET", url: "https://example.com/before" } });
+		const at = performance.now();
+		const settled = browser.settle({ tabId: 22, cursor: cursor! + 1 }, context);
+		setTimeout(() => {
+			emit(22, "Network.requestWillBeSent", { requestId: "save", type: "XHR", request: { method: "POST", url: "https://example.com/api/save" } });
+			emit(22, "Network.requestWillBeSent", { requestId: "img", type: "Image", request: { method: "GET", url: "https://example.com/a.png" } });
+			emit(22, "Page.javascriptDialogOpening", { type: "alert", message: "Saved?" });
+		}, 50);
+		setTimeout(() => {
+			emit(22, "Network.responseReceived", { requestId: "save", response: { status: 500 } });
+			emit(22, "Network.loadingFinished", { requestId: "save" });
+		}, 250);
+		const { requests, alerts, dialog } = await settled;
+		assert.ok(performance.now() - at >= 240, "settle returned before the request ended");
+		assert.deepEqual(requests, [{ method: "POST", url: "https://example.com/api/save", status: 500 }]);
+		// The alert asked nothing: accepted at once, and only reported.
+		assert.deepEqual(alerts, ["Saved?"]);
+		assert.equal(dialog, undefined);
+		assert.ok(commands.some((each) => each.tabId === 22 && each.method === "Page.handleJavaScriptDialog"));
+	} finally {
+		await browser.releaseNative({}, context);
+		await close();
+	}
+});
+
+test("the user's Cancel on the debugging bar keeps native input off until it is switched on again", async () => {
+	const { browser, close } = await client();
+	try {
+		tabs.set(23, tab(23));
+		assert.equal(typeof (await browser.native({ tabId: 23 }, context)).cursor, "number");
+		attached.delete(23);
+		for (const listener of [...debuggerDetaches]) listener({ tabId: 23 }, "canceled_by_user");
+		assert.deepEqual(await browser.native({ tabId: 23 }, context), { reason: "declined" });
+		assert.equal(attached.has(23), false);
+		// Another debugger (DevTools) holds the tab: native input says so instead of taking it.
+		await browser.releaseNative({ forget: true }, context);
+		foreign.add(23);
+		assert.deepEqual(await browser.native({ tabId: 23 }, context), { reason: "busy" });
+		foreign.delete(23);
+		// A session this extension holds but forgot, as after a worker restart, is taken back.
+		attached.add(23);
+		assert.equal(typeof (await browser.native({ tabId: 23 }, context)).cursor, "number");
+	} finally {
+		await browser.releaseNative({}, context);
 		await close();
 	}
 });

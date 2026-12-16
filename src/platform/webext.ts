@@ -33,6 +33,10 @@ export interface TabInfo {
 	readonly lastAccessed?: number;
 }
 
+export interface Debuggee {
+	readonly tabId?: number;
+}
+
 export interface WebExt {
 	readonly permissions: {
 		contains(permissions: { origins: string[] }): Promise<boolean>;
@@ -65,11 +69,13 @@ export interface WebExt {
 		update(tabId: number, properties: { url?: string; active?: boolean }): Promise<TabInfo>;
 		remove(tabId: number): Promise<void>;
 		captureVisibleTab?(windowId: number, options: { format?: string; quality?: number }): Promise<string>;
+		/** Firefox only: captures a tab by id, in the background too. */
+		captureTab?(tabId: number, options: { format?: string; quality?: number }): Promise<string>;
 		/** Tab groups; absent where the browser does not have them. */
 		group?(options: { groupId?: number; tabIds: number | number[]; createProperties?: { windowId?: number } }): Promise<number>;
 		readonly onRemoved: WebExtEvent<(tabId: number) => void>;
 		readonly onActivated: WebExtEvent<(info: { tabId: number; windowId: number }) => void>;
-		readonly onUpdated: WebExtEvent<(tabId: number, change: { status?: string }, tab: TabInfo) => void>;
+		readonly onUpdated: WebExtEvent<(tabId: number, change: { status?: string; url?: string }, tab: TabInfo) => void>;
 	};
 	/** Tab group metadata; absent where `tabs.group` is. */
 	readonly tabGroups?: {
@@ -97,6 +103,14 @@ export interface WebExt {
 	};
 	readonly action: {
 		readonly onClicked: WebExtEvent<(tab: TabInfo) => void>;
+	};
+	/** Chromium only: the DevTools protocol on a tab. Attaching shows the browser's "started debugging" bar. */
+	readonly debugger?: {
+		attach(target: Debuggee, version: string): Promise<void>;
+		detach(target: Debuggee): Promise<void>;
+		sendCommand(target: Debuggee, method: string, params?: object): Promise<unknown>;
+		readonly onEvent: WebExtEvent<(source: Debuggee, method: string, params?: unknown) => void>;
+		readonly onDetach: WebExtEvent<(source: Debuggee, reason: string) => void>;
 	};
 	/** Chromium only. */
 	readonly offscreen?: {

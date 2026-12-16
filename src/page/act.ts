@@ -1,9 +1,9 @@
-import type { UploadArgs } from "../contracts/page.ts";
+import type { AimArgs, Aimed, UploadArgs } from "../contracts/page.ts";
 import { LIMITS } from "../tools/page-limits.ts";
 import { type PageToolArgs as Args, WAIT } from "../tools/page-tools.ts";
 import { blobPart } from "../lib/bytes.ts";
 import { clip, squash, take } from "./limits.ts";
-import { atPoint, CAPTIONED, deepMatching, element, HIGHLIGHT_TAG, inputType, INTERACTIVE, isAnchor, isButton, isDisabled, isHtml, isInput, isSelect, isTextArea, lineOf, matching, nameOf, own, peek, roleOf, tagOf, textOf, topRect, visible } from "./tree.ts";
+import { atPoint, CAPTIONED, deepMatching, element, HIGHLIGHT_TAG, inputType, INTERACTIVE, isAnchor, isButton, isDisabled, isHtml, isInput, isSelect, isTextArea, lineOf, matching, nameOf, own, parentOf, peek, roleOf, tagOf, textOf, topRect, visible } from "./tree.ts";
 
 const DIALOGS = "dialog[open], [role=dialog], [role=alertdialog]";
 const openDialogs = () => matching(DIALOGS).filter(visible);
@@ -60,18 +60,25 @@ export function actionReceipts() {
 		pending.delete(id);
 		return receipt?.before;
 	};
+	const remember = (receiptId: string, before: ReturnType<typeof recordBefore>) => {
+		forget(receiptId);
+		if (pending.size >= MAX_PENDING_RECEIPTS) forget(pending.keys().next().value!);
+		pending.set(receiptId, { before, timer: setTimeout(() => forget(receiptId), RECEIPT_TTL_MS) });
+	};
 	return {
 		run<A extends object, R>(act: (args: A) => R) {
 			return async (args: A & { receiptId?: string }) => {
 				const { receiptId } = args;
 				if (!receiptId) return act(args);
-				if (pending.size >= MAX_PENDING_RECEIPTS) forget(pending.keys().next().value!);
 				const before = recordBefore();
 				const result = act(args);
-				forget(receiptId);
-				pending.set(receiptId, { before, timer: setTimeout(() => forget(receiptId), RECEIPT_TTL_MS) });
+				remember(receiptId, before);
 				return result;
 			};
+		},
+		/** The baseline of an action the page does not perform itself: native input acts after this returns. */
+		begin(receiptId: string | undefined) {
+			if (receiptId) remember(receiptId, recordBefore());
 		},
 		settled({ receiptId, ref }: { receiptId: string; ref?: string }) {
 			const before = forget(receiptId);
@@ -243,6 +250,8 @@ export function press({ key: name, ref, modifiers = [] }: Args<"page_press">) {
 }
 
 const UNTYPABLE = new Set(["checkbox", "radio", "file", "submit", "button", "reset", "image", "range", "color", "hidden"]);
+/** Inputs a trusted press opens a browser-drawn picker for, which nothing here could close again. */
+const PICKERS = new Set(["date", "datetime-local", "month", "week", "time", "color", "file"]);
 
 /** What a field holds after an action: its value, its editable text or its selected option's text. */
 function fieldValue(target: Element): string {
@@ -393,4 +402,193 @@ export async function wait({ selector, text, gone = false, timeoutMs = WAIT.defa
 		if (Date.now() >= deadline) return { ok: false, detail: `${what} ${gone ? "was still there" : "did not appear"} after ${timeoutMs} ms.` };
 		await sleep(WAIT_STEP_MS);
 	}
+}
+
+// ── Native input ────────────────────────────────────────────────────────────────────────────────────────────────────
+// The Engine presses with the browser's own input (the debugger); the page only readies the action: it finds the
+// point, scrolls, focuses, and says when page events must act instead.
+
+const INSTANT_CENTER: ScrollIntoViewOptions = { block: "center", inline: "nearest", behavior: "instant" };
+
+/** A widget a trusted press would open outside the page — a dropdown, a picker, a file chooser — out of reach to close. */
+function nativeWidget(target: Element): boolean {
+	if (isSelect(target) || target.closest("select")) return true;
+	const type = inputType(target);
+	if (type !== undefined && PICKERS.has(type)) return true;
+	const control = target.localName === "label" ? (target as HTMLLabelElement).control : null;
+	return control !== null && nativeWidget(control);
+}
+
+/** Whether a press that hits `hit` lands on `target`: `hit` is it or inside it, across page components and frames. */
+function reaches(target: Element, hit: Element): boolean {
+	for (let at: Element | null = hit; at; at = parentOf(at)) if (at === target) return true;
+	return false;
+}
+
+const middleOf = (target: Element) => {
+	const box = topRect(target);
+	return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+};
+
+const inViewport = ({ x, y }: { x: number; y: number }) => x >= 0 && y >= 0 && x < innerWidth && y < innerHeight;
+
+/** A top-viewport point a press on `target` reaches: its middle, or another point of it when something covers that. */
+function pressPoint(target: Element): { x: number; y: number } | undefined {
+	const box = topRect(target);
+	for (const [fx, fy] of [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.5, 0.75], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]] as const) {
+		const at = { x: box.x + box.width * fx, y: box.y + box.height * fy };
+		if (!inViewport(at)) continue;
+		const hit = atPoint(at.x, at.y);
+		if (hit && reaches(target, hit.element)) return at;
+	}
+	return undefined;
+}
+
+function elementAt(x: number, y: number): Element {
+	if (!inViewport({ x, y })) throw new Error(`The point (${x}, ${y}) is outside the ${innerWidth}×${innerHeight} viewport.`);
+	const found = atPoint(x, y);
+	if (!found) throw new Error(`Nothing is at (${x}, ${y}).`);
+	return found.element;
+}
+
+/** A trusted right press opens the browser's own menu unless the page draws one; nothing here could close it again. */
+function guardContextMenu(target: Element) {
+	for (const win of new Set<Window>([window, own(target)])) {
+		// At the window, after the page's own listeners: a menu the page draws still opens.
+		const guard = (event: Event) => { if (!event.defaultPrevented) event.preventDefault(); };
+		win.addEventListener("contextmenu", guard);
+		setTimeout(() => win.removeEventListener("contextmenu", guard), 2_000);
+	}
+}
+
+function aimClick({ ref: name, x, y, button = "left", count = 1 }: AimArgs): Aimed {
+	if (name !== undefined && (x !== undefined || y !== undefined)) throw new Error("Pass either ref or x and y, not both.");
+	if (name === undefined && (x === undefined || y === undefined)) throw new Error("Pass a ref, or x and y together.");
+	let target: Element;
+	let at: { x: number; y: number } | undefined;
+	if (name !== undefined) {
+		target = element(name);
+		if (nativeWidget(target)) return { native: false };
+		target.scrollIntoView(INSTANT_CENTER);
+		if (isDisabled(target)) throw new Error(`${label(target)} is disabled.`);
+		at = pressPoint(target);
+		// Covered everywhere: page events reach it, and their result names what covers it.
+		if (!at) return { native: false };
+	} else {
+		target = elementAt(x!, y!);
+		if (isDisabled(target)) throw new Error(`${label(target)} is disabled.`);
+		if (nativeWidget(target)) return { native: false };
+		at = { x: x!, y: y! };
+	}
+	if (button === "right") guardContextMenu(target);
+	flash(name === undefined ? { ...at, width: 0, height: 0 } : topRect(target), name === undefined);
+	const verb = button === "right" ? "Right-clicked" : button === "middle" ? "Middle-clicked" : "Clicked";
+	const times = button === "left" && count > 1 ? ` ${count} times` : "";
+	return { native: true, ...at, detail: `${verb} ${label(target)}${times}.` };
+}
+
+function aimHover({ ref }: AimArgs): Aimed {
+	const target = element(ref ?? "");
+	target.scrollIntoView(INSTANT_CENTER);
+	flash(topRect(target));
+	return { native: true, ...(pressPoint(target) ?? middleOf(target)), detail: `Hovering ${label(target)}.` };
+}
+
+function aimType({ ref }: AimArgs): Aimed {
+	const target = fieldFor(element(ref ?? "")) as HTMLElement;
+	if (isDisabled(target) || (target as HTMLInputElement).readOnly) throw new Error(`${label(target)} is read-only.`);
+	if (nativeWidget(target)) return { native: false };
+	target.scrollIntoView(INSTANT_CENTER);
+	target.focus({ preventScroll: true });
+	// Typing replaces the selection: all of the field's content.
+	if (isInput(target) || isTextArea(target)) target.select();
+	else own(target).getSelection()?.selectAllChildren(target);
+	flash(topRect(target));
+	return { native: true, detail: `Typed into ${label(target)}.`, ...(isInput(target) && target.type === "password" ? { secret: true } : {}) };
+}
+
+function aimPress({ ref, key: name = "", modifiers = [] }: AimArgs): Aimed {
+	const target = ref !== undefined ? element(ref) : document.activeElement ?? document.body;
+	if (nativeWidget(target)) return { native: false };
+	if (ref !== undefined) {
+		if (isHtml(target)) target.focus({ preventScroll: true });
+		flash(topRect(target));
+	}
+	return { native: true, detail: `Pressed ${[...modifiers, name].join("+")} on ${label(target)}.` };
+}
+
+/** A drag's two ends, both on screen: the source scrolled to the middle, the target into view as near as it goes. */
+function dragEnds({ ref, x, y, toRef, toX, toY }: { ref?: string; x?: number; y?: number; toRef?: string; toX?: number; toY?: number }) {
+	const byRef = (name?: string, px?: number, py?: number) => name !== undefined && px === undefined && py === undefined;
+	const byPoint = (name?: string, px?: number, py?: number) => name === undefined && px !== undefined && py !== undefined;
+	if (!(byRef(ref, x, y) || byPoint(ref, x, y)) || !(byRef(toRef, toX, toY) || byPoint(toRef, toX, toY))) {
+		throw new Error("Pass where the drag starts — ref, or x and y — and where it ends — toRef, or toX and toY.");
+	}
+	const named = ref === undefined ? undefined : element(ref);
+	const goal = toRef === undefined ? undefined : element(toRef);
+	named?.scrollIntoView(INSTANT_CENTER);
+	if (goal && !inViewport(middleOf(goal))) goal.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+	const from = named ? pressPoint(named) ?? middleOf(named) : { x: x!, y: y! };
+	const to = goal ? pressPoint(goal) ?? middleOf(goal) : { x: toX!, y: toY! };
+	if (!inViewport(from) || !inViewport(to)) {
+		throw new Error("Both ends of the drag must be on screen together: scroll so they are, or drag in steps.");
+	}
+	return { source: named ?? elementAt(from.x, from.y), target: goal ?? elementAt(to.x, to.y), from, to };
+}
+
+function aimDrag(args: AimArgs): Aimed {
+	const { source, target, from, to } = dragEnds(args);
+	flash(topRect(source));
+	flash(topRect(target));
+	return { native: true, ...from, toX: to.x, toY: to.y, detail: `Dragged ${label(source)} to ${label(target)}.` };
+}
+
+export function aim(args: AimArgs): Aimed {
+	switch (args.action) {
+		case "click": return aimClick(args);
+		case "hover": return aimHover(args);
+		case "type": return aimType(args);
+		case "press": return aimPress(args);
+		case "drag": return aimDrag(args);
+	}
+}
+
+/** What a native page_type left in the field; a password field reports nothing. */
+export function field({ ref, text }: { ref: string; text: string }): { value?: string; note?: string } {
+	const target = fieldFor(element(ref));
+	return isInput(target) && target.type === "password" ? {} : readback(fieldValue(target), text);
+}
+
+/** page_drag with page events: pointer events around the HTML drag and drop events, as a drag library listens for. */
+export function drag(args: Args<"page_drag">) {
+	const { source, target, from, to } = dragEnds(args);
+	// Each element's own document coordinates: frames offset them from the top viewport.
+	const local = (each: Element, point: { x: number; y: number }) => {
+		const top = topRect(each);
+		const box = each.getBoundingClientRect();
+		return { x: point.x - top.x + box.left, y: point.y - top.y + box.top };
+	};
+	const at = local(source, from);
+	const dropAt = local(target, to);
+	point(source, HOVER, { at });
+	point(source, ["pointerdown", "mousedown"], { at, buttons: 1 });
+	const draggable = source.closest("[draggable=true], a[href], img");
+	const transfer = new (own(source).DataTransfer)();
+	const fire = (each: Element, type: string, spot: { x: number; y: number }) => each.dispatchEvent(new (own(each).DragEvent)(type, {
+		bubbles: true, cancelable: true, composed: true, clientX: spot.x, clientY: spot.y, dataTransfer: transfer,
+	}));
+	let started = false;
+	let accepted = false;
+	if (draggable) started = fire(draggable, "dragstart", at);
+	point(target, ["pointerover", "mouseover", "pointermove", "mousemove"], { at: dropAt, buttons: 1 });
+	if (started) {
+		fire(target, "dragenter", dropAt);
+		// A drop target cancels dragover to accept the drop.
+		accepted = !fire(target, "dragover", dropAt);
+		if (accepted) fire(target, "drop", dropAt);
+		fire(draggable!, "dragend", at);
+	}
+	point(target, ["pointerup", "mouseup"], { at: dropAt });
+	flash(topRect(target));
+	return { ok: true, detail: `Dragged ${label(source)} to ${label(target)}.${started && !accepted ? " The target did not take the drop." : ""}` };
 }

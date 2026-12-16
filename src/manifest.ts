@@ -31,7 +31,8 @@ export function manifestFor(target: Target, version: string): Record<string, unk
 			...common,
 			key: CHROMIUM_KEY,
 			minimum_chrome_version: "120",
-			permissions: [...common.permissions, "offscreen", "sidePanel"],
+			// The debugger is native input: trusted pointer and key events, page dialogs and requests, any tab's picture.
+			permissions: [...common.permissions, "offscreen", "sidePanel", "debugger"],
 			background: { service_worker: "background.js", type: "module" },
 			side_panel: { default_path: "panel.html" },
 		};

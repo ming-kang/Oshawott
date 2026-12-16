@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import type { Storage } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
-import { type Tab } from "../src/contracts/browser.ts";
+import type { Dialog, InputStep, Tab } from "../src/contracts/browser.ts";
+import type { Aimed } from "../src/contracts/page.ts";
 import { DECLINED } from "../src/engine/approvals.ts";
 import { ChatFiles, type FileBackend } from "../src/engine/files.ts";
 import { readToolDetails } from "../src/tools/details.ts";
@@ -16,7 +17,7 @@ import {
 type ToolResult = { role: "toolResult"; toolName: string; isError: boolean; details?: unknown; content: { type: string; text?: string }[] };
 
 /** An Engine with a scripted model, a browser of `tabs` (the first is active) and one page that counts its clicks. */
-async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>; page?: Partial<PageMembers>; fetch?: typeof fetch; files?: FileBackend; storage?: Storage } = {}) {
+async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>; page?: Partial<PageMembers>; fetch?: typeof fetch; files?: FileBackend; storage?: Storage; vision?: false } = {}) {
 	const opened: string[] = [];
 	const clicks: number[] = [];
 	const broker = await serveBrowser(fakeBrowser({
@@ -30,7 +31,7 @@ async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>
 		settle: async ({ tabId }) => {
 			const found = tabs.find((tab) => tab.tabId === tabId);
 			if (!found) throw new Error(`tab ${tabId} gone`);
-			return found;
+			return { tab: found };
 		},
 		...options.browser,
 	}));
@@ -42,14 +43,15 @@ async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>
 			clicks.push(tabId);
 			return { ok: true };
 		},
-		page_type: done, page_select: done, page_press: done, page_hover: done, page_scroll: done, page_wait: done,
+		page_type: done, page_select: done, page_press: done, page_hover: done, page_scroll: done, page_wait: done, page_drag: done,
+		aim: async () => ({ native: false }), field: async () => ({}),
 		describe: async () => ({ role: "button", name: "Buy now" }),
 		settled: async () => ({ url: "https://example.com/", title: "Example", opened: [], appeared: [], appearedMore: false }),
 		viewport: async () => ({ width: 1280, height: 800, dpr: 1 }),
 		upload: done,
 		...options.page,
 	});
-	const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux" }] });
+	const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", ...(options.vision === false ? { input: ["text"] as ["text"] } : {}) }] });
 	const models = createModels({ credentials: new InMemoryCredentialStore() });
 	models.setProvider(faux.provider);
 	const open = async () => {
@@ -259,7 +261,7 @@ test("with confirmation on, unsafe page actions wait for allow/deny and refusals
 test("an action reports a navigation it caused and a receipt failure never fails the action", async () => {
 	const moved = tab(7, "elsewhere.example");
 	// The click navigates: the settle returns the new URL, so the result says where it went.
-	const navigating = await fixture([tab(7, "example.com")], { browser: { settle: async () => moved } });
+	const navigating = await fixture([tab(7, "example.com")], { browser: { settle: async () => ({ tab: moved }) } });
 	try {
 		const result = await navigating.call("page_click", { ref: "e1" }, 7);
 		assert.equal(result.isError, false);
@@ -534,6 +536,158 @@ test("a waiting approval outlives a recycled Engine, and Stop withdraws one", as
 		assert.equal(denied.isError, true, "the answer decides, though confirmation was turned off while it waited");
 		assert.deepEqual(f.clicks, [7]);
 	} finally {
+		await f.close();
+	}
+});
+
+const textOf = (result: ToolResult) => result.content.map((part) => part.text ?? "").join("\n");
+
+test("with native input, an action goes through the browser's input where the page readied it, never also through page events", async () => {
+	const log: string[] = [];
+	let aimed: Aimed = { native: true, x: 10, y: 20, detail: 'Clicked button "Buy now".' };
+	const f = await fixture([tab(7, "example.com")], {
+		browser: {
+			native: async () => ({ cursor: 0 }),
+			input: async ({ steps }) => {
+				log.push(`input ${JSON.stringify(steps)}`);
+				return {};
+			},
+		},
+		page: {
+			aim: async ({ action }) => {
+				log.push(`aim ${action}`);
+				return aimed;
+			},
+			field: async () => {
+				log.push("field");
+				return { value: "Ada L.", note: "The field now holds \"Ada L.\": the page may have reformatted or rejected it." };
+			},
+		},
+	});
+	try {
+		const click = await f.call("page_click", { ref: "e1", count: 2 }, 7);
+		assert.equal(click.isError, false);
+		assert.match(textOf(click), /Clicked button "Buy now"\./);
+		assert.deepEqual(f.clicks, []);
+		const at = { x: 10, y: 20 };
+		const steps: InputStep[] = [
+			{ kind: "move", ...at }, { kind: "down", ...at, button: "left", clickCount: 1 }, { kind: "up", ...at, button: "left", clickCount: 1 },
+			{ kind: "down", ...at, button: "left", clickCount: 2 }, { kind: "up", ...at, button: "left", clickCount: 2 },
+		];
+		assert.deepEqual(log, ["aim click", `input ${JSON.stringify(steps)}`]);
+
+		// Typing reads back what the field kept before its Enter, as page events do.
+		log.length = 0;
+		aimed = { native: true, detail: 'Typed into textbox "Name".' };
+		const typed = await f.call("page_type", { ref: "e2", text: "Ada", submit: true }, 7);
+		assert.deepEqual(log, ["aim type", 'input [{"kind":"text","text":"Ada"}]', "field", 'input [{"kind":"key","key":"Enter"}]']);
+		assert.match(textOf(typed), /Typed into textbox "Name"\. The field now holds "Ada L\."/);
+
+		// A native widget or a covered target: page events act, and native input sends nothing.
+		log.length = 0;
+		aimed = { native: false };
+		await f.call("page_click", { ref: "e1" }, 7);
+		assert.deepEqual(f.clicks, [7]);
+		assert.deepEqual(log, ["aim click"]);
+
+		// Switched off, native input is not even asked.
+		log.length = 0;
+		await f.workspace.setPreference({ key: "nativeInput", enabled: false }, context);
+		await f.call("page_click", { ref: "e1" }, 7);
+		assert.deepEqual(f.clicks, [7, 7]);
+		assert.deepEqual(log, []);
+	} finally {
+		await f.close();
+	}
+});
+
+test("a dialog an action opens is reported without waiting on the frozen page, and page_dialog answers it", async () => {
+	const confirm: Dialog = { type: "confirm", message: "Delete it?" };
+	let open: Dialog | null = null;
+	const answers: { accept: boolean }[] = [];
+	let settledCalls = 0;
+	const f = await fixture([tab(7, "example.com")], {
+		browser: {
+			native: async () => ({ cursor: 0 }),
+			input: async () => {
+				open = confirm;
+				return { dialog: confirm };
+			},
+			dialog: async ({ waitMs }) => {
+				if (!open && waitMs) {
+					// The page opens it a moment into a page-event action, which then never answers.
+					await new Promise((resolve) => setTimeout(resolve, 50));
+					open = confirm;
+				}
+				return open;
+			},
+			answerDialog: async ({ accept }) => {
+				answers.push({ accept });
+				open = null;
+				return null;
+			},
+		},
+		page: {
+			aim: async () => ({ native: true, x: 1, y: 1, detail: 'Clicked button "Delete".' }),
+			settled: async () => {
+				settledCalls++;
+				return { url: "https://example.com/", title: "Example", opened: [], appeared: [], appearedMore: false };
+			},
+			page_select: () => new Promise(() => {}),
+		},
+	});
+	try {
+		const click = await f.call("page_click", { ref: "e1" }, 7);
+		assert.equal(click.isError, false);
+		assert.match(textOf(click), /waits on a confirm dialog: “Delete it\?”.*page_dialog/);
+		assert.equal(settledCalls, 0, "a frozen page is not asked what changed");
+
+		const answer = await f.call("page_dialog", { accept: false }, 7);
+		assert.equal(answer.isError, false);
+		assert.match(textOf(answer), /Dismissed confirm “Delete it\?”/);
+		assert.deepEqual(answers, [{ accept: false }]);
+
+		const select = await f.call("page_select", { ref: "e3", option: "All" }, 7);
+		assert.equal(select.isError, false);
+		assert.match(textOf(select), /waits on a confirm dialog/);
+	} finally {
+		await f.close();
+	}
+});
+
+test("page_screenshot with saveTo keeps the captured pixels as a chat file, also for a model that cannot see images", async () => {
+	const scope = globalThis as Record<string, unknown>;
+	const saved = { createImageBitmap: scope.createImageBitmap, OffscreenCanvas: scope.OffscreenCanvas };
+	scope.createImageBitmap = async () => ({ width: 2560, height: 1600, close() {} });
+	scope.OffscreenCanvas = class {
+		width: number;
+		height: number;
+		constructor(width: number, height: number) {
+			this.width = width;
+			this.height = height;
+		}
+		getContext() { return { drawImage() {} }; }
+		async convertToBlob({ type }: { type: string }) { return new Blob([new Uint8Array([1, 2, 3])], { type }); }
+	};
+	const files = await openFiles();
+	const captures: unknown[] = [];
+	const f = await fixture([tab(7, "example.com")], {
+		files,
+		vision: false,
+		browser: { capture: async (args) => { captures.push(args); return { dataUrl: "data:image/jpeg;base64,AAAA" }; } },
+		page: { viewport: async () => ({ width: 1280, height: 800, dpr: 2 }) },
+	});
+	try {
+		const result = await f.call("page_screenshot", { region: [0, 0, 640, 400], saveTo: "shots/top.png" }, 7);
+		assert.equal(result.isError, false);
+		assert.match(textOf(result), /saved to \/workspace\/shots\/top\.png \(1280×800 px\)/);
+		assert.deepEqual(captures, [{ tabId: 7, native: true }]);
+		assert.deepEqual([...getOrThrow(await new ChatFiles(files, f.chatId).readBinaryFile("shots/top.png", context))], [1, 2, 3]);
+		const shown = await f.call("page_screenshot", {}, 7);
+		assert.equal(shown.isError, true);
+		assert.match(textOf(shown), /cannot see images: pass saveTo/);
+	} finally {
+		Object.assign(scope, saved);
 		await f.close();
 	}
 });

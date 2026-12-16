@@ -103,7 +103,7 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 			engine: started,
 			codemode: (code: string) => sandbox.execute(code),
 			files: (chat: number) => new ChatFiles(files, chat),
-			page: (tabId: number, tool: PageToolName | "upload", args: Record<string, unknown>) => {
+			page: (tabId: number, tool: PageToolName | "upload" | "aim" | "field", args: Record<string, unknown>) => {
 				// A dev caller's args cross contexts as JSON: upload's bytes arrive as plain data the link can't pack.
 				if (tool === "upload")
 					for (const file of (args as { files: { data: unknown }[] }).files)
@@ -111,6 +111,8 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 				return withPage(started.host, tabId, context, (page) =>
 					(page[tool] as unknown as (args: unknown, context: Context) => Promise<unknown>).call(page, args, context));
 			},
+			browser: (method: string, args: Record<string, unknown>) => using(started.host, Browser, {}, context, (browser) =>
+				((browser as unknown as Record<string, (args: unknown, context: Context) => Promise<unknown>>)[method]!).call(browser, args, context)),
 		};
 	}
 	return engine;

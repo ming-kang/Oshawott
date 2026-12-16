@@ -5,7 +5,7 @@ import { createRegistry, defineDoc, Harness, type JsonObject } from "@earendil-w
 import { TargetDoc, WorkspaceDoc } from "../src/engine/docs.ts";
 import { context, openEngine, persistentStorage, serveBrowser } from "./support/world.ts";
 
-test("version 1 workspace and target documents migrate on first open, losing no state", async () => {
+test("older workspace and target documents migrate on first open, losing no state", async () => {
 	const storage = persistentStorage();
 	const WorkspaceV1 = defineDoc<JsonObject>({ kind: "oshawott.workspace", version: 1, scope: "session", initial: () => ({}), checkpointWhen: () => true });
 	const TargetV1 = defineDoc<JsonObject>({
@@ -31,11 +31,32 @@ test("version 1 workspace and target documents migrate on first open, losing no 
 			{ id: first.id, title: "Old chat", createdAt: 5, updatedAt: 5, titleSource: "manual" },
 			{ id: second.id, title: "", createdAt: 7, updatedAt: 9, titleSource: "auto" },
 		]);
-		assert.deepEqual(workspace?.preferences, { autoTitle: true, autoCompaction: true, autoRetry: false, confirmActions: false });
+		assert.deepEqual(workspace?.preferences, { autoTitle: true, autoCompaction: true, autoRetry: false, confirmActions: false, nativeInput: true });
 		assert.equal(workspace?.defaultThinkingLevel, "off");
 		assert.equal(workspace?.busyMode, "steer");
 		assert.deepEqual(await engine.harness.snapshot(TargetDoc, first.id, context), { tabId: 3, opened: [{ tabId: 3, session: "s" }] });
 	} finally {
 		await engine.close();
+	}
+
+	// A version 2 workspace has its switches, but not those added since: they take their defaults.
+	const storageV2 = persistentStorage();
+	const WorkspaceV2 = defineDoc<JsonObject>({ kind: "oshawott.workspace", version: 2, scope: "session", initial: () => ({}), checkpointWhen: () => true });
+	const older = await Harness.open(storageV2, { models: createModels({ credentials }), registry: createRegistry() }, context);
+	await older.commit(async (tx) => {
+		Object.assign(await tx.doc(WorkspaceV2), {
+			chats: [], defaultModel: null, defaultThinkingLevel: "high", busyMode: "followUp",
+			preferences: { autoTitle: true, autoCompaction: false, autoRetry: true, confirmActions: true },
+		});
+	}, context);
+	await older.close(context);
+	const upgraded = await openEngine(broker, { storage: storageV2, credentials });
+	try {
+		const workspace = await upgraded.harness.snapshot(WorkspaceDoc, context);
+		assert.deepEqual(workspace?.preferences, { autoTitle: true, autoCompaction: false, autoRetry: true, confirmActions: true, nativeInput: true });
+		assert.equal(workspace?.defaultThinkingLevel, "high");
+		assert.equal(workspace?.busyMode, "followUp");
+	} finally {
+		await upgraded.close();
 	}
 });
