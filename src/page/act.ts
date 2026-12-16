@@ -21,14 +21,14 @@ export function watchErrors(name: string) {
 }
 
 const openDialogs = () => matching(DIALOGS).filter(visible);
-/** How many interactive candidates the pre-action scan reads at most. */
+/** How many interactive candidates the pre-action scan checks for visibility at most. */
 const RECORD_SCAN = 5_000;
 function recordBefore() {
 	const interactive = new Set<Element>();
 	let scanned = 0;
+	// Past the cap a candidate counts as already shown, so it never reads as appeared.
 	for (const candidate of deepMatching(document.documentElement, INTERACTIVE)) {
-		if (++scanned > RECORD_SCAN) break;
-		if (visible(candidate)) interactive.add(candidate);
+		if (++scanned > RECORD_SCAN || visible(candidate)) interactive.add(candidate);
 	}
 	return { dialogs: new Set(openDialogs()), interactive, errorSeq };
 }
