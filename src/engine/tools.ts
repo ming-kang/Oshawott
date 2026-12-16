@@ -188,6 +188,13 @@ function aimArgs(action: AimArgs["action"], args: Record<string, unknown>, recei
 
 /** How long a page-event action watches for a dialog its page might freeze on, when the debugger can see one. */
 const DIALOG_WATCH_MS = 60_000;
+/**
+ * Without the debugger, a page-event action that has not returned after this long is taken for a page frozen on a
+ * dialog: its alert, confirm or prompt blocks the page's scripts, the page tools' included, until the user answers.
+ */
+const STALL_MS = 10_000;
+const STALLED = "The page stopped answering after the action: most likely it shows a dialog (an alert, confirm or prompt) " +
+	"waiting on the user. Ask the user to answer it in the tab; until then the page may not respond to page tools.";
 /** A drag moves in steps, so drag libraries see a pointer travel rather than jump. */
 const DRAG_STEPS = 8;
 
@@ -338,7 +345,7 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 	 */
 	const receiptOf = async (
 		tab: Tab, target: boolean, api: ToolExecutionApi, context: Context, receiptId: string,
-		{ ref, tabsBefore, cursor, dialog }: { ref?: string; tabsBefore?: Tab[]; cursor?: number; dialog?: Dialog } = {},
+		{ ref, tabsBefore, cursor, dialog, stalled }: { ref?: string; tabsBefore?: Tab[]; cursor?: number; dialog?: Dialog; stalled?: boolean } = {},
 	) => {
 		try {
 			const settled = await browser(context, (browser) => browser.settle({ tabId: tab.tabId, ...(cursor === undefined ? {} : { cursor }) }, context));
@@ -363,7 +370,7 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 				};
 			}
 			// A page frozen on a dialog cannot say what changed until the dialog is answered.
-			const state = observed.page.dialog ? null : await withPage(host, tab.tabId, context, (page) => page.settled({ receiptId, ref }, context));
+			const state = observed.page.dialog || stalled ? null : await withPage(host, tab.tabId, context, (page) => page.settled({ receiptId, ref }, context));
 			if (!state) {
 				return {
 					page: { url: after.url, title: after.title, navigated: false, opened: [] as string[], ...extra },
@@ -431,6 +438,20 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 		readonly quote?: string;
 	}
 
+	/** The action's answer, or that none came in STALL_MS; a late answer is dropped. */
+	const unlessStalled = async <R>(acting: Promise<R>): Promise<{ value: R } | { stalled: true }> => {
+		acting.catch(() => {});
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			return await Promise.race([
+				acting.then((value) => ({ value })),
+				new Promise<{ stalled: true }>((resolve) => { timer = setTimeout(() => resolve({ stalled: true }), STALL_MS); }),
+			]);
+		} finally {
+			clearTimeout(timer);
+		}
+	};
+
 	/**
 	 * Performs a readied native action. page_type reads back what the field kept before its Enter, as page events do.
 	 * Never retried with page events once input went out: a click that already landed must not land twice.
@@ -482,6 +503,7 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 		const attached = native !== undefined && native.reason === undefined;
 		const cursor = row.receipt ? (await browser(context, (browser) => browser.watch({ tabId: tab.tabId }, context))).cursor : undefined;
 		let dialog: Dialog | undefined;
+		let stalled = false;
 		const result = await withPage(host, tab.tabId, context, async (page): Promise<Results[N]> => {
 			if (attached && action !== undefined) {
 				const aimed = await page.aim(aimArgs(action, rest, receiptId), context);
@@ -492,14 +514,21 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 				}
 			}
 			const acting = options.call?.(page, receiptId) ?? callPageTool(page, name, pageArgs, context);
-			if (!attached) return acting;
+			// An upload's time is its files' transfer, not a sign of a frozen page.
+			if (!attached && (!row.receipt || options.call)) return acting;
+			if (!attached) {
+				const outcome = await unlessStalled(acting);
+				if ("value" in outcome) return outcome.value;
+				stalled = true;
+				return { ok: true, detail: STALLED } as Results[N];
+			}
 			const outcome = await orDialog(acting, tab.tabId, context);
 			if ("value" in outcome) return outcome.value;
 			dialog = outcome.dialog;
 			return { ok: true } as Results[N];
 		});
 		const receipt = receiptId === undefined ? undefined
-			: await receiptOf(tab, onTarget, api, context, receiptId, { ref: rest.ref, tabsBefore, cursor, dialog });
+			: await receiptOf(tab, onTarget, api, context, receiptId, { ref: rest.ref, tabsBefore, cursor, dialog, stalled });
 		const unavailable = native?.reason === undefined ? undefined : UNAVAILABLE_NOTES[native.reason];
 		const lines = [...(receipt?.lines ?? []), ...(unavailable ? [unavailable] : [])];
 		const merged = receipt === undefined ? result : { ...result, page: receipt.page };

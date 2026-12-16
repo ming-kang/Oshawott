@@ -543,6 +543,32 @@ test("a waiting approval outlives a recycled Engine, and Stop withdraws one", as
 
 const textOf = (result: ToolResult) => result.content.map((part) => part.text ?? "").join("\n");
 
+test("without the debugger, an action whose page stops answering ends with advice to ask the user, not a hang", async () => {
+	let settledCalls = 0;
+	const f = await fixture([tab(7, "example.com")], {
+		page: {
+			// The click handler called confirm(): the page's scripts, ours included, wait on the user, who answers later.
+			page_click: () => new Promise((resolve) => setTimeout(() => resolve({ ok: true }), 11_000)),
+			settled: async () => {
+				settledCalls++;
+				return null;
+			},
+		},
+	});
+	try {
+		await f.start("page_click", { ref: "e1" }, 7);
+		const click = await until(() => {
+			const results = (f.chat.view.value?.entries ?? []).filter((entry) => entry.kind === "pi.tool-result");
+			return results.at(-1)?.model?.[0] as unknown as ToolResult | undefined;
+		}, "the click to give up on the page", 20_000);
+		assert.equal(click.isError, false);
+		assert.match(textOf(click), /stopped answering.*dialog.*Ask the user/s);
+		assert.equal(settledCalls, 0);
+	} finally {
+		await f.close();
+	}
+});
+
 test("a long page_wait outlives a reload between its slices, and a first slice's error ends it at once", async () => {
 	const slices: number[] = [];
 	let outcomes: (() => { ok: boolean; detail?: string })[] = [];
