@@ -90,6 +90,7 @@ export const NATIVE_PAGE = `<!doctype html><title>Native fixture</title>
 <button id="trusted" onclick="log('click:'+event.isTrusted)">Trusted</button>
 <input id="field" aria-label="Field" oninput="log('input:'+event.isTrusted)" onkeydown="if(event.key==='Enter')log('enter:'+event.isTrusted+':'+this.value)">
 <button id="ask" onclick="log('confirm:'+confirm('Delete it?'))">Ask</button>
+<button id="guard" onclick="onbeforeunload=(e)=>{e.preventDefault();e.returnValue=''}">Guard</button>
 <button id="save" onclick="fetch('/api/save',{method:'POST'}).then(r=>log('saved:'+r.status))">Save</button>
 <div id="card" class="zone" draggable="true" tabindex="0" aria-label="Card" ondragstart="event.dataTransfer.setData('text/plain','card')">Card</div>
 <div id="drop" class="zone" tabindex="0" aria-label="Drop zone" ondragover="event.preventDefault()" ondrop="event.preventDefault();log('drop:'+event.dataTransfer.getData('text/plain'))">Drop here</div>

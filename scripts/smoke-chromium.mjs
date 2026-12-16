@@ -302,6 +302,15 @@ try {
 	const dropped = await until("the native drop", async () => (await log()).includes("drop:card") || undefined, 3_000).catch(() => false);
 	step("native mouse input drives an HTML5 drag and drop", dropped, await log());
 
+	// A trusted click gives the page user activation, which lets its leave-page question show.
+	await click("Guard");
+	const leaving = Date.now();
+	const left = await call("navigateTab", { url: `${site.url}extract` }).then((tab) => `went to ${tab.url}`, (error) => error.message.split("\n")[0]);
+	const waited = Date.now() - leaving;
+	await call("answerDialog", { accept: true });
+	const arrived = await until("the navigation after leaving", async () => nativeTab.url().endsWith("/extract") || undefined, 5_000).catch(() => false);
+	step("a leave-page question ends tab_navigate's wait, and answering it lets the navigation go on", left.includes("page_dialog") && waited < 5_000 && arrived, `${left} after ${waited} ms`);
+
 	const shot = await call("capture", { native: true });
 	await evaluateIn(engine, `oshawott.browser("releaseNative", {})`);
 	// Puppeteer is attached to every tab too, so ask whether this extension still is.

@@ -195,6 +195,27 @@ export function dialogBlocks(dialog: Dialog): string {
 	return `The page shows ${asked}. It is frozen until the dialog is answered: answer it with page_dialog first.`;
 }
 
+/**
+ * A load the debugger watches: a dialog that holds it up — a leave-page question, most often — ends the wait with
+ * what page_dialog must answer, instead of the load timeout passing with the tab still where it was.
+ */
+async function loadUnlessDialog(native: Debuggers, tabId: number, loaded: Promise<Tab>): Promise<Tab> {
+	loaded.catch(() => {});
+	const stop = new AbortController();
+	try {
+		type Outcome = { tab: Tab } | { dialog: Dialog };
+		const arrived = (): Promise<Outcome> => loaded.then((tab) => ({ tab }));
+		const outcome = await Promise.race([
+			arrived(),
+			native.dialog(tabId, LOAD_TIMEOUT_MS, stop.signal).then((dialog): Outcome | Promise<Outcome> => (dialog ? { dialog } : arrived())),
+		]);
+		if ("dialog" in outcome) throw new Error(dialogBlocks(outcome.dialog));
+		return outcome.tab;
+	} finally {
+		stop.abort();
+	}
+}
+
 const captures = new Serial();
 let lastCapture = 0;
 
@@ -320,13 +341,15 @@ export async function startBroker(context: Context): Promise<Host<Principal>> {
 								const opened = await waitForLoad(tab.id!, { loading: true });
 								return { ...opened, ...(groupId === undefined ? {} : { groupId }) };
 							},
-							navigateTab: ({ tabId, url, history }) =>
-								waitForLoad(tabId, {
+							navigateTab: ({ tabId, url, history }) => {
+								const loaded = waitForLoad(tabId, {
 									trigger: () => history === "back" ? ext.tabs.goBack(tabId)
 										: history === "forward" ? ext.tabs.goForward(tabId)
 											: history === "reload" ? ext.tabs.reload(tabId)
 												: ext.tabs.update(tabId, { url: url! }),
-								}),
+								});
+								return native.attached(tabId) ? loadUnlessDialog(native, tabId, loaded) : loaded;
+							},
 							activateTab: async ({ tabId }) => tabOf(await ext.tabs.update(tabId, { active: true })),
 							closeTab: async ({ tabId }) => {
 								await ext.tabs.remove(tabId);
