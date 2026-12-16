@@ -321,12 +321,13 @@ export async function injectPage(tabId: number) {
 			}) as (...args: never[]) => unknown,
 			args: [tabId, errors],
 		});
-		// Once per document: a page.js already there keeps the watcher it has.
-		if (first?.result === true) {
-			await ext.scripting.executeScript({ target: { tabId }, world: "MAIN", func: watchPageErrors as (...args: never[]) => unknown, args: [errors] })
-				.catch((error: unknown) => console.debug("[oshawott broker] page errors", tabId, error));
-		}
-		await ext.scripting.executeScript({ target: { tabId }, files: ["page.js"] });
+		// Once per document: a page.js already there keeps the watcher it has. page.js only listens for what the
+		// watcher sends, so the two go in together.
+		await Promise.all([
+			first?.result === true && ext.scripting.executeScript({ target: { tabId }, world: "MAIN", func: watchPageErrors as (...args: never[]) => unknown, args: [errors] })
+				.catch((error: unknown) => console.debug("[oshawott broker] page errors", tabId, error)),
+			ext.scripting.executeScript({ target: { tabId }, files: ["page.js"] }),
+		]);
 	} catch (error) {
 		if (missingSiteAccess(error)) throw await accessRequired(tabId, error);
 		throw error;
