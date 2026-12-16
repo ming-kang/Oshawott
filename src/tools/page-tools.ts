@@ -1,5 +1,6 @@
 // Durable records intent before execute(): after an interruption, only `safe` calls replay.
 import type { Properties, StaticObject } from "@earendil-works/pi-schema";
+import { DialogSchema, MODIFIERS, RequestSchema } from "../contracts/browser.ts";
 import { arr, bool, int, map, num, obj, oneOf, opt, type Schema, type Static, str } from "../lib/chord.ts";
 import { LIMITS } from "./page-limits.ts";
 
@@ -95,28 +96,11 @@ export const ExtractResult = obj({
 	items: arr(obj({ ref: str(), text: opt(str()), fields: opt(map(str())) })),
 });
 
-export const MODIFIERS = ["Alt", "Control", "Meta", "Shift"] as const;
 /**
  * page_wait's bounds. The Engine watches in `slice`-long page calls, so a reload in between does not end a long wait;
  * past `live` the call parks between checks `poll` apart, holding no Engine.
  */
 export const WAIT = { default: 5_000, max: 86_400_000, slice: 30_000, live: 600_000, poll: 60_000 } as const;
-
-/** A JavaScript dialog the page opened: while one is open, the page's scripts, the page tools' included, are frozen. */
-export const DialogSchema = obj({
-	type: oneOf("alert", "confirm", "prompt", "beforeunload"),
-	message: str(),
-	defaultPrompt: opt(str()),
-});
-
-/** An XHR or fetch the page made during an action, as native input saw it. */
-export const RequestSchema = obj({
-	method: str(),
-	url: str(),
-	status: opt(int()),
-	error: opt(str()),
-	pending: opt(bool()),
-});
 
 export const Done = obj({
 	ok: bool(),
@@ -137,7 +121,7 @@ export const Done = obj({
 		targetGone: opt(bool()),
 		/** Tabs the action opened. */
 		newTabs: opt(arr(obj({ tabId: int(), url: str(), title: str() }))),
-		/** With native input: the XHR and fetch requests the action started, and whether more than these exist. */
+		/** The XHR and fetch requests the action started, where the browser lets them be watched, and whether more than these exist. */
 		requests: opt(arr(RequestSchema)),
 		requestsMore: opt(bool()),
 		/** With native input: what alerts said (each accepted at once), and a dialog the page waits on. */

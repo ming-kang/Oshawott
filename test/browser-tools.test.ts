@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import type { Storage } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
@@ -40,12 +40,11 @@ async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>
 		page_snapshot: async () => ({ url: "https://example.com/", title: "Example", text: "", truncated: false, textOffset: 0, totalChars: 0, elements: [], elementsTruncated: false }),
 		page_inspect: async () => ({ url: "https://example.com/", matched: 0, truncated: false, elements: [] }),
 		page_extract: async () => ({ url: "https://example.com/", matched: 0, truncated: false, items: [] }),
-		page_click: async () => {
-			clicks.push(tabId);
-			return { ok: true };
+		act: async ({ action }) => {
+			if (action === "click") clicks.push(tabId);
+			return { done: { ok: true } };
 		},
-		page_type: done, page_select: done, page_press: done, page_hover: done, page_scroll: done, page_wait: done, page_drag: done,
-		aim: async () => ({ native: false }), field: async () => ({}),
+		page_scroll: done, page_wait: done, field: async () => ({}),
 		describe: async () => ({ role: "button", name: "Buy now" }),
 		settled: async () => ({ url: "https://example.com/", title: "Example", opened: [], appeared: [], appearedMore: false }),
 		viewport: async () => ({ width: 1280, height: 800, dpr: 1 }),
@@ -294,9 +293,9 @@ test("a receipt names elements that appeared, the target's new state and tabs th
 			getTab: async ({ tabId }) => [foreign, spawned].find((each) => each.tabId === tabId) ?? null,
 		},
 		page: {
-			page_click: async () => {
+			act: async () => {
 				showSpawned = true;
-				return { ok: true };
+				return { done: { ok: true } };
 			},
 			settled: async () => ({
 				url: "https://example.com/", title: "Example", opened: [],
@@ -544,49 +543,52 @@ test("a waiting approval outlives a recycled Engine, and Stop withdraws one", as
 
 const textOf = (result: ToolResult) => result.content.map((part) => part.text ?? "").join("\n");
 
-test("without the debugger, an action whose page stops answering ends with advice to ask the user, not a hang", async () => {
-	let settledCalls = 0;
-	const f = await fixture([tab(7, "example.com")], {
-		page: {
-			// The click handler called confirm(): the page's scripts, ours included, wait on the user, who answers later.
-			page_click: () => new Promise((resolve) => setTimeout(() => resolve({ ok: true }), 11_000)),
-			settled: async () => {
-				settledCalls++;
-				return null;
+// Each waits out a real timeout — a page frozen on a dialog gives no other sign — so they wait side by side.
+describe("a page that stops answering", { concurrency: true }, () => {
+	test("without the debugger, an action whose page stops answering ends with advice to ask the user, not a hang", async () => {
+		let settledCalls = 0;
+		const f = await fixture([tab(7, "example.com")], {
+			page: {
+				// The click handler called confirm(): the page's scripts, ours included, wait on the user. The Engine lets go of the call.
+				act: (_args, ctx) => new Promise((_resolve, reject) => ctx.abortSignal?.addEventListener("abort", () => reject(ctx.abortSignal?.reason))),
+				settled: async () => {
+					settledCalls++;
+					return null;
+				},
 			},
-		},
+		});
+		try {
+			await f.start("page_click", { ref: "e1" }, 7);
+			const click = await until(() => {
+				const results = (f.chat.view.value?.entries ?? []).filter((entry) => entry.kind === "pi.tool-result");
+				return results.at(-1)?.model?.[0] as unknown as ToolResult | undefined;
+			}, "the click to give up on the page", 20_000);
+			assert.equal(click.isError, false);
+			assert.match(textOf(click), /stopped answering.*dialog.*Ask the user/s);
+			assert.equal(settledCalls, 0);
+		} finally {
+			await f.close();
+		}
 	});
-	try {
-		await f.start("page_click", { ref: "e1" }, 7);
-		const click = await until(() => {
-			const results = (f.chat.view.value?.entries ?? []).filter((entry) => entry.kind === "pi.tool-result");
-			return results.at(-1)?.model?.[0] as unknown as ToolResult | undefined;
-		}, "the click to give up on the page", 20_000);
-		assert.equal(click.isError, false);
-		assert.match(textOf(click), /stopped answering.*dialog.*Ask the user/s);
-		assert.equal(settledCalls, 0);
-	} finally {
-		await f.close();
-	}
-});
 
-test("a read of a page that never answers fails in bounded time, with advice on the dialog it likely shows", async () => {
-	const f = await fixture([tab(7, "example.com")], {
-		// A confirm froze the page: its scripts, ours included, wait on the user. Letting go of the call the Engine drops
-		// only spares closing the fake page's host a wait.
-		page: { page_snapshot: (_args, ctx) => new Promise((_resolve, reject) => ctx.abortSignal?.addEventListener("abort", () => reject(ctx.abortSignal?.reason))) },
+	test("a read of a page that never answers fails in bounded time, with advice on the dialog it likely shows", async () => {
+		const f = await fixture([tab(7, "example.com")], {
+			// A confirm froze the page: its scripts, ours included, wait on the user. Letting go of the call the Engine drops
+			// only spares closing the fake page's host a wait.
+			page: { page_snapshot: (_args, ctx) => new Promise((_resolve, reject) => ctx.abortSignal?.addEventListener("abort", () => reject(ctx.abortSignal?.reason))) },
+		});
+		try {
+			await f.start("page_snapshot", {}, 7);
+			const read = await until(() => {
+				const results = (f.chat.view.value?.entries ?? []).filter((entry) => entry.kind === "pi.tool-result");
+				return results.at(-1)?.model?.[0] as unknown as ToolResult | undefined;
+			}, "the read to give up on the page", 25_000);
+			assert.equal(read.isError, true);
+			assert.match(textOf(read), /did not answer within 15 s.*dialog.*page_dialog/s);
+		} finally {
+			await f.close();
+		}
 	});
-	try {
-		await f.start("page_snapshot", {}, 7);
-		const read = await until(() => {
-			const results = (f.chat.view.value?.entries ?? []).filter((entry) => entry.kind === "pi.tool-result");
-			return results.at(-1)?.model?.[0] as unknown as ToolResult | undefined;
-		}, "the read to give up on the page", 25_000);
-		assert.equal(read.isError, true);
-		assert.match(textOf(read), /did not answer within 15 s.*dialog.*page_dialog/s);
-	} finally {
-		await f.close();
-	}
 });
 
 test("a long page_wait outlives a reload between its slices, and a first slice's error ends it at once", async () => {
@@ -672,19 +674,21 @@ test("a page_wait past ten minutes parks between looks, outlives an Engine resta
 
 test("with native input, an action goes through the browser's input where the page readied it, never also through page events", async () => {
 	const log: string[] = [];
-	let aimed: Aimed = { native: true, x: 10, y: 20, detail: 'Clicked button "Buy now".' };
+	let aimed: Aimed | undefined = { x: 10, y: 20, detail: 'Clicked button "Buy now".' };
 	const f = await fixture([tab(7, "example.com")], {
 		browser: {
-			native: async () => ({}),
+			watch: async () => ({}),
 			input: async ({ steps }) => {
 				log.push(`input ${JSON.stringify(steps)}`);
 				return {};
 			},
 		},
 		page: {
-			aim: async ({ action }) => {
-				log.push(`aim ${action}`);
-				return aimed;
+			act: async ({ action, native }) => {
+				log.push(`act ${action}${native ? " natively" : ""}`);
+				if (native && aimed) return { aimed };
+				log.push("page events");
+				return { done: { ok: true } };
 			},
 			field: async () => {
 				log.push("field");
@@ -696,40 +700,38 @@ test("with native input, an action goes through the browser's input where the pa
 		const click = await f.call("page_click", { ref: "e1", count: 2 }, 7);
 		assert.equal(click.isError, false);
 		assert.match(textOf(click), /Clicked button "Buy now"\./);
-		assert.deepEqual(f.clicks, []);
 		const at = { x: 10, y: 20 };
 		const steps: InputStep[] = [
 			{ kind: "move", ...at }, { kind: "down", ...at, button: "left", clickCount: 1 }, { kind: "up", ...at, button: "left", clickCount: 1 },
 			{ kind: "down", ...at, button: "left", clickCount: 2 }, { kind: "up", ...at, button: "left", clickCount: 2 },
 		];
-		assert.deepEqual(log, ["aim click", `input ${JSON.stringify(steps)}`]);
+		assert.deepEqual(log, ["act click natively", `input ${JSON.stringify(steps)}`]);
 
 		// Typing reads back what the field kept before its Enter, as page events do.
 		log.length = 0;
-		aimed = { native: true, detail: 'Typed into textbox "Name".' };
+		aimed = { detail: 'Typed into textbox "Name".' };
 		const typed = await f.call("page_type", { ref: "e2", text: "Ada", submit: true }, 7);
-		assert.deepEqual(log, ["aim type", 'input [{"kind":"text","text":"Ada"}]', "field", 'input [{"kind":"key","key":"Enter"}]']);
+		assert.deepEqual(log, ["act type natively", 'input [{"kind":"text","text":"Ada"}]', "field", 'input [{"kind":"key","key":"Enter"}]']);
 		assert.match(textOf(typed), /Typed into textbox "Name"\. The field now holds "Ada L\."/);
 
 		// Without a ref, into another site's frame: a select-all key stands in for the page's selection, and nothing reads it back.
 		log.length = 0;
-		aimed = { native: true, frame: true, detail: "Typed into the focused field of a frame from another site." };
+		aimed = { frame: true, detail: "Typed into the focused field of a frame from another site." };
 		await f.call("page_type", { text: "4242" }, 7);
-		assert.deepEqual(log, ["aim type", 'input [{"kind":"key","key":"a","commands":["selectAll"]},{"kind":"text","text":"4242"}]']);
+		assert.deepEqual(log, ["act type natively", 'input [{"kind":"key","key":"a","commands":["selectAll"]},{"kind":"text","text":"4242"}]']);
 
 		// A native widget or a covered target: page events act, and native input sends nothing.
 		log.length = 0;
-		aimed = { native: false };
+		aimed = undefined;
 		await f.call("page_click", { ref: "e1" }, 7);
-		assert.deepEqual(f.clicks, [7]);
-		assert.deepEqual(log, ["aim click"]);
+		assert.deepEqual(log, ["act click natively", "page events"]);
 
-		// Switched off, native input is not even asked.
+		// Switched off, native input is not offered.
 		log.length = 0;
+		aimed = { x: 10, y: 20 };
 		await f.workspace.setPreference({ key: "nativeInput", enabled: false }, context);
 		await f.call("page_click", { ref: "e1" }, 7);
-		assert.deepEqual(f.clicks, [7, 7]);
-		assert.deepEqual(log, []);
+		assert.deepEqual(log, ["act click", "page events"]);
 	} finally {
 		await f.close();
 	}
@@ -742,7 +744,7 @@ test("a dialog an action opens is reported without waiting on the frozen page, a
 	let settledCalls = 0;
 	const f = await fixture([tab(7, "example.com")], {
 		browser: {
-			native: async () => ({}),
+			watch: async () => ({}),
 			input: async () => {
 				open = confirm;
 				return { dialog: confirm };
@@ -762,12 +764,14 @@ test("a dialog an action opens is reported without waiting on the frozen page, a
 			},
 		},
 		page: {
-			aim: async () => ({ native: true, x: 1, y: 1, detail: 'Clicked button "Delete".' }),
+			// The select's change handler calls confirm(): its page-event action never answers.
+			act: async ({ action }, ctx) => action === "select"
+				? new Promise((_resolve, reject) => ctx.abortSignal?.addEventListener("abort", () => reject(ctx.abortSignal?.reason)))
+				: { aimed: { x: 1, y: 1, detail: 'Clicked button "Delete".' } },
 			settled: async () => {
 				settledCalls++;
 				return { url: "https://example.com/", title: "Example", opened: [], appeared: [], appearedMore: false };
 			},
-			page_select: () => new Promise(() => {}),
 		},
 	});
 	try {

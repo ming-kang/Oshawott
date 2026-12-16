@@ -388,7 +388,7 @@ test("native input stops at a dialog it opens, page tools refuse the frozen page
 			}
 			return {};
 		};
-		assert.deepEqual(await browser.native({ tabId: 21 }, context), {});
+		assert.equal((await browser.watch({ tabId: 21, native: true }, context)).reason, undefined);
 		const at = { x: 10, y: 20 };
 		const outcome = await browser.input({ tabId: 21, steps: [
 			{ kind: "move", ...at }, { kind: "down", ...at, clickCount: 1 }, { kind: "up", ...at, clickCount: 1 },
@@ -428,8 +428,7 @@ test("settle waits for the requests an action started and reports how they ended
 	const { browser, close } = await client();
 	try {
 		tabs.set(22, tab(22));
-		await browser.native({ tabId: 22 }, context);
-		const { cursor } = await browser.watch({ tabId: 22 }, context);
+		const { cursor } = await browser.watch({ tabId: 22, native: true }, context);
 		emit(22, "Network.requestWillBeSent", { requestId: "old", type: "Fetch", request: { method: "GET", url: "https://example.com/before" } });
 		const at = performance.now();
 		const settled = browser.settle({ tabId: 22, cursor: cursor! + 1 }, context);
@@ -471,19 +470,20 @@ test("the user's Cancel on the debugging bar keeps native input off until it is 
 	const { browser, close } = await client();
 	try {
 		tabs.set(23, tab(23));
-		assert.deepEqual(await browser.native({ tabId: 23 }, context), {});
+		const native = async () => (await browser.watch({ tabId: 23, native: true }, context)).reason;
+		assert.equal(await native(), undefined);
 		attached.delete(23);
 		for (const listener of [...debuggerDetaches]) listener({ tabId: 23 }, "canceled_by_user");
-		assert.deepEqual(await browser.native({ tabId: 23 }, context), { reason: "declined" });
+		assert.equal(await native(), "declined");
 		assert.equal(attached.has(23), false);
 		// Another debugger (DevTools) holds the tab: native input says so instead of taking it.
 		await browser.releaseNative({ forget: true }, context);
 		foreign.add(23);
-		assert.deepEqual(await browser.native({ tabId: 23 }, context), { reason: "busy" });
+		assert.equal(await native(), "busy");
 		foreign.delete(23);
 		// A session this extension holds but forgot, as after a worker restart, is taken back.
 		attached.add(23);
-		assert.deepEqual(await browser.native({ tabId: 23 }, context), {});
+		assert.equal(await native(), undefined);
 	} finally {
 		await browser.releaseNative({}, context);
 		await close();

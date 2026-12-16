@@ -1,6 +1,23 @@
 import { arr, bool, int, method, nul, num, obj, oneOf, opt, remote, type Static, str, union } from "../lib/chord.ts";
-import { DialogSchema, MODIFIERS, RequestSchema } from "../tools/page-tools.ts";
 import { BrokerHost } from "./hosts.ts";
+
+export const MODIFIERS = ["Alt", "Control", "Meta", "Shift"] as const;
+
+/** A JavaScript dialog the page opened: while one is open, the page's scripts, the page tools' included, are frozen. */
+export const DialogSchema = obj({
+	type: oneOf("alert", "confirm", "prompt", "beforeunload"),
+	message: str(),
+	defaultPrompt: opt(str()),
+});
+
+/** An XHR or fetch the page made during an action. */
+export const RequestSchema = obj({
+	method: str(),
+	url: str(),
+	status: opt(int()),
+	error: opt(str()),
+	pending: opt(bool()),
+});
 
 export const TabSchema = obj({
 	tabId: int(),
@@ -42,7 +59,7 @@ export const NativeUnavailable = oneOf("unsupported", "declined", "busy", "faile
 export type NativeUnavailable = Static<typeof NativeUnavailable>;
 
 export const Browser = remote("oshawott.browser", {
-	version: 8,
+	version: 9,
 	params: {},
 	hostAddress: () => BrokerHost(),
 	methods: {
@@ -90,12 +107,11 @@ export const Browser = remote("oshawott.browser", {
 		 */
 		armWake: method(obj({ active: bool(), at: opt(num()) })),
 		/**
-		 * Watches the tab's XHR and fetch requests for an action about to start: `cursor` marks those so far, for
-		 * `settle`. Absent where the browser cannot watch them.
+		 * Readies the tab for an action about to start. With `native`, attaches the debugger for native input, or gives
+		 * the `reason` it cannot. Watches the tab's XHR and fetch requests: `cursor` marks those so far, for `settle`;
+		 * absent where the browser cannot watch them.
 		 */
-		watch: method(obj({ tabId: int() }), obj({ cursor: opt(int()) })),
-		/** Attaches the debugger to the tab for native input, or gives the `reason` it cannot. */
-		native: method(obj({ tabId: int() }), obj({ reason: opt(NativeUnavailable) })),
+		watch: method(obj({ tabId: int(), native: opt(bool()) }), obj({ cursor: opt(int()), reason: opt(NativeUnavailable) })),
 		/** Runs native input steps on an attached tab; stops early, reporting it, when a dialog opens. */
 		input: method(obj({ tabId: int(), steps: arr(InputStep, { min: 1, max: 64 }) }), obj({ dialog: opt(DialogSchema) })),
 		/** The dialog open on an attached tab, if any; waits up to `waitMs` for one to open. */

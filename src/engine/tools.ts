@@ -2,19 +2,18 @@ import { AgentDoc, defineExtension, defineTool, type Extension, GenerationTask, 
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import type { MutableModels } from "@earendil-works/pi-ai";
 import type { Static } from "@earendil-works/pi-schema";
-import { Browser, type Dialog, type InputStep, type NativeUnavailable, type Request, type Tab, TabSchema } from "../contracts/browser.ts";
+import { Browser, type Dialog, type InputStep, type NativeUnavailable, type Tab, TabSchema } from "../contracts/browser.ts";
 import type { Principal } from "../contracts/hosts.ts";
-import { type AimArgs, type Aimed, Page } from "../contracts/page.ts";
+import { type Acted, type ActArgs, type Aimed, Page } from "../contracts/page.ts";
 import { mimeForPath } from "../lib/attachments.ts";
 import { toBase64 } from "../lib/base64.ts";
 import { arr, bool, type Context, type Contract, type GetOptions, type Host, int, num, obj, oneOf, opt, type ParamsOf, type Reference, str, withAbortSignal } from "../lib/chord.ts";
-import { knownKey } from "../lib/keys.ts";
 import { KeyedSerial } from "../lib/serial.ts";
 import { pageUrl } from "../page/refs.ts";
 import { hostOf, isFileUrl, isHttpUrl } from "../platform/patterns.ts";
 import { SNAPSHOT_PREVIEW_ELEMENTS, TOOL_PREVIEW_CHARS, type ToolDetails } from "../tools/details.ts";
 import { Described, Done, InspectResult, type PageToolName, pageTools, SnapshotResult, WAIT } from "../tools/page-tools.ts";
-import { renderElement, renderInspect, renderSnapshot } from "../tools/render.ts";
+import { type ReceiptPage, renderInspect, renderReceipt, renderSnapshot } from "../tools/render.ts";
 import { approval, withdrawApproval } from "./approvals.ts";
 import { trimPageReads } from "./context-trim.ts";
 import { TargetDoc, type TargetState } from "./docs.ts";
@@ -143,8 +142,8 @@ interface PageActionRow<R> {
 	readonly details?: (result: R, element: Static<typeof Described> | undefined) => ToolDetails | undefined;
 	/** What an approval quotes of the input after the element it acts on. */
 	readonly quote?: (args: Record<string, unknown>) => string;
-	/** The native form of the action, when the browser's own input can perform it. */
-	readonly native?: (args: Record<string, unknown>) => AimArgs["action"] | undefined;
+	/** The `Page.act` action the tool is. */
+	readonly act?: ActArgs["action"];
 }
 
 const noElement = () => undefined;
@@ -165,38 +164,21 @@ const pageActions: { [N in keyof Results]: PageActionRow<Results[N]> } = {
 		render: ({ items, matched, truncated, url }) => `Extracted ${items.length} of ${matched} items from ${url}${truncated ? " (truncated)" : ""}.`,
 		details: ({ items, matched, truncated, url }) => ({ kind: "page_extract", url, matched, count: items.length, ...(truncated ? { truncated: true } : {}) }),
 	},
-	page_click: { ...receipts, describe: refOrPoint, native: () => "click" },
-	page_type: { ...receipts, quote: (args) => `: “${String(args.text ?? "").slice(0, 80)}”`, native: () => "type" },
-	page_select: { ...receipts, quote: (args) => `: ${String(args.option ?? "")}` },
-	page_press: { ...receipts, quote: (args) => `: ${String(args.key ?? "")}`, native: (args) => knownKey(String(args.key ?? "")) ? "press" : undefined },
-	page_hover: { ...receipts, native: () => "hover" },
-	page_drag: { ...receipts, describe: refOrPoint, native: () => "drag" },
+	page_click: { ...receipts, describe: refOrPoint, act: "click" },
+	page_type: { ...receipts, quote: (args) => `: “${String(args.text ?? "").slice(0, 80)}”`, act: "type" },
+	page_select: { ...receipts, quote: (args) => `: ${String(args.option ?? "")}`, act: "select" },
+	page_press: { ...receipts, quote: (args) => `: ${String(args.key ?? "")}`, act: "press" },
+	page_hover: { ...receipts, act: "hover" },
+	page_drag: { ...receipts, describe: refOrPoint, act: "drag" },
 	page_scroll: {},
 	page_wait: { details: ({ ok, detail }) => ({ kind: "page_wait", ok, ...(detail === undefined ? {} : { detail }) }) },
 	page_upload: receipts,
 };
 
-/** A tool's own Page method, named like the tool and typed by the contract as returning the tool's result. */
-const callPageTool = <N extends PageActionName>(page: Reference<typeof Page>, name: N, args: object, context: Context) =>
-	(page[name as PageToolName] as unknown as (args: object, context: Context) => Promise<Results[N]>).call(page, args, context);
+/** A read tool's own Page method, named like the tool. */
+const callPageTool = <N extends PageToolName>(page: Reference<typeof Page>, name: N, args: object, context: Context) =>
+	((page as unknown as Record<string, (args: object, context: Context) => Promise<Results[N]>>)[name]!).call(page, args, context);
 
-/** What `aim` takes of a tool's arguments: where to act and how, not what (a typed text stays with the Engine). */
-const AIM_FIELDS = ["ref", "x", "y", "toRef", "toX", "toY", "button", "count", "modifiers", "key"] as const;
-
-function aimArgs(action: AimArgs["action"], args: Record<string, unknown>, receiptId: string | undefined): AimArgs {
-	const picked = Object.fromEntries(AIM_FIELDS.filter((field) => args[field] !== undefined).map((field) => [field, args[field]]));
-	return { action, ...picked, ...(receiptId === undefined ? {} : { receiptId }) } as AimArgs;
-}
-
-/** How long a page-event action watches for a dialog its page might freeze on, when the debugger can see one. */
-const DIALOG_WATCH_MS = 60_000;
-/**
- * Without the debugger, a page-event action that has not returned after this long is taken for a page frozen on a
- * dialog: its alert, confirm or prompt blocks the page's scripts, the page tools' included, until the user answers.
- */
-const STALL_MS = 10_000;
-const STALLED = "The page stopped answering after the action: most likely it shows a dialog (an alert, confirm or prompt) " +
-	"waiting on the user. Ask the user to answer it in the tab; until then the page may not respond to page tools.";
 /**
  * How long a page has to take the page script, and to answer a call that reads it: a page frozen on a dialog, or busy
  * in its own scripts, does neither.
@@ -205,26 +187,20 @@ const ANSWER_MS = 15_000;
 const UNANSWERED = `The page did not answer within ${ANSWER_MS / 1000} s: most likely it shows a dialog (an alert, confirm ` +
 	"or prompt) waiting on an answer, or its own scripts are busy. page_dialog answers a dialog or says it cannot; " +
 	"otherwise ask the user to look at the tab.";
-class Unanswered extends Error {}
-
 /**
- * A page call that only reads, given ANSWER_MS past the `busyMs` it takes by design, then dropped: unbounded, a page
- * frozen on a dialog the debugger has not seen would hold the turn until the user stops it.
+ * How long an action's page half has before the page counts as frozen after it: most likely on a dialog — its alert,
+ * confirm or prompt blocks the page's scripts, the page tools' included, until the user answers.
  */
-async function answered<T>(context: Context, call: (context: Context) => Promise<T>, busyMs = 0): Promise<T> {
-	const deadline = AbortSignal.timeout(ANSWER_MS + busyMs);
-	const bounded = withAbortSignal(AbortSignal.any([deadline, ...(context.abortSignal ? [context.abortSignal] : [])]), context);
-	try {
-		return await call(bounded);
-	} catch (error) {
-		throw deadline.aborted && !context.abortSignal?.aborted ? new Unanswered(UNANSWERED) : error;
-	}
-}
+const STALL_MS = 10_000;
+const STALLED = "The page stopped answering after the action: most likely it shows a dialog (an alert, confirm or prompt) " +
+	"waiting on the user. Ask the user to answer it in the tab; until then the page may not respond to page tools.";
+/** An upload's page half carries its files too. */
+const TRANSFER_MS = 60_000;
 /** A drag moves in steps, so drag libraries see a pointer travel rather than jump. */
 const DRAG_STEPS = 8;
 
 /** The browser's own input for an action the page readied: where to press, and how. */
-function inputSteps(action: AimArgs["action"], args: Record<string, unknown>, aimed: Aimed): InputStep[] {
+function inputSteps(action: ActArgs["action"], args: Record<string, unknown>, aimed: Aimed): InputStep[] {
 	const modifiers = args.modifiers as InputStep["modifiers"];
 	const at = { x: aimed.x ?? 0, y: aimed.y ?? 0 };
 	switch (action) {
@@ -258,56 +234,19 @@ function inputSteps(action: AimArgs["action"], args: Record<string, unknown>, ai
 			steps.push({ kind: "pause", ms: 50 }, { kind: "up", ...to, button: "left" });
 			return steps;
 		}
+		case "select":
+			throw new Error("A <select> is chosen with page events only.");
 	}
-}
-
-function dialogLine(dialog: Dialog): string {
-	if (dialog.type === "beforeunload") return "The page asks whether to leave it, and is frozen until answered: answer with page_dialog.";
-	const prompt = dialog.defaultPrompt === undefined ? "" : ` (prefilled “${dialog.defaultPrompt}”)`;
-	return `The page waits on a ${dialog.type} dialog: “${dialog.message}”${prompt}. It is frozen until answered: answer with page_dialog (accept or not) before anything else.`;
-}
-
-function requestLine(request: Request, page: string): string {
-	let where = request.url;
-	try {
-		const url = new URL(request.url);
-		if (isHttpUrl(page) && url.origin === new URL(page).origin) where = `${url.pathname}${url.search}`;
-	} catch { /* shown as it came */ }
-	const outcome = request.status !== undefined ? String(request.status)
-		: request.error !== undefined ? `failed (${request.error})` : request.pending ? "still loading" : "done";
-	return `${request.method} ${where} → ${outcome}`;
-}
-
-interface Observed {
-	readonly requests?: Request[];
-	readonly requestsMore?: boolean;
-	readonly alerts?: string[];
-	readonly dialog?: Dialog;
-	readonly fileChooser?: boolean;
-}
-
-/** What native input saw during an action, as receipt lines and as the result's page fields. */
-function observedOf(observed: Observed, pageUrl: string) {
-	const lines: string[] = [];
-	for (const alert of observed.alerts ?? []) lines.push(`The page showed an alert, accepted: “${alert}”.`);
-	if (observed.requests?.length) {
-		lines.push(`Requests: ${observed.requests.map((request) => requestLine(request, pageUrl)).join(", ")}${observed.requestsMore ? ", …" : ""}.`);
-	}
-	if (observed.fileChooser) lines.push("The page asked for files: attach them with page_upload on its file input.");
-	if (observed.dialog) lines.push(dialogLine(observed.dialog));
-	const page = {
-		...(observed.requests?.length ? { requests: observed.requests, ...(observed.requestsMore ? { requestsMore: true } : {}) } : {}),
-		...(observed.alerts?.length ? { alerts: observed.alerts } : {}),
-		...(observed.dialog ? { dialog: observed.dialog } : {}),
-		...(observed.fileChooser ? { fileChooser: true } : {}),
-	};
-	return { lines, page };
 }
 
 const UNAVAILABLE_NOTES: Partial<Record<NativeUnavailable, string>> = {
 	declined: "Native input is off for this browser session: the user stopped it from the browser's debugging bar. Page events acted instead.",
 	busy: "Native input cannot reach this tab while DevTools or another debugger is attached to it. Page events acted instead.",
 };
+
+function requirePage(tab: Tab, tools = "Page tools") {
+	if (!isPageUrl(tab.url)) throw new Error(`${tools} cannot run on ${tab.url || "this tab"}: only on http, https, and local file pages.`);
+}
 
 export interface BrowserToolsOptions {
 	readonly host: EngineHost;
@@ -361,135 +300,105 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 	const parkedNote = (api: ToolExecutionApi) => (api.checkpoint as { note?: string } | undefined)?.note;
 
 	/**
+	 * A page call raced against what freezes a page: a JavaScript dialog, which the debugger reports where it watches the
+	 * tab (`watchDialog`), and `ms` of silence — the only sign without it. The call is cancelled when it loses.
+	 */
+	const pageCall = async <R>(tabId: number, context: Context, ms: number, watchDialog: boolean, call: (context: Context) => Promise<R>):
+		Promise<{ value: R } | { dialog: Dialog } | { silent: true }> => {
+		const lost = new AbortController();
+		const bounded = withAbortSignal(AbortSignal.any([lost.signal, ...(context.abortSignal ? [context.abortSignal] : [])]), context);
+		const never = new Promise<never>(() => {});
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			return await Promise.race([
+				call(bounded).then((value) => ({ value })),
+				new Promise<{ silent: true }>((resolve) => { timer = setTimeout(() => resolve({ silent: true }), ms); }),
+				...(watchDialog ? [browser(bounded, (browser) => browser.dialog({ tabId, waitMs: ms }, bounded))
+					.then((dialog) => (dialog ? { dialog } : never), () => never)] : []),
+			]);
+		} finally {
+			clearTimeout(timer);
+			lost.abort();
+		}
+	};
+
+	/**
+	 * A page call that only reads, given ANSWER_MS past the `busyMs` it takes by design: unbounded, a page frozen on a
+	 * dialog the debugger has not seen would hold the turn until the user stops it.
+	 */
+	const read = async <T>(tabId: number, context: Context, call: (page: Reference<typeof Page>, context: Context) => Promise<T>, busyMs = 0): Promise<T> => {
+		const answer = await withPage(host, tabId, context, (page) => pageCall(tabId, context, ANSWER_MS + busyMs, false, (context) => call(page, context)));
+		if ("value" in answer) return answer.value;
+		throw new Error(UNANSWERED);
+	};
+
+	/**
 	 * What the page did after an action: a navigation (refs are then stale and the origin re-binds silently), or its
-	 * title, newly opened dialogs, elements that appeared, the target's new state and tabs the action opened; with
-	 * a `cursor` from `watch`, also the requests it started; with native input, alerts it showed and a JavaScript dialog it
-	 * waits on.
-	 * A failure here must never fail an action that succeeded, so this reports nothing when the tab or the page
-	 * cannot be read — except a dialog native input already saw.
+	 * title, newly opened dialogs, elements that appeared, the target's new state and errors its scripts threw; tabs the
+	 * action opened; with a `cursor` from `watch`, the requests it started; with native input, alerts it showed and a
+	 * JavaScript dialog it waits on. A failure here must never fail an action that succeeded, so this reports nothing
+	 * when the tab or the page cannot be read — except a dialog native input already saw.
 	 */
 	const receiptOf = async (
 		tab: Tab, target: boolean, api: ToolExecutionApi, context: Context, receiptId: string,
 		{ ref, tabsBefore, cursor, dialog, stalled }: { ref?: string; tabsBefore?: Tab[]; cursor?: number; dialog?: Dialog; stalled?: boolean } = {},
-	) => {
+	): Promise<{ page: ReceiptPage; lines: string[] } | undefined> => {
+		let page: ReceiptPage = { url: tab.url, title: tab.title, navigated: false, opened: [], ...(dialog ? { dialog } : {}) };
+		let silent = false;
 		try {
 			const settled = await browser(context, (browser) => browser.settle({ tabId: tab.tabId, ...(cursor === undefined ? {} : { cursor }) }, context));
 			const after = settled.tab;
-			const observed = observedOf({ ...settled, dialog: settled.dialog ?? dialog }, after.url);
 			const tabs = tabsBefore === undefined ? [] : await browser(context, (browser) => browser.listTabs(context));
 			const spawned = tabs.filter((each) => !tabsBefore!.some((seen) => seen.tabId === each.tabId));
-			const newTabs = spawned.map(({ tabId, url, title }) => ({ tabId, url, title }));
 			if (spawned.length) {
 				// A tab the action opened is this chat's to close, as one it opened itself.
 				const session = await browser(context, (browser) => browser.session(context));
 				await editTarget(api, context, (doc) => recordOpened(doc, spawned.map((each) => ({ tabId: each.tabId, session }))));
 			}
-			const openedTabs = newTabs.map((each) =>
-				`Opened tab ${each.tabId}: "${each.title}" ${each.url} — not the target; tab_activate it to work there.`);
-			const extra = { ...(newTabs.length ? { newTabs } : {}), ...observed.page };
-			if (pageUrl(after.url) !== pageUrl(tab.url)) {
-				if (target) await editTarget(api, context, (doc) => bindOrigin(doc, originOf(after.url)));
-				return {
-					page: { url: after.url, title: after.title, navigated: true, opened: [] as string[], ...extra },
-					lines: [`Navigated to ${after.url} (${after.title}). Earlier refs are stale: take a new snapshot.`, ...observed.lines, ...openedTabs],
-				};
-			}
-			// A page frozen on a dialog cannot say what changed until the dialog is answered. One that froze after the
+			const navigated = pageUrl(after.url) !== pageUrl(tab.url);
+			if (navigated && target) await editTarget(api, context, (doc) => bindOrigin(doc, originOf(after.url)));
+			const frozen = settled.dialog ?? dialog;
+			// A page frozen on a dialog cannot say what changed until the dialog is answered; one that froze after the
 			// action returned gets a line saying so: the action itself is done.
-			let unanswered: string | undefined;
-			const state = observed.page.dialog || stalled ? null : await withPage(host, tab.tabId, context, (page) =>
-				answered(context, (context) => page.settled({ receiptId, ref }, context))).catch((error: unknown) => {
-				if (!(error instanceof Unanswered)) throw error;
-				unanswered = error.message;
-				return null;
-			});
-			if (!state) {
-				return {
-					page: { url: after.url, title: after.title, navigated: false, opened: [] as string[], ...extra },
-					lines: [...observed.lines, ...openedTabs, ...(unanswered === undefined ? [] : [unanswered])],
-				};
-			}
-			const lines: string[] = [];
-			if (state.title !== tab.title) lines.push(`The page is now titled "${state.title}".`);
-			if (state.opened.length) lines.push(`Opened: ${state.opened.map((name) => `dialog "${name}"`).join(", ")}.`);
-			if (state.targetGone) lines.push("The element is no longer on the page.");
-			else if (state.target !== undefined
-				&& (state.target.value !== undefined || state.target.checked !== undefined
-					|| state.target.expanded !== undefined || state.target.disabled === true)) {
-				lines.push(`Now: ${renderElement(state.target)}`);
-			}
-			if (state.appeared.length) {
-				lines.push("Appeared:", ...state.appeared.map(renderElement));
-				if (state.appearedMore) lines.push("…and more: take a snapshot.");
-			}
-			if (state.errors?.length) lines.push(`The page's scripts threw: ${state.errors.map((error) => `“${error}”`).join("; ")}.`);
-			lines.push(...observed.lines, ...openedTabs);
-			return {
-				page: {
-					url: state.url, title: state.title, navigated: false, opened: state.opened,
-					...(state.appeared.length ? { appeared: state.appeared, appearedMore: state.appearedMore } : {}),
-					...(state.target === undefined ? {} : { target: state.target }),
-					...(state.targetGone ? { targetGone: true } : {}),
-					...(state.errors?.length ? { errors: state.errors } : {}),
-					...extra,
-				},
-				lines,
+			const answer = navigated || frozen || stalled ? undefined : await withPage(host, tab.tabId, context, (page) =>
+				pageCall(tab.tabId, context, ANSWER_MS, false, (context) => page.settled({ receiptId, ref }, context)));
+			silent = answer !== undefined && "silent" in answer;
+			const state = answer && "value" in answer ? answer.value : null;
+			page = {
+				url: state?.url ?? after.url, title: state?.title ?? after.title, navigated, opened: state?.opened ?? [],
+				...(state?.appeared.length ? { appeared: state.appeared, appearedMore: state.appearedMore } : {}),
+				...(state?.target === undefined ? {} : { target: state.target }),
+				...(state?.targetGone ? { targetGone: true } : {}),
+				...(state?.errors?.length ? { errors: state.errors } : {}),
+				...(spawned.length ? { newTabs: spawned.map(({ tabId, url, title }) => ({ tabId, url, title })) } : {}),
+				...(settled.requests?.length ? { requests: settled.requests, ...(settled.requestsMore ? { requestsMore: true } : {}) } : {}),
+				...(settled.alerts?.length ? { alerts: settled.alerts } : {}),
+				...(frozen ? { dialog: frozen } : {}),
+				...(settled.fileChooser ? { fileChooser: true } : {}),
 			};
 		} catch {
-			return dialog === undefined ? undefined : {
-				page: { url: tab.url, title: tab.title, navigated: false, opened: [] as string[], dialog },
-				lines: [dialogLine(dialog)],
-			};
+			if (dialog === undefined) return undefined;
 		}
+		return { page, lines: [...renderReceipt(page, tab.title), ...(silent ? [UNANSWERED] : [])] };
 	};
 
-	/**
-	 * A page-event action on a tab the debugger watches: a dialog the page opens freezes it before it can answer, so
-	 * the dialog ends the wait instead. The action's own answer, if it ever comes, is dropped.
-	 */
-	const orDialog = async <R>(acting: Promise<R>, tabId: number, context: Context): Promise<{ value: R } | { dialog: Dialog }> => {
-		acting.catch(() => {});
-		const stop = new AbortController();
-		const watching = withAbortSignal(AbortSignal.any([stop.signal, ...(context.abortSignal ? [context.abortSignal] : [])]), context);
-		const watched: Promise<Dialog | null> = browser(watching, (browser) => browser.dialog({ tabId, waitMs: DIALOG_WATCH_MS }, watching)).catch(() => null);
-		type Outcome = { value: R } | { dialog: Dialog };
-		const acted = (): Promise<Outcome> => acting.then((value) => ({ value }));
-		try {
-			return await Promise.race([acted(), watched.then((dialog): Outcome | Promise<Outcome> => (dialog ? { dialog } : acted()))]);
-		} finally {
-			stop.abort();
-		}
-	};
-
-	interface PageActionOptions<N extends PageActionName> {
+	interface PageActionOptions {
 		/** replay "unsafe" waits for approval under confirmActions. */
 		readonly unsafe: boolean;
-		/** The Page call; the tool's own name and args are the default (page_upload sends files, not tool args). */
-		readonly call?: (page: Reference<typeof Page>, receiptId: string | undefined) => Promise<Results[N]>;
+		/** The page half, in place of `Page.act` (page_upload sends files, not tool args). */
+		readonly call?: (page: Reference<typeof Page>, receiptId: string, context: Context) => Promise<Static<typeof Done>>;
+		/** How long the page half takes by design, past STALL_MS. */
+		readonly busyMs?: number;
 		/** What an approval quotes after the described target, in place of the tool's own. */
 		readonly quote?: string;
 	}
-
-	/** The action's answer, or that none came in STALL_MS; a late answer is dropped. */
-	const unlessStalled = async <R>(acting: Promise<R>): Promise<{ value: R } | { stalled: true }> => {
-		acting.catch(() => {});
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		try {
-			return await Promise.race([
-				acting.then((value) => ({ value })),
-				new Promise<{ stalled: true }>((resolve) => { timer = setTimeout(() => resolve({ stalled: true }), STALL_MS); }),
-			]);
-		} finally {
-			clearTimeout(timer);
-		}
-	};
 
 	/**
 	 * Performs a readied native action. page_type reads back what the field kept before its Enter, as page events do.
 	 * Never retried with page events once input went out: a click that already landed must not land twice.
 	 */
 	const actNatively = async (
-		page: Reference<typeof Page>, tabId: number, action: AimArgs["action"], args: Record<string, unknown>, aimed: Aimed, context: Context,
+		page: Reference<typeof Page>, tabId: number, action: ActArgs["action"], args: Record<string, unknown>, aimed: Aimed, context: Context,
 	): Promise<{ result: Static<typeof Done>; dialog?: Dialog }> => {
 		const input = (steps: InputStep[]) => browser(context, (browser) => browser.input({ tabId, steps }, context));
 		const { dialog } = await input(inputSteps(action, args, aimed));
@@ -502,11 +411,52 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 		};
 	};
 
-	/** The flow on-page work shares: resolve the tab, describe the target, maybe approve, act, report what changed. */
+	/**
+	 * Performs an action — with the browser's own input where the user has it on and the page readied a point — and
+	 * reports what the page did next. A dialog, or a page gone silent, ends the wait on the page's half.
+	 */
+	const perform = async (name: PageActionName, rest: Target & Record<string, unknown>, tab: Tab, onTarget: boolean, options: PageActionOptions, api: ToolExecutionApi, context: Context) => {
+		const tabId = tab.tabId;
+		const receiptId = crypto.randomUUID();
+		const wanted = nativeInput();
+		// Tabs the action opens are found by comparing the list before it to the one after it settles. Native input
+		// attaches before the page measures anything: the debugging bar that attaching opens moves the page.
+		const [tabsBefore, { cursor, reason }] = await Promise.all([
+			browser(context, (browser) => browser.listTabs(context)).catch(() => undefined),
+			browser(context, (browser) => browser.watch({ tabId, native: wanted }, context)),
+		]);
+		const native = wanted && reason === undefined;
+		const action = pageActions[name].act;
+		let dialog: Dialog | undefined;
+		let stalled = false;
+		const result = await withPage(host, tabId, context, async (page): Promise<Static<typeof Done>> => {
+			const half = (context: Context): Promise<Acted> => options.call
+				? options.call(page, receiptId, context).then((done) => ({ done }))
+				: page.act({ ...rest, action: action!, native, receiptId }, context);
+			const answer = await pageCall(tabId, context, STALL_MS + (options.busyMs ?? 0), native, half);
+			if ("dialog" in answer) {
+				dialog = answer.dialog;
+				return { ok: true };
+			}
+			if ("silent" in answer) {
+				stalled = true;
+				return { ok: true, detail: STALLED };
+			}
+			const { aimed, done } = answer.value;
+			if (!aimed) return done ?? { ok: true };
+			const acted = await actNatively(page, tabId, action!, rest, aimed, context);
+			dialog = acted.dialog;
+			return acted.result;
+		});
+		const receipt = await receiptOf(tab, onTarget, api, context, receiptId, { ref: rest.ref, tabsBefore, cursor, dialog, stalled });
+		return { result, receipt, unavailable: reason === undefined ? undefined : UNAVAILABLE_NOTES[reason] };
+	};
+
+	/** The flow on-page work shares: resolve the tab, describe the target, maybe approve, act or read, report what changed. */
 	const runPageAction = async <N extends PageActionName>(
 		name: N,
 		args: { tabId?: number } & Target & Record<string, unknown>,
-		options: PageActionOptions<N>,
+		options: PageActionOptions,
 		api: ToolExecutionApi,
 		context: Context,
 	) => {
@@ -514,59 +464,22 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 		const { tabId: named, ...rest } = args;
 		const { tab, note: seen, target: onTarget } = await tabOf(named, api, context);
 		const note = seen ?? parkedNote(api);
-		if (!isPageUrl(tab.url)) {
-			throw new Error(`Page tools cannot run on ${tab.url || "this tab"}: only on http, https, and local file pages.`);
-		}
+		requirePage(tab);
 		// Described before the action, which may remove the element; the tool card names it instead of its ref.
 		const pointed = (row.describe ?? byRef)(rest);
-		const element = pointed && await withPage(host, tab.tabId, context, (page) => answered(context, (context) => page.describe(pointed, context)));
+		const element = pointed && await read(tab.tabId, context, (page, context) => page.describe(pointed, context));
 		if (options.unsafe) {
 			const target = element ? `${element.name || element.role} (${element.role})` : tab.title;
 			const park = await approve(api, confirmActions(), name, `${target}${options.quote ?? row.quote?.(rest) ?? ""}`, tab.url, context, note);
 			if (park) return park;
 		}
-		// Tabs the action opens are found by comparing the list before it to the one after it settles.
-		const tabsBefore = row.receipt ? await browser(context, (browser) => browser.listTabs(context)).catch(() => undefined) : undefined;
-		const receiptId = row.receipt ? crypto.randomUUID() : undefined;
-		const pageArgs = receiptId === undefined ? rest : { ...rest, receiptId };
-		// Attached before the page measures anything: the debugging bar that attaching opens moves the page.
-		const action = row.native?.(rest);
-		const native = row.receipt && nativeInput() ? await browser(context, (browser) => browser.native({ tabId: tab.tabId }, context)) : undefined;
-		const attached = native !== undefined && native.reason === undefined;
-		const cursor = row.receipt ? (await browser(context, (browser) => browser.watch({ tabId: tab.tabId }, context))).cursor : undefined;
-		let dialog: Dialog | undefined;
-		let stalled = false;
-		const result = await withPage(host, tab.tabId, context, async (page): Promise<Results[N]> => {
-			if (attached && action !== undefined) {
-				const aimed = await page.aim(aimArgs(action, rest, receiptId), context);
-				if (aimed.native) {
-					const done = await actNatively(page, tab.tabId, action, rest, aimed, context);
-					dialog = done.dialog;
-					return done.result as Results[N];
-				}
-			}
-			if (!row.receipt) return answered(context, (context) => callPageTool(page, name, pageArgs, context));
-			const acting = options.call?.(page, receiptId) ?? callPageTool(page, name, pageArgs, context);
-			// An upload's time is its files' transfer, not a sign of a frozen page.
-			if (!attached && options.call) return acting;
-			if (!attached) {
-				const outcome = await unlessStalled(acting);
-				if ("value" in outcome) return outcome.value;
-				stalled = true;
-				return { ok: true, detail: STALLED } as Results[N];
-			}
-			const outcome = await orDialog(acting, tab.tabId, context);
-			if ("value" in outcome) return outcome.value;
-			dialog = outcome.dialog;
-			return { ok: true } as Results[N];
-		});
-		const receipt = receiptId === undefined ? undefined
-			: await receiptOf(tab, onTarget, api, context, receiptId, { ref: rest.ref, tabsBefore, cursor, dialog, stalled });
-		const unavailable = native?.reason === undefined ? undefined : UNAVAILABLE_NOTES[native.reason];
+		const { result, receipt, unavailable } = row.receipt
+			? await perform(name, rest, tab, onTarget, options, api, context)
+			: { result: await read(tab.tabId, context, (page, context) => callPageTool(page, name as PageToolName, rest, context)), receipt: undefined, unavailable: undefined };
 		const lines = [...(receipt?.lines ?? []), ...(unavailable ? [unavailable] : [])];
 		const merged = receipt === undefined ? result : { ...result, page: receipt.page };
-		const body = row.render?.(result, lines) ?? JSON.stringify(merged);
-		const details = row.details?.(result, element)
+		const body = row.render?.(result as Results[N], lines) ?? JSON.stringify(merged);
+		const details = row.details?.(result as Results[N], element)
 			?? (element && { kind: "page_action" as const, element: { role: element.role, name: element.name } });
 		return { output: text(note === undefined ? body : `${note}\n${body}`), structuredOutput: merged as never, details };
 	};
@@ -599,8 +512,7 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 			let result: Static<typeof Done>;
 			try {
 				const timeoutMs = Math.min(Math.max(0, deadline - now()), WAIT.slice);
-				result = await withPage(host, tabId, context, (page) =>
-					answered(context, (context) => page.page_wait({ ...condition, timeoutMs }, context), timeoutMs));
+				result = await read(tabId, context, (page, context) => page.page_wait({ ...condition, timeoutMs }, context), timeoutMs);
 			} catch (error) {
 				const gone = await browser(context, (browser) => browser.getTab({ tabId }, context)).then((each) => each === null, () => true);
 				if (slice === 0 || gone || context.abortSignal?.aborted || now() >= deadline) throw error;
@@ -624,9 +536,7 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 			const { tabId: named, timeoutMs = WAIT.default, ...condition } = args;
 			const saved = api.checkpoint as WaitCheckpoint | undefined;
 			const { tab, note } = await tabOf(named ?? saved?.tabId, api, context);
-			if (!isPageUrl(tab.url)) {
-				throw new Error(`Page tools cannot run on ${tab.url || "this tab"}: only on http, https, and local file pages.`);
-			}
+			requirePage(tab);
 			const now = () => api.now();
 			const deadline = saved?.deadline ?? now() + timeoutMs;
 			const park = (until: number): ToolPark => ({ kind: "sleep", until, checkpoint: { deadline, tabId: tab.tabId } satisfies WaitCheckpoint });
@@ -681,7 +591,8 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 			}
 			return runPageAction("page_upload", args as never, {
 				unsafe: true,
-				call: (page, receiptId) => page.upload({ ref: args.ref, receiptId, files }, context),
+				call: (page, receiptId, context) => page.upload({ ref: args.ref, receiptId, files }, context),
+				busyMs: TRANSFER_MS,
 				quote: `: ${files.map((file) => file.name).join(", ")}`,
 			}, api, context);
 		},
@@ -810,9 +721,7 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 		replay: "safe",
 		execute: async (args, api, context) => {
 			const { tab, note } = await tabOf(args.tabId, api, context);
-			if (!isPageUrl(tab.url)) {
-				throw new Error(`page_screenshot cannot run on ${tab.url || "this tab"}: only on http, https, and local file pages.`);
-			}
+			requirePage(tab, "page_screenshot");
 			if (args.saveTo === undefined) {
 				const ref = (await api.snapshot(AgentDoc, api.conversationId, context))?.model;
 				const model = ref ? models.getModel(ref.provider, ref.modelId) : undefined;
@@ -824,7 +733,7 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 					throw new Error(`Not a region: [${args.region.join(", ")}]. Pass [x0, y0, x1, y1] in viewport CSS pixels.`);
 				}
 			}
-			const view = await withPage(host, tab.tabId, context, (page) => answered(context, (context) => page.viewport(context)));
+			const view = await read(tab.tabId, context, (page, context) => page.viewport(context));
 			const { dataUrl } = await browser(context, (browser) => browser.capture({ tabId: tab.tabId, native: nativeInput() }, context));
 			const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
 			const type = args.saveTo !== undefined && /\.png$/i.test(args.saveTo) ? "image/png" : "image/jpeg";
@@ -898,16 +807,13 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 		execute: async (args, api, context) => {
 			const { tab, note: seen, target: onTarget } = await tabOf(args.tabId, api, context);
 			const note = seen ?? parkedNote(api);
-			let open = await browser(context, (browser) => browser.dialog({ tabId: tab.tabId }, context));
-			let reason: NativeUnavailable | "off" | undefined;
+			const wanted = nativeInput();
+			const { cursor, reason } = await browser(context, (browser) => browser.watch({ tabId: tab.tabId, native: wanted }, context));
+			// A debugger that just attached reports a dialog already open a moment later.
+			const open = await browser(context, (browser) => browser.dialog({ tabId: tab.tabId, waitMs: 300 }, context));
 			if (!open) {
-				// Not watching this tab yet: attaching reports a dialog already open.
-				reason = nativeInput() ? (await browser(context, (browser) => browser.native({ tabId: tab.tabId }, context))).reason : "off";
-				if (reason === undefined) open = await browser(context, (browser) => browser.dialog({ tabId: tab.tabId, waitMs: 300 }, context));
-			}
-			if (!open) {
-				throw new Error(reason === undefined ? `No dialog is open on tab ${tab.tabId}.`
-					: reason === "off" ? "Dialogs are answered through native input, which the user switched off: ask the user to answer it."
+				throw new Error(!wanted ? "Dialogs are answered through native input, which the user switched off: ask the user to answer it."
+					: reason === undefined ? `No dialog is open on tab ${tab.tabId}.`
 						: reason === "unsupported" ? "This browser gives extensions no way to answer page dialogs: ask the user to answer it."
 							: "Native input, which answers dialogs, cannot reach this tab now: ask the user to answer it.");
 			}
@@ -915,7 +821,6 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 			const answer = !args.accept ? "Cancel" : open.type === "prompt" && args.text !== undefined ? `OK with “${args.text.slice(0, 80)}”` : "OK";
 			const park = await approve(api, confirmActions(), "page_dialog", `${asked}: ${answer}`, tab.url, context, note);
 			if (park) return park;
-			const { cursor } = await browser(context, (browser) => browser.watch({ tabId: tab.tabId }, context));
 			await browser(context, (browser) => browser.answerDialog({ tabId: tab.tabId, accept: args.accept, ...(args.text === undefined ? {} : { text: args.text }) }, context));
 			const receipt = await receiptOf(tab, onTarget, api, context, crypto.randomUUID(), { cursor });
 			const detail = `${args.accept ? "Accepted" : "Dismissed"} ${asked}.`;

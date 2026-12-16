@@ -3,7 +3,7 @@ import { PORTS, type Principal, TabHost } from "../contracts/hosts.ts";
 import { BACKGROUND_CONTEXT, createHost, defineFacet } from "../lib/chord.ts";
 import { type PortLink, portLink } from "../link/port-link.ts";
 import { ext } from "../platform/webext.ts";
-import { actionReceipts, aim, click, drag, field, hover, press, scroll, select, type, upload, wait, watchErrors } from "./act.ts";
+import { act, actionReceipts, field, scroll, upload, wait, watchErrors } from "./act.ts";
 import { describe, extract, inspect, snapshot, viewport } from "./read.ts";
 
 declare global {
@@ -35,21 +35,12 @@ async function start(tabId: number) {
 							page_snapshot: async (args) => snapshot(args),
 							page_inspect: async (args) => inspect(args),
 							page_extract: async (args) => extract(args),
-							page_click: receipts.run(click),
-							page_type: receipts.run(type),
-							page_select: receipts.run(select),
-							page_press: receipts.run(press),
-							page_hover: receipts.run(hover),
-							page_drag: receipts.run(drag),
 							page_scroll: async (args) => scroll(args),
 							page_wait: (args) => wait(args),
 							describe: async (args) => describe(args),
 							settled: async (args) => receipts.settled(args),
 							viewport: async () => viewport(),
-							aim: async (args) => {
-								receipts.begin(args.receiptId);
-								return aim(args);
-							},
+							act: receipts.run(act),
 							field: async (args) => field(args),
 							upload: receipts.run(upload),
 						};

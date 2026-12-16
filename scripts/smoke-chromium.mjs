@@ -274,20 +274,21 @@ try {
 	const log = () => nativeTab.$eval("#log", (p) => p.textContent);
 	const refs = Object.fromEntries((await page("page_snapshot", {})).elements.map((e) => [e.name, e.ref]));
 	const press = (at) => [{ kind: "move", x: at.x, y: at.y }, { kind: "down", x: at.x, y: at.y }, { kind: "up", x: at.x, y: at.y }];
-	const click = async (name) => call("input", { steps: press(await page("aim", { action: "click", ref: refs[name] })) });
+	const aim = async (args) => (await page("act", { ...args, native: true })).aimed;
+	const click = async (name) => call("input", { steps: press(await aim({ action: "click", ref: refs[name] })) });
 
-	const attached = await call("native");
+	const attached = await call("watch", { native: true });
 	await click("Trusted");
-	const typed = await page("aim", { action: "type", ref: refs.Field });
+	const typed = await aim({ action: "type", ref: refs.Field });
 	await call("input", { steps: [{ kind: "text", text: "otters" }, { kind: "key", key: "Enter" }] });
 	const readBack = await page("field", { ref: refs.Field, text: "otters" });
-	step("native click and typing reach the page as trusted input", attached.reason === undefined && typed.native && readBack.value === "otters"
+	step("native click and typing reach the page as trusted input", attached.reason === undefined && typed !== undefined && readBack.value === "otters"
 		&& await log() === "click:true input:true enter:true:otters ", await log());
 
 	const { frames } = await page("page_snapshot", {});
 	const framed = frames?.find((each) => each.url.includes("/native-frame"));
 	await call("input", { steps: press({ x: framed.x + 20, y: framed.y + framed.height / 2 }) });
-	const focusInFrame = await page("aim", { action: "type" });
+	const focusInFrame = await aim({ action: "type" });
 	await call("input", { steps: [{ kind: "key", key: "a", commands: ["selectAll"] }, { kind: "text", text: "4242" }] });
 	const card = await nativeTab.frames().find((each) => each.url().includes("/native-frame")).$eval("#card", (input) => input.value);
 	step("a frame from another site: the snapshot lists it, a native click focuses it, typing without a ref replaces its field", framed.url.startsWith("http://localhost") && focusInFrame.frame === true && card === "4242", `${JSON.stringify(framed)}; field “${card}”`);
@@ -304,7 +305,7 @@ try {
 	const failed = settled.requests?.find((r) => r.url.endsWith("/api/save"));
 	step("settle reports the request an action started", failed?.method === "POST" && failed.status === 500, JSON.stringify(settled.requests));
 
-	const drag = await page("aim", { action: "drag", ref: refs.Card, toRef: refs["Drop zone"] });
+	const drag = await aim({ action: "drag", ref: refs.Card, toRef: refs["Drop zone"] });
 	const moves = Array.from({ length: 8 }, (_, i) => ({ kind: "move", x: drag.x + (drag.toX - drag.x) * (i + 1) / 8, y: drag.y + (drag.toY - drag.y) * (i + 1) / 8 }));
 	await call("input", { steps: [{ kind: "move", x: drag.x, y: drag.y }, { kind: "down", x: drag.x, y: drag.y }, ...moves, { kind: "pause", ms: 100 }, { kind: "up", x: drag.toX, y: drag.toY }] });
 	const dropped = await until("the native drop", async () => (await log()).includes("drop:card") || undefined, 3_000).catch(() => false);

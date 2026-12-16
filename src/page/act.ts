@@ -1,7 +1,8 @@
-import type { AimArgs, Aimed, UploadArgs } from "../contracts/page.ts";
+import type { Acted, ActArgs, UploadArgs } from "../contracts/page.ts";
 import { LIMITS } from "../tools/page-limits.ts";
 import { type PageToolArgs as Args, WAIT } from "../tools/page-tools.ts";
 import { blobPart } from "../lib/bytes.ts";
+import { knownKey } from "../lib/keys.ts";
 import { clip, squash, take } from "./limits.ts";
 import { atPoint, CAPTIONED, deepMatching, element, focusedElement, foreignFrame, HIGHLIGHT_TAG, inputType, INTERACTIVE, isAnchor, isButton, isDisabled, isHtml, isInput, isSelect, isTextArea, lineOf, matching, nameOf, own, parentOf, peek, roleOf, tagOf, textOf, topRect, visible } from "./tree.ts";
 
@@ -91,10 +92,6 @@ export function actionReceipts() {
 				return result;
 			};
 		},
-		/** The baseline of an action the page does not perform itself: native input acts after this returns. */
-		begin(receiptId: string | undefined) {
-			if (receiptId) remember(receiptId, recordBefore());
-		},
 		settled({ receiptId, ref }: { receiptId: string; ref?: string }) {
 			const before = forget(receiptId);
 			return before ? settled(ref, before) : null;
@@ -166,68 +163,6 @@ function point(target: Element, kinds: readonly string[], press: Press = {}) {
 
 const HOVER = ["pointerover", "pointerenter", "mouseover", "mouseenter", "pointermove", "mousemove"];
 
-export function hover({ ref }: Args<"page_hover">) {
-	const target = element(ref);
-	target.scrollIntoView({ block: "center", inline: "nearest" });
-	point(target, HOVER);
-	flash(topRect(target));
-	return { ok: true, detail: `Hovering ${label(target)}.` };
-}
-
-export function click({ ref: name, x, y, button = "left", count = 1, modifiers = [] }: Args<"page_click">) {
-	if (name !== undefined && (x !== undefined || y !== undefined)) throw new Error("Pass either ref or x and y, not both.");
-	if (name === undefined && (x === undefined || y === undefined)) throw new Error("Pass a ref, or x and y together.");
-	let target: Element;
-	let at: { x: number; y: number } | undefined;
-	if (name !== undefined) {
-		target = element(name);
-		target.scrollIntoView({ block: "center", inline: "nearest" });
-	} else {
-		if (x! < 0 || y! < 0 || x! >= innerWidth || y! >= innerHeight) {
-			throw new Error(`The point (${x}, ${y}) is outside the ${innerWidth}×${innerHeight} viewport.`);
-		}
-		const found = atPoint(x!, y!);
-		if (!found) throw new Error(`Nothing is at (${x}, ${y}).`);
-		target = found.element;
-		at = { x: found.x, y: found.y };
-	}
-	if (isDisabled(target)) throw new Error(`${label(target)} is disabled.`);
-	const press: Press = { at, modifiers };
-	const marker = () => flash(name === undefined ? { x: x!, y: y!, width: 0, height: 0 } : topRect(target), name === undefined);
-	if (button === "right" || button === "middle") {
-		const right = button === "right";
-		if (right) point(target, HOVER, press);
-		point(target, ["pointerdown", "mousedown"], { ...press, button: right ? 2 : 1, buttons: right ? 2 : 4 });
-		point(target, ["pointerup", "mouseup"], { ...press, button: right ? 2 : 1 });
-		point(target, [right ? "contextmenu" : "auxclick"], { ...press, button: right ? 2 : 1 });
-		marker();
-		return { ok: true, detail: `${right ? "Right-clicked" : "Middle-clicked"} ${label(target)}.` };
-	}
-	// Widgets that open on press (menus, comboboxes) listen for these, not for `click`.
-	point(target, HOVER, press);
-	let coveredBy: Element | null = null;
-	for (let tap = 1; tap <= count; tap++) {
-		const up = { ...press, button: 0, detail: tap };
-		if (point(target, ["pointerdown", "mousedown"], { ...up, buttons: 1 }) && isHtml(target)) target.focus({ preventScroll: true });
-		point(target, ["pointerup", "mouseup"], up);
-		if (tap > 1) {
-			point(target, ["click"], up);
-			if (tap === 2) point(target, ["dblclick"], up);
-			continue;
-		}
-		const spot = at ?? center(target);
-		const scope = target.getRootNode() as Document | ShadowRoot;
-		const top = typeof scope.elementFromPoint === "function" ? scope.elementFromPoint(spot.x, spot.y) : document.elementFromPoint(spot.x, spot.y);
-		coveredBy = top !== null && top !== target && !target.contains(top) && !top.contains(target) ? top : null;
-		// The activation itself: follows links, toggles checkboxes and submits forms as a user's click does.
-		if (isHtml(target)) target.click();
-		else target.dispatchEvent(new (own(target).MouseEvent)("click", { bubbles: true, cancelable: true, composed: true }));
-	}
-	marker();
-	const clicked = count === 1 ? `Clicked ${label(target)}.` : `Clicked ${label(target)} ${count} times.`;
-	return { ok: true, detail: `${clicked}${coveredBy ? ` A ${tagOf(coveredBy)} element covers it: if nothing changed, deal with that one first.` : ""}` };
-}
-
 function key(target: Element, name: string, modifiers: readonly string[] = []) {
 	const win = own(target);
 	const init = {
@@ -251,17 +186,6 @@ function activate(target: Element, name: string) {
 	if (button || (toggle && name === " ")) {
 		if (isHtml(target)) target.click();
 	} else if (name === "Enter" && isInput(target)) target.form?.requestSubmit();
-}
-
-export function press({ key: name, ref, modifiers = [] }: Args<"page_press">) {
-	const target = ref !== undefined ? element(ref) : document.activeElement ?? document.body;
-	if (ref !== undefined) {
-		if (isHtml(target)) target.focus({ preventScroll: true });
-		flash(topRect(target));
-	}
-	const pressed = name === "Space" ? " " : name;
-	if (key(target, pressed, modifiers) && !modifiers.length) activate(target, pressed);
-	return { ok: true, detail: `Pressed ${[...modifiers, name].join("+")} on ${label(target)}.` };
 }
 
 const UNTYPABLE = new Set(["checkbox", "radio", "file", "submit", "button", "reset", "image", "range", "color", "hidden"]);
@@ -302,67 +226,10 @@ function fieldFor(target: Element): Element {
 function typingTarget(ref: string | undefined): HTMLElement {
 	if (ref !== undefined) return fieldFor(element(ref)) as HTMLElement;
 	const focused = focusedElement();
-	if (focused && foreignFrame(focused)) {
-		throw new Error("The keyboard focus is inside another site's frame: only native input types there (Chromium, with native input on).");
-	}
 	if (!focused || !(isInput(focused) || isTextArea(focused) || (isHtml(focused) && focused.isContentEditable))) {
 		throw new Error("No text field has the keyboard focus: click the field first, or pass its ref.");
 	}
 	return focused as HTMLElement;
-}
-
-export function type({ ref, text, submit }: Args<"page_type">) {
-	const target = typingTarget(ref);
-	if (isDisabled(target) || (target as HTMLInputElement).readOnly) throw new Error(`${label(target)} is read-only.`);
-	target.scrollIntoView({ block: "center", inline: "nearest" });
-	target.focus({ preventScroll: true });
-	const win = own(target);
-	if (isInput(target) || isTextArea(target)) {
-		// The native setter, so frameworks that track the value see the change.
-		const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(target), "value")?.set;
-		setter?.call(target, text);
-		target.dispatchEvent(new win.InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
-		target.dispatchEvent(new win.Event("change", { bubbles: true }));
-	} else if (target.isContentEditable) {
-		// Through the editing command: rich-text editors keep their own model and ignore a replaced `textContent`.
-		win.getSelection()?.selectAllChildren(target);
-		if (!target.ownerDocument.execCommand("insertText", false, text)) {
-			target.textContent = text;
-			target.dispatchEvent(new win.InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
-		}
-	}
-	flash(topRect(target));
-	// Read back before the Enter: a form that clears the field on submit must not read as a rejection.
-	// A password field reports nothing: what was typed into it must not reach the model.
-	const back = isInput(target) && target.type === "password" ? undefined : readback(fieldValue(target), text);
-	if (submit && key(target, "Enter")) activate(target, "Enter");
-	return {
-		ok: true,
-		detail: `Typed into ${label(target)}.${back?.note ? ` ${back.note}` : ""}`,
-		...(back === undefined ? {} : { value: back.value }),
-	};
-}
-
-export function select({ ref, option }: Args<"page_select">) {
-	const target = element(ref);
-	if (!isSelect(target)) throw new Error(`${label(target)} is not a <select>: open it with page_click and click the option.`);
-	if (isDisabled(target)) throw new Error(`${label(target)} is disabled.`);
-	const options = [...target.options].filter((each) => !each.disabled);
-	const wanted = squash(option);
-	const found = options.find((each) => each.value === option) ?? options.find((each) => squash(each.text) === wanted)
-		?? options.find((each) => squash(each.text).toLowerCase() === wanted.toLowerCase());
-	if (!found) {
-		const [shown, more] = take(options.map((each) => squash(each.text)), 30);
-		throw new Error(`${label(target)} has no option "${option}". Options: ${shown.join(" | ")}${more ? " | …" : ""}`);
-	}
-	target.focus({ preventScroll: true });
-	found.selected = true;
-	const win = own(target);
-	target.dispatchEvent(new win.Event("input", { bubbles: true }));
-	target.dispatchEvent(new win.Event("change", { bubbles: true }));
-	flash(topRect(target));
-	const back = readback(fieldValue(target), found.text);
-	return { ok: true, detail: `Selected "${squash(found.text)}" in ${label(target)}.${back.note ? ` ${back.note}` : ""}`, value: back.value };
 }
 
 /** The file input a ref names: itself, a label's control, or the first it contains (components and frames included). */
@@ -432,9 +299,9 @@ export async function wait({ selector, text, gone = false, timeoutMs = WAIT.defa
 	}
 }
 
-// ── Native input ────────────────────────────────────────────────────────────────────────────────────────────────────
-// The Engine presses with the browser's own input (the debugger); the page only readies the action: it finds the
-// point, scrolls, focuses, and says when page events must act instead.
+// ── Actions ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+// Each action finds, checks and readies its target once. With `native`, the Engine then presses with the browser's own
+// input (the debugger) at the point the page gives; otherwise, or where that input cannot reach, page events act here.
 
 const INSTANT_CENTER: ScrollIntoViewOptions = { block: "center", inline: "nearest", behavior: "instant" };
 
@@ -472,11 +339,12 @@ function pressPoint(target: Element): { x: number; y: number } | undefined {
 	return undefined;
 }
 
-function elementAt(x: number, y: number): Element {
+/** The element at a top-viewport point, with the point in its own document's coordinates. */
+function hitAt(x: number, y: number): { element: Element; x: number; y: number } {
 	if (!inViewport({ x, y })) throw new Error(`The point (${x}, ${y}) is outside the ${innerWidth}×${innerHeight} viewport.`);
 	const found = atPoint(x, y);
 	if (!found) throw new Error(`Nothing is at (${x}, ${y}).`);
-	return found.element;
+	return found;
 }
 
 /** A trusted right press opens the browser's own menu unless the page draws one; nothing here could close it again. */
@@ -489,66 +357,149 @@ function guardContextMenu(target: Element) {
 	}
 }
 
-function aimClick({ ref: name, x, y, button = "left", count = 1 }: AimArgs): Aimed {
-	if (name !== undefined && (x !== undefined || y !== undefined)) throw new Error("Pass either ref or x and y, not both.");
-	if (name === undefined && (x === undefined || y === undefined)) throw new Error("Pass a ref, or x and y together.");
-	let target: Element;
-	let at: { x: number; y: number } | undefined;
-	if (name !== undefined) {
-		target = element(name);
-		if (nativeWidget(target)) return { native: false };
-		target.scrollIntoView(INSTANT_CENTER);
-		if (isDisabled(target)) throw new Error(`${label(target)} is disabled.`);
-		at = pressPoint(target);
-		// Covered everywhere: page events reach it, and their result names what covers it.
-		if (!at) return { native: false };
-	} else {
-		target = elementAt(x!, y!);
-		if (isDisabled(target)) throw new Error(`${label(target)} is disabled.`);
-		if (nativeWidget(target)) return { native: false };
-		at = { x: x!, y: y! };
+const done = (detail: string, extra: { value?: string } = {}): Acted => ({ done: { ok: true, detail, ...extra } });
+
+/** A pointer's press with page events; returns a note when something else is on top of the target. */
+function clickWithEvents(target: Element, at: { x: number; y: number } | undefined, button: string, count: number, modifiers: readonly string[]): string {
+	const press: Press = { at, modifiers };
+	if (button === "right" || button === "middle") {
+		const right = button === "right";
+		if (right) point(target, HOVER, press);
+		point(target, ["pointerdown", "mousedown"], { ...press, button: right ? 2 : 1, buttons: right ? 2 : 4 });
+		point(target, ["pointerup", "mouseup"], { ...press, button: right ? 2 : 1 });
+		point(target, [right ? "contextmenu" : "auxclick"], { ...press, button: right ? 2 : 1 });
+		return "";
 	}
-	if (button === "right") guardContextMenu(target);
-	flash(name === undefined ? { ...at, width: 0, height: 0 } : topRect(target), name === undefined);
-	const verb = button === "right" ? "Right-clicked" : button === "middle" ? "Middle-clicked" : "Clicked";
-	const times = button === "left" && count > 1 ? ` ${count} times` : "";
-	return { native: true, ...at, detail: `${verb} ${label(target)}${times}.` };
+	// Widgets that open on press (menus, comboboxes) listen for these, not for `click`.
+	point(target, HOVER, press);
+	let coveredBy: Element | null = null;
+	for (let tap = 1; tap <= count; tap++) {
+		const up = { ...press, button: 0, detail: tap };
+		if (point(target, ["pointerdown", "mousedown"], { ...up, buttons: 1 }) && isHtml(target)) target.focus({ preventScroll: true });
+		point(target, ["pointerup", "mouseup"], up);
+		if (tap > 1) {
+			point(target, ["click"], up);
+			if (tap === 2) point(target, ["dblclick"], up);
+			continue;
+		}
+		const spot = at ?? center(target);
+		const scope = target.getRootNode() as Document | ShadowRoot;
+		const top = typeof scope.elementFromPoint === "function" ? scope.elementFromPoint(spot.x, spot.y) : document.elementFromPoint(spot.x, spot.y);
+		coveredBy = top !== null && top !== target && !target.contains(top) && !top.contains(target) ? top : null;
+		// The activation itself: follows links, toggles checkboxes and submits forms as a user's click does.
+		if (isHtml(target)) target.click();
+		else target.dispatchEvent(new (own(target).MouseEvent)("click", { bubbles: true, cancelable: true, composed: true }));
+	}
+	return coveredBy ? ` A ${tagOf(coveredBy)} element covers it: if nothing changed, deal with that one first.` : "";
 }
 
-function aimHover({ ref }: AimArgs): Aimed {
+function actClick({ ref: name, x, y, button = "left", count = 1, modifiers = [], native }: ActArgs): Acted {
+	if (name !== undefined && (x !== undefined || y !== undefined)) throw new Error("Pass either ref or x and y, not both.");
+	if (name === undefined && (x === undefined || y === undefined)) throw new Error("Pass a ref, or x and y together.");
+	const hit = name === undefined ? hitAt(x!, y!) : undefined;
+	const target = hit?.element ?? element(name!);
+	if (name !== undefined) target.scrollIntoView(INSTANT_CENTER);
+	if (isDisabled(target)) throw new Error(`${label(target)} is disabled.`);
+	flash(name === undefined ? { x: x!, y: y!, width: 0, height: 0 } : topRect(target), name === undefined);
+	const verb = button === "right" ? "Right-clicked" : button === "middle" ? "Middle-clicked" : "Clicked";
+	const detail = `${verb} ${label(target)}${button === "left" && count > 1 ? ` ${count} times` : ""}.`;
+	// A target covered everywhere gets page events, whose result names what covers it.
+	const at = native && !nativeWidget(target) ? (name === undefined ? { x: x!, y: y! } : pressPoint(target)) : undefined;
+	if (at) {
+		if (button === "right") guardContextMenu(target);
+		return { aimed: { ...at, detail } };
+	}
+	return done(detail + clickWithEvents(target, hit && { x: hit.x, y: hit.y }, button, count, modifiers));
+}
+
+function actHover({ ref, native }: ActArgs): Acted {
 	const target = element(ref ?? "");
 	target.scrollIntoView(INSTANT_CENTER);
 	flash(topRect(target));
-	return { native: true, ...(pressPoint(target) ?? middleOf(target)), detail: `Hovering ${label(target)}.` };
+	const detail = `Hovering ${label(target)}.`;
+	if (native) return { aimed: { ...(pressPoint(target) ?? middleOf(target)), detail } };
+	point(target, HOVER);
+	return done(detail);
 }
 
-function aimType({ ref }: AimArgs): Aimed {
+function actType({ ref, text = "", submit, native }: ActArgs): Acted {
 	const focused = ref === undefined ? focusedElement() : null;
-	if (focused && foreignFrame(focused)) return { native: true, frame: true, detail: "Typed into the focused field of a frame from another site." };
+	if (focused && foreignFrame(focused)) {
+		if (!native) throw new Error("The keyboard focus is inside another site's frame: only native input types there (Chromium, with native input on).");
+		return { aimed: { frame: true, detail: "Typed into the focused field of a frame from another site." } };
+	}
 	const target = typingTarget(ref);
 	if (isDisabled(target) || (target as HTMLInputElement).readOnly) throw new Error(`${label(target)} is read-only.`);
-	if (nativeWidget(target)) return { native: false };
 	target.scrollIntoView(INSTANT_CENTER);
 	target.focus({ preventScroll: true });
-	// Typing replaces the selection: all of the field's content.
-	if (isInput(target) || isTextArea(target)) target.select();
-	else own(target).getSelection()?.selectAllChildren(target);
 	flash(topRect(target));
-	return { native: true, detail: `Typed into ${label(target)}.`, ...(isInput(target) && target.type === "password" ? { secret: true } : {}) };
+	const detail = `Typed into ${label(target)}.`;
+	// A password field reports nothing: what was typed into it must not reach the model.
+	const secret = isInput(target) && target.type === "password";
+	if (native && !nativeWidget(target)) {
+		// Typing replaces the selection: all of the field's content.
+		if (isInput(target) || isTextArea(target)) target.select();
+		else own(target).getSelection()?.selectAllChildren(target);
+		return { aimed: { detail, ...(secret ? { secret: true } : {}) } };
+	}
+	const win = own(target);
+	if (isInput(target) || isTextArea(target)) {
+		// The native setter, so frameworks that track the value see the change.
+		const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(target), "value")?.set;
+		setter?.call(target, text);
+		target.dispatchEvent(new win.InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+		target.dispatchEvent(new win.Event("change", { bubbles: true }));
+	} else if (target.isContentEditable) {
+		// Through the editing command: rich-text editors keep their own model and ignore a replaced `textContent`.
+		win.getSelection()?.selectAllChildren(target);
+		if (!target.ownerDocument.execCommand("insertText", false, text)) {
+			target.textContent = text;
+			target.dispatchEvent(new win.InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+		}
+	}
+	// Read back before the Enter: a form that clears the field on submit must not read as a rejection.
+	const back = secret ? undefined : readback(fieldValue(target), text);
+	if (submit && key(target, "Enter")) activate(target, "Enter");
+	return done(`${detail}${back?.note ? ` ${back.note}` : ""}`, back === undefined ? {} : { value: back.value });
 }
 
-function aimPress({ ref, key: name = "", modifiers = [] }: AimArgs): Aimed {
+function actPress({ key: name = "", ref, modifiers = [], native }: ActArgs): Acted {
 	const target = ref !== undefined ? element(ref) : document.activeElement ?? document.body;
-	if (nativeWidget(target)) return { native: false };
 	if (ref !== undefined) {
 		if (isHtml(target)) target.focus({ preventScroll: true });
 		flash(topRect(target));
 	}
-	return { native: true, detail: `Pressed ${[...modifiers, name].join("+")} on ${label(target)}.` };
+	const detail = `Pressed ${[...modifiers, name].join("+")} on ${label(target)}.`;
+	if (native && knownKey(name) && !nativeWidget(target)) return { aimed: { detail } };
+	const pressed = name === "Space" ? " " : name;
+	if (key(target, pressed, modifiers) && !modifiers.length) activate(target, pressed);
+	return done(detail);
+}
+
+function actSelect({ ref, option = "" }: ActArgs): Acted {
+	const target = element(ref ?? "");
+	if (!isSelect(target)) throw new Error(`${label(target)} is not a <select>: open it with page_click and click the option.`);
+	if (isDisabled(target)) throw new Error(`${label(target)} is disabled.`);
+	const options = [...target.options].filter((each) => !each.disabled);
+	const wanted = squash(option);
+	const found = options.find((each) => each.value === option) ?? options.find((each) => squash(each.text) === wanted)
+		?? options.find((each) => squash(each.text).toLowerCase() === wanted.toLowerCase());
+	if (!found) {
+		const [shown, more] = take(options.map((each) => squash(each.text)), 30);
+		throw new Error(`${label(target)} has no option "${option}". Options: ${shown.join(" | ")}${more ? " | …" : ""}`);
+	}
+	target.focus({ preventScroll: true });
+	found.selected = true;
+	const win = own(target);
+	target.dispatchEvent(new win.Event("input", { bubbles: true }));
+	target.dispatchEvent(new win.Event("change", { bubbles: true }));
+	flash(topRect(target));
+	const back = readback(fieldValue(target), found.text);
+	return done(`Selected "${squash(found.text)}" in ${label(target)}.${back.note ? ` ${back.note}` : ""}`, { value: back.value });
 }
 
 /** A drag's two ends, both on screen: the source scrolled to the middle, the target into view as near as it goes. */
-function dragEnds({ ref, x, y, toRef, toX, toY }: { ref?: string; x?: number; y?: number; toRef?: string; toX?: number; toY?: number }) {
+function dragEnds({ ref, x, y, toRef, toX, toY }: ActArgs) {
 	const byRef = (name?: string, px?: number, py?: number) => name !== undefined && px === undefined && py === undefined;
 	const byPoint = (name?: string, px?: number, py?: number) => name === undefined && px !== undefined && py !== undefined;
 	if (!(byRef(ref, x, y) || byPoint(ref, x, y)) || !(byRef(toRef, toX, toY) || byPoint(toRef, toX, toY))) {
@@ -563,40 +514,16 @@ function dragEnds({ ref, x, y, toRef, toX, toY }: { ref?: string; x?: number; y?
 	if (!inViewport(from) || !inViewport(to)) {
 		throw new Error("Both ends of the drag must be on screen together: scroll so they are, or drag in steps.");
 	}
-	return { source: named ?? elementAt(from.x, from.y), target: goal ?? elementAt(to.x, to.y), from, to };
+	return { source: named ?? hitAt(from.x, from.y).element, target: goal ?? hitAt(to.x, to.y).element, from, to };
 }
 
-function aimDrag(args: AimArgs): Aimed {
-	const { source, target, from, to } = dragEnds(args);
-	flash(topRect(source));
-	flash(topRect(target));
-	return { native: true, ...from, toX: to.x, toY: to.y, detail: `Dragged ${label(source)} to ${label(target)}.` };
-}
-
-export function aim(args: AimArgs): Aimed {
-	switch (args.action) {
-		case "click": return aimClick(args);
-		case "hover": return aimHover(args);
-		case "type": return aimType(args);
-		case "press": return aimPress(args);
-		case "drag": return aimDrag(args);
-	}
-}
-
-/** What a native page_type left in the field; a password field reports nothing. */
-export function field({ ref, text }: { ref: string; text: string }): { value?: string; note?: string } {
-	const target = fieldFor(element(ref));
-	return isInput(target) && target.type === "password" ? {} : readback(fieldValue(target), text);
-}
-
-/** page_drag with page events: pointer events around the HTML drag and drop events, as a drag library listens for. */
-export function drag(args: Args<"page_drag">) {
-	const { source, target, from, to } = dragEnds(args);
+/** A drag with page events: pointer events around the HTML drag and drop events, as a drag library listens for. Whether the target took the drop. */
+function dragWithEvents(source: Element, target: Element, from: { x: number; y: number }, to: { x: number; y: number }): boolean {
 	// Each element's own document coordinates: frames offset them from the top viewport.
-	const local = (each: Element, point: { x: number; y: number }) => {
+	const local = (each: Element, spot: { x: number; y: number }) => {
 		const top = topRect(each);
 		const box = each.getBoundingClientRect();
-		return { x: point.x - top.x + box.left, y: point.y - top.y + box.top };
+		return { x: spot.x - top.x + box.left, y: spot.y - top.y + box.top };
 	};
 	const at = local(source, from);
 	const dropAt = local(target, to);
@@ -619,6 +546,31 @@ export function drag(args: Args<"page_drag">) {
 		fire(draggable!, "dragend", at);
 	}
 	point(target, ["pointerup", "mouseup"], { at: dropAt });
+	return !started || accepted;
+}
+
+function actDrag(args: ActArgs): Acted {
+	const { source, target, from, to } = dragEnds(args);
+	flash(topRect(source));
 	flash(topRect(target));
-	return { ok: true, detail: `Dragged ${label(source)} to ${label(target)}.${started && !accepted ? " The target did not take the drop." : ""}` };
+	const detail = `Dragged ${label(source)} to ${label(target)}.`;
+	if (args.native) return { aimed: { ...from, toX: to.x, toY: to.y, detail } };
+	return done(`${detail}${dragWithEvents(source, target, from, to) ? "" : " The target did not take the drop."}`);
+}
+
+export function act(args: ActArgs): Acted {
+	switch (args.action) {
+		case "click": return actClick(args);
+		case "hover": return actHover(args);
+		case "type": return actType(args);
+		case "press": return actPress(args);
+		case "drag": return actDrag(args);
+		case "select": return actSelect(args);
+	}
+}
+
+/** What a native page_type left in the field; a password field reports nothing. */
+export function field({ ref, text }: { ref: string; text: string }): { value?: string; note?: string } {
+	const target = fieldFor(element(ref));
+	return isInput(target) && target.type === "password" ? {} : readback(fieldValue(target), text);
 }

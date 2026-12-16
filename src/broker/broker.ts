@@ -409,12 +409,12 @@ export async function startBroker(context: Context): Promise<Host<Principal>> {
 								await armWake(wake);
 								return null;
 							},
-							// The debugger sees what webRequest misses — a request a service worker answers — so it counts where attached.
-							watch: async ({ tabId }) => {
+							watch: async ({ tabId, native: wanted }) => {
+								const { reason } = wanted ? await native.native(tabId) : {};
+								// The debugger sees what webRequest misses — a request a service worker answers — so it counts where attached.
 								const cursor = native.attached(tabId) ? native.cursor(tabId) : requests.watch(tabId);
-								return cursor === undefined ? {} : { cursor };
+								return { ...(cursor === undefined ? {} : { cursor }), ...(reason === undefined ? {} : { reason }) };
 							},
-							native: ({ tabId }) => native.native(tabId),
 							input: ({ tabId, steps }) => native.input(tabId, steps),
 							dialog: ({ tabId, waitMs }, ctx) => native.dialog(tabId, waitMs, ctx.abortSignal),
 							answerDialog: async ({ tabId, accept, text }) => {
