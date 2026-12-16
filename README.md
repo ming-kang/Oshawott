@@ -7,7 +7,7 @@
 水水獭（Oshawott）是基于 [Pi Durable](https://github.com/earendil-works/pi) 的浏览器 Agent 扩展，支持 Chromium 和 Firefox。
 
 - **持续运行**：保存对话、工具调用和任务进度，浏览器重启后继续执行
-- **网页操作**：读取页面、提取内容、操作元素和管理标签页，可为修改页面的操作开启确认
+- **网页操作**：读取页面、批量提取内容、操作元素和管理标签页；结果会说明页面的变化、操作引发的请求和脚本错误，可为修改页面的操作开启确认
 - **文件与 Code Mode**：每个对话都有独立的持久文件区，可以运行 JavaScript 处理文件和发起网络请求
 - **多种模型**：支持 API Key、账号登录和自定义 OpenAI / Anthropic 兼容端点
 - **侧边栏界面**：流式 Markdown、浅色 / 深色主题和中英文界面
@@ -15,6 +15,10 @@
 | 空状态 | 对话 | 对话（深色） | 设置（深色） | 文件 |
 |---|---|---|---|---|
 | ![空状态](docs/screenshots/empty-light.png) | ![对话](docs/screenshots/chat-top-light.png) | ![对话（深色）](docs/screenshots/chat-top-dark.png) | ![设置（深色）](docs/screenshots/settings-dark.png) | ![文件](docs/screenshots/files-light.png) |
+
+## 原生输入（Chromium）
+
+Chromium 上，Oshawott 默认通过浏览器的调试接口发送真实的点击、按键和拖拽，能打开悬停菜单、应答网页的 `confirm` 和离开提示，也能在其他网站嵌入的 frame 里输入。Agent 工作期间浏览器会显示“已开始调试此浏览器”的提示条，任务结束后自动断开；在提示条上点“取消”后，本次浏览器会话改用网页事件操作，也可以在设置的“安全”中关闭“使用浏览器原生输入”。Firefox 没有这一接口，始终使用网页事件。
 
 ## 快速开始
 
