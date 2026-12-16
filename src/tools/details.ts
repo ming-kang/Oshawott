@@ -9,6 +9,7 @@ export type ToolDetails =
 	| ({ kind: "page_snapshot"; elementCount: number; firstButtonRef?: string } & Pick<Static<typeof SnapshotResult>, "url" | "title" | "text" | "elements">)
 	| ({ kind: "page_inspect"; previewTruncated?: true } & Static<typeof InspectResult>)
 	| ({ kind: "page_wait" } & Pick<Static<typeof Done>, "ok" | "detail">)
+	| { kind: "page_extract"; url: string; matched: number; count: number; truncated?: true }
 	| { kind: "page_action"; element: { role: string; name: string } }
 	| { kind: "page_screenshot"; screenshot: { width: number; height: number }; savedTo?: string }
 	| { kind: "page_dialog"; dialog: Dialog; accept: boolean }

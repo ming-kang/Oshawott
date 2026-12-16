@@ -501,6 +501,21 @@ const VIEWS: Record<string, ToolView> = {
 	}, {
 		rows: (args, element) => [element, [t("tool.kv.files"), Array.isArray(args.paths) ? args.paths.join(", ") : undefined]],
 	}),
+	page_extract: {
+		icon: "list", label: () => t("tool.extract"),
+		argsMeta: (args) => String(args.selector ?? ""),
+		resultMeta: (_details, argsMeta, result) => {
+			const data = result && !result.isError ? readToolDetails(result.details, "page_extract") : undefined;
+			return data ? [argsMeta, t("tool.extracted", data.count, data.matched)].filter(Boolean).join(" · ") : undefined;
+		},
+		body: kvBody((args, result) => {
+			const data = result && !result.isError ? readToolDetails(result.details, "page_extract") : undefined;
+			return [
+				[t("tool.kv.target"), String(args.selector ?? "") || undefined, true],
+				[t("tool.kv.url"), data?.url, true],
+			];
+		}),
+	},
 	page_wait: {
 		icon: "refresh", label: () => t("tool.wait"),
 		argsMeta: (args) => String(args.selector ?? args.text ?? (args.timeoutMs ? `${args.timeoutMs} ms` : "")),

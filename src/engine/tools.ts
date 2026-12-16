@@ -147,6 +147,7 @@ const pageActions: { [N in keyof Results]: PageActionRow<Results[N]> } = {
 	page_extract: {
 		describe: noElement,
 		render: ({ items, matched, truncated, url }) => `Extracted ${items.length} of ${matched} items from ${url}${truncated ? " (truncated)" : ""}.`,
+		details: ({ items, matched, truncated, url }) => ({ kind: "page_extract", url, matched, count: items.length, ...(truncated ? { truncated: true } : {}) }),
 	},
 	page_click: { ...receipts, describe: refOrPoint, native: () => "click" },
 	page_type: { ...receipts, quote: (args) => `: “${String(args.text ?? "").slice(0, 80)}”`, native: () => "type" },
