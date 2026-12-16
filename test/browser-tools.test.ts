@@ -39,6 +39,7 @@ async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>
 	const page = (tabId: number) => servePage(tabId, {
 		page_snapshot: async () => ({ url: "https://example.com/", title: "Example", text: "", truncated: false, textOffset: 0, totalChars: 0, elements: [], elementsTruncated: false }),
 		page_inspect: async () => ({ url: "https://example.com/", matched: 0, truncated: false, elements: [] }),
+		page_extract: async () => ({ url: "https://example.com/", matched: 0, truncated: false, items: [] }),
 		page_click: async () => {
 			clicks.push(tabId);
 			return { ok: true };

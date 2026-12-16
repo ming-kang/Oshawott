@@ -20,4 +20,10 @@ export const LIMITS = {
 	lists: 10,
 	items: 100,
 	item: 200,
+	extractItems: 100,
+	extractItemsMax: 1_000,
+	extractFields: 20,
+	extractValue: 1_000,
+	/** All of an extraction's values together: past this, items stop. */
+	extractChars: 200_000,
 } as const;

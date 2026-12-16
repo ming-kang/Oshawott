@@ -55,6 +55,7 @@ export type Aimed = Static<typeof Aimed>;
 const methods = {
 	page_snapshot: method(obj(t.page_snapshot.args), t.page_snapshot.result),
 	page_inspect: method(obj(t.page_inspect.args), t.page_inspect.result),
+	page_extract: method(obj(t.page_extract.args), t.page_extract.result),
 	page_click: action(t.page_click),
 	page_type: action(t.page_type),
 	page_select: action(t.page_select),

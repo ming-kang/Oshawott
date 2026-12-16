@@ -97,6 +97,21 @@ export async function testPageTools(origin: string, call: PageCall): Promise<Ste
 		const reloadError = await rejection("page_click", { ref: beforeLoad });
 		step("a page load invalidates refs", reloadError.includes("earlier page load") && (await counter()).includes(">0<"), reloadError);
 
+		await visit("/extract");
+		const scope = (await page("page_inspect", { selector: "#results", include: ["box"] })).elements[0].ref;
+		const cards = await page("page_extract", { selector: ".card", ref: scope, fields: {
+			name: "h3", link: "a@href", price: ".price", image: "img@src", qty: "input@value", at: 'a[href*="@"]@href',
+		} });
+		const card = await page("page_inspect", { ref: cards.items[1]?.ref, include: ["attributes"] });
+		step("page_extract reads fields of visible items in scope, with usable refs", cards.matched === 2 && JSON.stringify(cards.items.map((each: { fields: object }) => each.fields)) === JSON.stringify([
+			{ name: "Otter plush", link: `${base}/item/1`, price: "$12", image: `${base}/img/1.png` },
+			{ name: "River stone", link: `${base}/item/2?by=a@b`, qty: "3", at: `${base}/item/2?by=a@b` },
+		]) && card.elements[0]?.tag === "li", JSON.stringify(cards.items));
+		const capped = await page("page_extract", { selector: ".card", limit: 1 });
+		const none = await page("page_extract", { selector: ".missing" });
+		step("page_extract without fields reads item text and caps the items", capped.matched === 3 && capped.items.length === 1 && capped.items[0].text === "Otter plush $12" && capped.truncated === true
+			&& none.matched === 0 && none.items.length === 0, JSON.stringify(capped.items));
+
 		await visit("/actions");
 		type Seen = { ref: string; role: string; name: string; value?: string; checked?: boolean; disabled?: boolean; expanded?: boolean; href?: string };
 		const see = async () => (await page("page_snapshot", {})).elements as Seen[];

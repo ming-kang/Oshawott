@@ -73,6 +73,17 @@ export const NESTED_FRAME = `<!doctype html><title>Inner frame</title>
 <button id="fb" onclick="document.getElementById('flog').textContent='frame-clicked'">Frame button</button>
 <p id="flog"></p>`;
 
+/** Extraction fixture: repeated cards, one hidden, one outside the scope, fields some cards lack. */
+export const EXTRACT_PAGE = `<!doctype html><title>Extract fixture</title>
+<ul id="results">
+<li class="card"><a href="/item/1"><h3>Otter plush</h3></a><span class="price">$12</span><img src="img/1.png" alt=""></li>
+<li class="card" style="display:none"><a href="/item/hidden"><h3>Hidden</h3></a></li>
+<li class="card"><a href="/item/2?by=a@b"><h3>River
+  stone</h3></a><input class="qty" value="1" aria-label="Quantity"></li>
+</ul>
+<section><div class="card"><h3>Elsewhere</h3></div></section>
+<script>document.querySelector(".qty").value = "3"</script>`;
+
 /** Native-input fixture: each control logs whether the event the browser gave it was trusted. */
 export const NATIVE_PAGE = `<!doctype html><title>Native fixture</title>
 <style>body{margin:20px}.zone{width:160px;height:60px;border:2px dashed #888;margin:8px;display:inline-block}</style>
@@ -142,6 +153,7 @@ export async function testSite({ page = TEST_PAGE, routes = {} } = {}) {
 		if (req.url === "/actions") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(ACTIONS_PAGE);
 		if (req.url === "/nested") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NESTED_PAGE);
 		if (req.url === "/nested-frame") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NESTED_FRAME);
+		if (req.url === "/extract") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(EXTRACT_PAGE);
 		if (req.url === "/native") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NATIVE_PAGE);
 		if (req.method === "POST" && req.url === "/api/save") return res.writeHead(500, { "content-type": "application/json" }).end("{}");
 		if (req.url?.startsWith("/inspect")) {

@@ -8,6 +8,8 @@ export interface PageToolSpec<A extends Properties = Properties, R extends Schem
 	readonly args: A;
 	readonly result: R;
 	readonly replay: "safe" | "unsafe";
+	/** Who may call the tool, as Durable's tool `callers`: by default the model and code mode scripts. */
+	readonly callers?: readonly ("model" | "tools")[];
 }
 
 function spec<const A extends Properties, R extends Schema>(tool: PageToolSpec<A, R>): PageToolSpec<A, R> {
@@ -81,6 +83,14 @@ export const InspectResult = obj({
 	matched: int(),
 	truncated: bool(),
 	elements: arr(Inspected),
+});
+
+export const ExtractResult = obj({
+	url: str(),
+	/** The visible items the selector matched; `truncated` when `items` stops short of them or a value was cut. */
+	matched: int(),
+	truncated: bool(),
+	items: arr(obj({ ref: str(), text: opt(str()), fields: opt(map(str())) })),
 });
 
 export const MODIFIERS = ["Alt", "Control", "Meta", "Shift"] as const;
@@ -170,6 +180,25 @@ export const pageTools = {
 		},
 		result: InspectResult,
 		replay: "safe",
+	}),
+	page_extract: spec({
+		description:
+			"Read repeated items — results, cards, rows, comments — as records, for scripts that collect them across " +
+			"pages. Each visible element matching `selector` (top document; within `ref`'s subtree when given) is one " +
+			"record with its own `ref` for the other page tools. `fields` names the values to read in each item: a " +
+			"CSS selector whose first match gives its text (`\"\"` is the item itself), and `selector@attribute` its " +
+			"attribute instead (`a@href`, `img@src` come back as absolute URLs, `input@value` as the current value). " +
+			"A field nothing matches is left out of that record. Without `fields`, each record has the item's text. " +
+			`\`limit\` caps the items (default ${LIMITS.extractItems}). No match is an empty list, not an error.`,
+		args: {
+			selector: str({ min: 1 }),
+			fields: opt(map(str({ max: 300 }))),
+			ref: opt(str()),
+			limit: opt(int({ min: 1, max: LIMITS.extractItemsMax })),
+		},
+		result: ExtractResult,
+		replay: "safe",
+		callers: ["tools"],
 	}),
 	page_click: spec({
 		description:

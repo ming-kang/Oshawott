@@ -143,6 +143,11 @@ const refOrPoint = ({ ref, x, y }: Target) => ref !== undefined ? { ref } : x !=
 const pageActions: { [N in keyof Results]: PageActionRow<Results[N]> } = {
 	page_snapshot: { describe: noElement, render: renderSnapshot, details: snapshotDetails },
 	page_inspect: { describe: noElement, render: renderInspect, details: inspectDetails },
+	// Scripts take the structured records; the text only says what came back.
+	page_extract: {
+		describe: noElement,
+		render: ({ items, matched, truncated, url }) => `Extracted ${items.length} of ${matched} items from ${url}${truncated ? " (truncated)" : ""}.`,
+	},
 	page_click: { ...receipts, describe: refOrPoint, native: () => "click" },
 	page_type: { ...receipts, quote: (args) => `: “${String(args.text ?? "").slice(0, 80)}”`, native: () => "type" },
 	page_select: { ...receipts, quote: (args) => `: ${String(args.option ?? "")}` },
@@ -491,6 +496,7 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 			parameters: obj({ ...spec.args, tabId: opt(int()) }),
 			structuredOutputSchema: spec.result,
 			replay: spec.replay,
+			...(spec.callers ? { callers: spec.callers } : {}),
 			...(spec.replay === "unsafe" ? { cancel: withdrawApproval } : {}),
 			execute: (args, api, context) => runPageAction(name, args as never, { unsafe: spec.replay === "unsafe" }, api, context),
 		});
@@ -791,6 +797,10 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 					"Use page_inspect for an element's HTML, attributes, styles or box, page_snapshot with `structure` for " +
 					"tables and lists or `textOffset` to continue a cut page text, and page_screenshot for an image of the " +
 					"viewport or a region (`saveTo` keeps it as a file). page_upload attaches files from this chat's files to a file input. " +
+					"Work that repeats — collecting items across pages, filling many fields, visiting many tabs — goes in one " +
+					"codemode script rather than call after call: there page and tab tools return structured values " +
+					"(`await tools.page_snapshot({})`), page_extract (scripts only) reads repeated items as records with refs, " +
+					"and only what the script returns reaches you. Actions in a script still ask the user where they would. " +
 					"Page tools act on the chat's target tab — the tab the user was on, or the one " +
 					"you last opened or activated — unless you pass tabId. Page tools also work on a file:// document already open in a tab, " +
 					"but tab_open, tab_navigate and fetch only take HTTP(S) URLs. " +

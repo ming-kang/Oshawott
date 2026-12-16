@@ -1,6 +1,6 @@
 import type { Static } from "../lib/chord.ts";
 import { LIMITS } from "../tools/page-limits.ts";
-import type { InspectResult, PageToolArgs as Args, SnapshotResult, Structure } from "../tools/page-tools.ts";
+import type { ExtractResult, InspectResult, PageToolArgs as Args, SnapshotResult, Structure } from "../tools/page-tools.ts";
 import { clip, cut, RAW_CELLS, RAW_ROWS, type RawRow, shapeGrid, squash, take, takeWhere } from "./limits.ts";
 import { atPoint, deep, deepMatching, element, frameDoc, INTERACTIVE, isTable, lineOf, matching, nameOf, observe, onscreen, own, parentOf, ref, roleOf, shadowOf, tagOf, textOf, topRect, visible } from "./tree.ts";
 
@@ -250,6 +250,73 @@ export function inspect(args: Args<"page_inspect">): Static<typeof InspectResult
 	const [shown, more] = take(found, args.maxElements ?? LIMITS.inspectElements);
 	const elements = shown.map((each) => inspectOne(each, include, args.styles ?? DEFAULT_STYLES, args.maxHtml ?? LIMITS.html));
 	return { url: clip(location.href, LIMITS.url)[0], matched: found.length, truncated: more || elements.some((each) => each.truncated), elements };
+}
+
+/** Attributes that hold a URL, read back resolved against the document. */
+const URL_ATTRIBUTES = new Set(["href", "src", "action", "formaction", "poster", "cite", "data"]);
+/** `selector@attribute`; an `@` inside the selector itself (`a[href^="mailto:a@b"]`) is not followed by a bare name. */
+const FIELD = /^(.*?)@([\w:-]+)$/s;
+
+/** One field of an extracted item: the text of the first match of its selector in the item, or an attribute of it. */
+function fieldOf(item: Element, field: string): string | undefined {
+	const [, selector = field, attribute] = FIELD.exec(field) ?? [];
+	let found: Element | null;
+	try {
+		found = selector.trim() ? item.querySelector(selector) : item;
+	} catch {
+		throw new Error(`Invalid CSS selector in a field: ${selector}`);
+	}
+	if (!found) return undefined;
+	if (attribute === undefined) return squash(textOf(found));
+	const name = attribute.toLowerCase();
+	if (name === "value" && "value" in found) return isPassword(found) ? undefined : String(found.value);
+	const raw = found.getAttribute(name);
+	if (raw === null || !URL_ATTRIBUTES.has(name)) return raw ?? undefined;
+	try {
+		return new URL(raw, found.baseURI).href;
+	} catch {
+		return raw;
+	}
+}
+
+export function extract({ selector, fields, ref: scope, limit }: Args<"page_extract">): Static<typeof ExtractResult> {
+	const named = fields === undefined ? undefined : Object.entries(fields);
+	if (named && named.length > LIMITS.extractFields) throw new Error(`Pass at most ${LIMITS.extractFields} fields.`);
+	const root = scope === undefined ? document : element(scope);
+	let found: Element[];
+	try {
+		found = [...root.querySelectorAll(selector)];
+	} catch {
+		throw new Error(`Invalid CSS selector: ${selector}`);
+	}
+	const shown = found.filter(visible);
+	const max = limit ?? LIMITS.extractItems;
+	let truncated = shown.length > max;
+	let budget = LIMITS.extractChars;
+	const bounded = (text: string) => {
+		const [value, clipped] = clip(text, LIMITS.extractValue);
+		truncated ||= clipped;
+		budget -= value.length;
+		return value;
+	};
+	const items: Static<typeof ExtractResult>["items"] = [];
+	for (const item of shown.slice(0, max)) {
+		if (budget <= 0) {
+			truncated = true;
+			break;
+		}
+		if (!named) {
+			items.push({ ref: ref(item), text: bounded(squash(textOf(item))) });
+			continue;
+		}
+		const values: Record<string, string> = {};
+		for (const [name, field] of named) {
+			const value = fieldOf(item, field);
+			if (value !== undefined) values[name] = bounded(value);
+		}
+		items.push({ ref: ref(item), fields: values });
+	}
+	return { url: clip(location.href, LIMITS.url)[0], matched: shown.length, truncated, items };
 }
 
 export function describe({ ref: name, x, y }: { ref?: string; x?: number; y?: number }) {

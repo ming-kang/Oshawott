@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT, createHost, defineFacet } from "../lib/chord.ts";
 import { type PortLink, portLink } from "../link/port-link.ts";
 import { ext } from "../platform/webext.ts";
 import { actionReceipts, aim, click, drag, field, hover, press, scroll, select, type, upload, wait } from "./act.ts";
-import { describe, inspect, snapshot, viewport } from "./read.ts";
+import { describe, extract, inspect, snapshot, viewport } from "./read.ts";
 
 declare global {
 	// Set by the Broker's first injection step, read here: a content script cannot learn its tab id by itself.
@@ -31,6 +31,7 @@ async function start(tabId: number) {
 						return {
 							page_snapshot: async (args) => snapshot(args),
 							page_inspect: async (args) => inspect(args),
+							page_extract: async (args) => extract(args),
 							page_click: receipts.run(click),
 							page_type: receipts.run(type),
 							page_select: receipts.run(select),
