@@ -186,10 +186,10 @@ export class Debuggers {
 	 * What the tab did since `cursor`: the XHR and fetch requests started since then, once settled — a dialog cuts
 	 * that short, as the frozen page finishes nothing — with alerts shown and a dialog left open.
 	 */
-	async observe(tabId: number, cursor: number): Promise<Observed> {
+	async observe(tabId: number, cursor: number, quietSince?: number): Promise<Observed> {
 		const state = this.#tabs.get(tabId);
 		if (!state) return {};
-		const listed = await state.settle(cursor, () => state.dialog !== undefined || this.#tabs.get(tabId) !== state);
+		const listed = await state.settle(cursor, () => state.dialog !== undefined || this.#tabs.get(tabId) !== state, quietSince);
 		const alerts = state.alerts.splice(0);
 		const fileChooser = state.fileChooser;
 		state.fileChooser = false;

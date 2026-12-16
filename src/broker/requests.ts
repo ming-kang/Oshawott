@@ -16,7 +16,8 @@ const WATCH_MS = 60_000;
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
-interface Tracked { seq: number; method: string; url: string; status?: number; error?: string; done: boolean }
+/** `at`: when it began, or ended once `done`. */
+interface Tracked { seq: number; method: string; url: string; status?: number; error?: string; done: boolean; at: number }
 
 export interface Listed {
 	requests?: Request[];
@@ -57,7 +58,7 @@ export class RequestLog {
 			known.url = url;
 			return;
 		}
-		this.#requests.set(id, { seq: ++this.seq, method, url, done: false });
+		this.#requests.set(id, { seq: ++this.seq, method, url, done: false, at: Date.now() });
 		this.#trim();
 		this.notify();
 	}
@@ -71,24 +72,28 @@ export class RequestLog {
 		const known = this.#requests.get(id);
 		if (!known) return;
 		known.done = true;
+		known.at = Date.now();
 		if (error !== undefined) known.error = error;
 		this.notify();
 	}
 
 	/**
-	 * The requests started since `cursor`, once they are done — and the network stayed quiet a moment — or a few
-	 * seconds passed, or `stopped()` holds.
+	 * The requests started since `cursor`, once they are done — and the network stayed quiet a moment, counted from
+	 * `quietSince` at the earliest — or a few seconds passed, or `stopped()` holds.
 	 */
-	async settle(cursor: number, stopped: () => boolean): Promise<Listed> {
+	async settle(cursor: number, stopped: () => boolean, quietSince = Date.now()): Promise<Listed> {
 		const deadline = Date.now() + SETTLE_MS;
 		while (Date.now() < deadline && !stopped()) {
 			if (this.#pendingSince(cursor)) {
 				await this.until(() => !this.#pendingSince(cursor) || stopped(), deadline - Date.now());
 				continue;
 			}
+			let last = quietSince;
+			for (const request of this.#requests.values()) if (request.seq > cursor) last = Math.max(last, request.at);
+			const quiet = last + QUIET_MS - Date.now();
+			if (quiet <= 0) break;
 			const seen = this.seq;
-			await this.until(() => this.seq !== seen || stopped(), Math.min(QUIET_MS, deadline - Date.now()));
-			if (this.seq === seen) break;
+			await this.until(() => this.seq !== seen || stopped(), Math.min(quiet, deadline - Date.now()));
 		}
 		const since = [...this.#requests.values()].filter((request) => request.seq > cursor);
 		const requests = since.slice(0, LISTED).map(({ method, url, status, error, done }): Request => ({
@@ -157,9 +162,9 @@ export class WebRequests {
 		return log.seq;
 	}
 
-	async observe(tabId: number, cursor: number): Promise<Listed> {
+	async observe(tabId: number, cursor: number, quietSince?: number): Promise<Listed> {
 		const log = this.#tabs.get(tabId)?.log;
-		return log ? log.settle(cursor, () => this.#tabs.get(tabId)?.log !== log) : {};
+		return log ? log.settle(cursor, () => this.#tabs.get(tabId)?.log !== log, quietSince) : {};
 	}
 
 	#forget(tabId: number) {

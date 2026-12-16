@@ -55,34 +55,40 @@ interface LoadWait {
 }
 
 /** Waits for the tab's load, then returns the tab, so the next tool reads the new page, not the old one. */
-async function waitForLoad(tabId: number, { trigger, loading = false, settleMs }: LoadWait = {}): Promise<Tab> {
+async function waitForLoad(tabId: number, wait: LoadWait = {}): Promise<Tab> {
+	await loadEnded(tabId, wait);
+	return tabOf(await ext.tabs.get(tabId));
+}
+
+/** Waits for the tab's load; false when a settle window passed without one. */
+async function loadEnded(tabId: number, { trigger, loading = false, settleMs }: LoadWait): Promise<boolean> {
 	const watching = settleMs !== undefined;
 	let listener: Parameters<typeof ext.tabs.onUpdated.addListener>[0] | undefined;
 	let removed: Parameters<typeof ext.tabs.onRemoved.addListener>[0] | undefined;
 	const timers: ReturnType<typeof setTimeout>[] = [];
 	try {
-		await new Promise<void>((resolve, reject) => {
+		return await new Promise<boolean>((resolve, reject) => {
 			let started = loading;
 			listener = (id, change) => {
 				if (id !== tabId) return;
 				if (change.status === "loading") started = true;
-				else if (change.status === "complete" && (started || watching)) resolve();
+				else if (change.status === "complete" && (started || watching)) resolve(true);
 			};
 			removed = (id) => {
 				if (id !== tabId) return;
-				if (watching) resolve();
+				if (watching) resolve(true);
 				else reject(new Error(`Tab ${tabId} was closed while loading.`));
 			};
 			ext.tabs.onUpdated.addListener(listener);
 			ext.tabs.onRemoved.addListener(removed);
-			timers.push(setTimeout(resolve, LOAD_TIMEOUT_MS));
-			if (watching) timers.push(setTimeout(() => { if (!started) resolve(); }, settleMs));
+			timers.push(setTimeout(() => resolve(true), LOAD_TIMEOUT_MS));
+			if (watching) timers.push(setTimeout(() => { if (!started) resolve(false); }, settleMs));
 			if (trigger) trigger().catch(reject);
 			else {
 				// Read after listening, so a load that finished (or began) before the listener was there is still seen.
 				ext.tabs.get(tabId).then((tab) => {
 					if (tab.status === "loading") started = true;
-					else if (tab.status === "complete" && started) resolve();
+					else if (tab.status === "complete" && started) resolve(true);
 				}, reject);
 			}
 		});
@@ -91,7 +97,6 @@ async function waitForLoad(tabId: number, { trigger, loading = false, settleMs }
 		if (listener) ext.tabs.onUpdated.removeListener(listener);
 		if (removed) ext.tabs.onRemoved.removeListener(removed);
 	}
-	return tabOf(await ext.tabs.get(tabId));
 }
 
 /** Puts the tab in `group` when it still exists, else in this extension's own group. Best-effort: returns undefined without. */
@@ -380,9 +385,13 @@ export async function startBroker(context: Context): Promise<Host<Principal>> {
 								return null;
 							},
 							settle: async ({ tabId, cursor }) => {
-								const tab = await waitForLoad(tabId, { settleMs: SETTLE_WINDOW_MS });
-								if (native.attached(tabId)) return { tab, ...await native.observe(tabId, cursor ?? native.cursor(tabId)!) };
-								return { tab, ...(cursor === undefined ? {} : await requests.observe(tabId, cursor)) };
+								const begun = Date.now();
+								const loaded = await loadEnded(tabId, { settleMs: SETTLE_WINDOW_MS });
+								const tab = tabOf(await ext.tabs.get(tabId));
+								// A window that passed without a load counts toward the requests' quiet; a loaded page's own requests start after it.
+								const quietSince = loaded ? Date.now() : begun;
+								if (native.attached(tabId)) return { tab, ...await native.observe(tabId, cursor ?? native.cursor(tabId)!, quietSince) };
+								return { tab, ...(cursor === undefined ? {} : await requests.observe(tabId, cursor, quietSince)) };
 							},
 							capture: async ({ tabId, native: wanted }) => ({ dataUrl: await captureTab(tabId, wanted === true) }),
 							session: async () => {
