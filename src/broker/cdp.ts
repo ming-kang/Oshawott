@@ -11,7 +11,7 @@ type DebuggerApi = NonNullable<typeof ext.debugger>;
 const PROTOCOL = "1.3";
 /** A safety net: without active work the Engine releases every tab at once; a lost release still lets go after this. */
 const IDLE_MS = 5 * 60_000;
-/** The bar a first attach opens resizes the page; measure after that layout lands. */
+/** The debugging bar the extension's first session opens resizes every page; measure after that layout lands. */
 const ATTACH_SETTLE_MS = 150;
 const COMMAND_TIMEOUT_MS = 10_000;
 const CAPTURE_TIMEOUT_MS = 5_000;
@@ -264,19 +264,25 @@ export class Debuggers {
 			await api.detach(target).catch(() => { throw error; });
 			await api.attach(target, PROTOCOL);
 		}
+		const barShown = this.#tabs.size > 0;
 		const state = new TabState();
 		this.#tabs.set(tabId, state);
 		try {
-			await this.#send(tabId, "Page.enable");
-			await this.#send(tabId, "Network.enable");
-			// A file chooser a trusted click opens would be a native window nothing here can close: report it instead.
-			await this.#send(tabId, "Page.setInterceptFileChooserDialog", { enabled: true }).catch(() => undefined);
+			// One session runs its commands in order: send them together.
+			await Promise.all([
+				this.#send(tabId, "Page.enable"),
+				// Receipts read a request's method, URL and status only. By default the browser would also keep every
+				// response body for this session and send each POST body along with its request.
+				this.#send(tabId, "Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0, maxPostDataSize: 1 }),
+				// A file chooser a trusted click opens would be a native window nothing here can close: report it instead.
+				this.#send(tabId, "Page.setInterceptFileChooserDialog", { enabled: true }).catch(() => undefined),
+			]);
 		} catch (error) {
 			this.#drop(tabId);
 			await api.detach(target).catch(() => undefined);
 			throw error;
 		}
-		await sleep(ATTACH_SETTLE_MS);
+		if (!barShown) await sleep(ATTACH_SETTLE_MS);
 		return state;
 	}
 
