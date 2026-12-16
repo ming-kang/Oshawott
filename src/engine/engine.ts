@@ -92,11 +92,16 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 			clearTimeout(wakeTimer);
 			wakeTimer = undefined;
 		}
-		if (wake.at !== undefined)
+		// A timer can fire before `now()` reaches `at`. The harness would find nothing due and, with the wake unchanged,
+		// never offer it again, so the timer waits out the rest itself.
+		const resumeAt = (at: number) => {
 			wakeTimer = setTimeout(() => {
+				if (now() < at) return resumeAt(at);
 				wakeTimer = undefined;
 				harness.resume();
-			}, Math.max(0, wake.at - now()));
+			}, Math.max(0, at - now()));
+		};
+		if (wake.at !== undefined) resumeAt(wake.at);
 		void loaded.promise.then(() => using(host, Browser, {}, context, (browser) => browser.armWake({ active: wake.active, at: wake.at }, context))).catch(
 			(error) => {
 				if (!closing) onError(error);

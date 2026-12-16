@@ -21,6 +21,7 @@ async function fixture(responses: FauxResponseStep[], options: {
 	files?: FileBackend;
 	extensions?: readonly Extension[];
 	titleTimeoutMs?: number;
+	now?: () => number;
 } = {}) {
 	const errors: unknown[] = [];
 	const onError = (error: unknown) => {
@@ -289,7 +290,9 @@ test("a title timeout retains the fallback and does not retry", async () => {
 
 test("the failure-retry preference changes real retry behavior without a second policy", async () => {
 	const transient = () => { throw new Error("injected retry failure: HTTP 503 overloaded"); };
-	const f = await fixture([transient, fauxAssistantMessage("Recovered")]);
+	// Timers fire on their own clock, and on a busy host before the one the harness reads reaches the backoff's end.
+	const start = Date.now();
+	const f = await fixture([transient, fauxAssistantMessage("Recovered")], { now: () => Math.floor(start + (Date.now() - start) * 0.9) });
 	try {
 		const id = await f.workspace.createChat({}, context);
 		const chat = await f.chat(id);
