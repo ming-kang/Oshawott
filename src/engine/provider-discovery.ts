@@ -203,7 +203,7 @@ function nextPageCursor(body: unknown): string | undefined {
 	return typeof lastId === "string" && lastId ? lastId : undefined;
 }
 
-export interface ProbeProviderModelsOptions {
+interface ProbeProviderModelsOptions {
 	readonly baseUrl: string;
 	readonly api: ModelApi;
 	readonly key?: string;

@@ -4,7 +4,7 @@ import { bool, obj } from "@earendil-works/pi-schema";
 import type { ApprovalDecision, ApprovalView } from "../contracts/chat.ts";
 import type { Context } from "../lib/chord.ts";
 
-export type ApprovalRequest = Omit<ApprovalView, "id">;
+type ApprovalRequest = Omit<ApprovalView, "id">;
 type ApprovalItem = ApprovalView & { taskId: number };
 
 /** What the model reads when the user says no: an instruction, not a failure to work around. */

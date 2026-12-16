@@ -4,7 +4,8 @@ import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, InMemor
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { InlineCodemodeSandbox, loadQuickJSWasm } from "@earendil-works/pi-codemode";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
-import { ChatFiles, type FileBackend, MAX_FILE_BYTES } from "../src/engine/files.ts";
+import { MAX_FILE_BYTES } from "../src/contracts/chat.ts";
+import { ChatFiles, type FileBackend } from "../src/engine/files.ts";
 import { withAbortSignal } from "../src/lib/chord.ts";
 import { readToolDetails } from "../src/tools/details.ts";
 import { openFiles } from "./support/files.ts";

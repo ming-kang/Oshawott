@@ -9,11 +9,11 @@ import { h as dom } from "../ui.ts";
 /** Fake stores set only what a component reads; their keys must still exist on the real store. */
 type StoreFake = Partial<Record<keyof PanelStore, unknown>>;
 
-export type TranscriptFixtureActions = {
+type TranscriptFixtureActions = {
 	suggest(text: string): void; openSettings(): void; chooseModel(): void;
 	retry(): Promise<unknown>; readFile(path: string): Promise<Uint8Array>;
 };
-export type TranscriptFixtureState = { kind: "loading" } | { kind: "empty"; ready: boolean } | { kind: "conversation"; view: ConversationView; ready: boolean };
+type TranscriptFixtureState = { kind: "loading" } | { kind: "empty"; ready: boolean } | { kind: "conversation"; view: ConversationView; ready: boolean };
 
 /** Mounts the real Vue transcript against local state; no production adapter or second renderer. */
 export class TranscriptFixture {

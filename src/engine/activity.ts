@@ -7,7 +7,7 @@ import { BACKGROUND_CONTEXT, type Context } from "../lib/chord.ts";
 import { WorkspaceDoc, type WorkspaceChat } from "./docs.ts";
 import { Published } from "./published.ts";
 
-export type ChatActivity = { id: number; status: ChatStatus };
+type ChatActivity = { id: number; status: ChatStatus };
 export type ActivitySnapshot = { items: ChatActivity[] };
 type Docs = { live?: LiveState; inbox?: InboxState };
 type Attached = { live?: Observation<Readonly<LiveState>>; inbox?: Observation<Readonly<InboxState>> };

@@ -1,6 +1,6 @@
 import { click, until } from "./dom.ts";
 
-export type AttachmentTestStep = { name: string; ok: boolean; detail?: string };
+type AttachmentTestStep = { name: string; ok: boolean; detail?: string };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";

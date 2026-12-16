@@ -35,7 +35,7 @@ export interface RawRow {
 	readonly cells: readonly string[];
 }
 
-export interface Grid {
+interface Grid {
 	headers: string[];
 	rows: string[][];
 	truncated: boolean;

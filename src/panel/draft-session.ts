@@ -10,7 +10,7 @@ export interface DraftSource {
 	reset(): void;
 }
 
-export interface SwitchOptions {
+interface SwitchOptions {
 	/** Keep the composer's content: the draft follows it to the new chat. */
 	preserveComposer?: boolean;
 	/** The previous chat is gone: delete its draft instead of saving it. */

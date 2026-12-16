@@ -1,9 +1,9 @@
 import type { ChatSummary } from "../contracts/chat.ts";
 
 export type ChatGroupKey = "today" | "yesterday" | "week" | "earlier";
-export type ChatGroup = { key: ChatGroupKey; chats: ChatSummary[] };
+type ChatGroup = { key: ChatGroupKey; chats: ChatSummary[] };
 /** `query` matches titles as the list shows them: an untitled chat by the `untitled` label. */
-export type ChatSearch = { query: string; untitled: string };
+type ChatSearch = { query: string; untitled: string };
 
 /** Newest first, bucketed by local calendar day; a search keeps the chats whose title contains its query. */
 export function groupChats(chats: readonly ChatSummary[], now: number, search: ChatSearch = { query: "", untitled: "" }): ChatGroup[] {

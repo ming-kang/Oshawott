@@ -6,7 +6,7 @@ import { codeBlock } from "./tool-highlight.ts";
 import { parseCodemodeResult, toolLook, type ToolBodyView, type ToolResult, toolViewFor } from "./tool-views.ts";
 import { copyButton, h, icon } from "./ui.ts";
 
-export type ToolStatus = "pending" | "running" | "done" | "error" | "stopped" | "streaming";
+type ToolStatus = "pending" | "running" | "done" | "error" | "stopped" | "streaming";
 
 export class ToolCard {
 	readonly element: HTMLDetailsElement;

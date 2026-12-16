@@ -3,6 +3,7 @@ import { getOrThrow } from "@earendil-works/pi-durable/env";
 import type { MutableModels } from "@earendil-works/pi-ai";
 import type { Static } from "@earendil-works/pi-schema";
 import { Browser, type Dialog, type InputStep, type NativeUnavailable, type Tab, TabSchema } from "../contracts/browser.ts";
+import { MAX_FILE_BYTES } from "../contracts/chat.ts";
 import type { Principal } from "../contracts/hosts.ts";
 import { type Acted, type ActArgs, type Aimed, Page } from "../contracts/page.ts";
 import { mimeForPath } from "../lib/attachments.ts";
@@ -17,7 +18,6 @@ import { type ReceiptPage, renderInspect, renderReceipt, renderSnapshot } from "
 import { approval, withdrawApproval } from "./approvals.ts";
 import { trimPageReads } from "./context-trim.ts";
 import { TargetDoc, type TargetState } from "./docs.ts";
-import { MAX_FILE_BYTES } from "./files.ts";
 import { envOf } from "./files-tools.ts";
 import { bindOrigin, forgetTab, recordOpened, retarget } from "./target.ts";
 
@@ -250,7 +250,7 @@ function requirePage(tab: Tab, tools = "Page tools") {
 	if (!isPageUrl(tab.url)) throw new Error(`${tools} cannot run on ${tab.url || "this tab"}: only on http, https, and local file pages.`);
 }
 
-export interface BrowserToolsOptions {
+interface BrowserToolsOptions {
 	readonly host: EngineHost;
 	/** The user's "ask before acting" preference, read at each call. */
 	readonly confirmActions: () => boolean;

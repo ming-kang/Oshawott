@@ -11,7 +11,7 @@ const LANGUAGES: Record<string, string> = {
 };
 const SNIFF_WINDOW = 8192;
 
-export type PreviewKind =
+type PreviewKind =
 	| { type: "image"; mime: string }
 	| { type: "text"; language?: string }
 	| { type: "binary" };

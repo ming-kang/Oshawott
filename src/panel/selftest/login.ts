@@ -1,6 +1,7 @@
 import type { Workspace } from "../../contracts/chat.ts";
 import { BACKGROUND_CONTEXT, type Reference } from "../../lib/chord.ts";
-import { click, control, input, pickBuiltin, until } from "./models.ts";
+import { click, control, input, until } from "./dom.ts";
+import { pickBuiltin } from "./models.ts";
 
 type Step = { name: string; ok: boolean; detail?: string };
 type Source = Pick<Reference<typeof Workspace>, "providers" | "logins" | "removeCredential">;

@@ -4,13 +4,13 @@ export const ATTACHMENTS_DIR = "/workspace/attachments";
 export const MAX_ATTACHMENTS = 8;
 export const MAX_TEXT_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 /** Pi's inline-image ceiling is 4.5 MiB after base64 encoding. */
-export const MAX_IMAGE_ATTACHMENT_BYTES = Math.floor(4.5 * 1024 * 1024) / 4 * 3;
+const MAX_IMAGE_ATTACHMENT_BYTES = Math.floor(4.5 * 1024 * 1024) / 4 * 3;
 export const MAX_MESSAGE_ATTACHMENT_BYTES = 24 * 1024 * 1024;
 export const MAX_CHAT_FILE_BYTES = 100 * 1024 * 1024;
 export const MAX_IMAGE_DIMENSION = 2000;
-export const IMAGE_MIME_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
+const IMAGE_MIME_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 
-export type ImageMimeType = typeof IMAGE_MIME_TYPES[number];
+type ImageMimeType = typeof IMAGE_MIME_TYPES[number];
 export type AttachmentInput = { id: string; name: string; mimeType: string; data: Uint8Array };
 export type AttachmentRef = {
 	path: string;
@@ -22,7 +22,7 @@ export type AttachmentRef = {
 	height?: number;
 };
 export type StoredAttachment = AttachmentRef & { id: string; data: Uint8Array };
-export type UserContent = UserMessage["content"];
+type UserContent = UserMessage["content"];
 
 const TEXT_EXTENSIONS = new Set([
 	"txt", "text", "log", "md", "markdown", "mdx", "csv", "tsv", "json", "jsonl", "ndjson", "xml", "html", "htm", "css",
@@ -288,7 +288,7 @@ export function attachmentMetadata(attachments: readonly AttachmentRef[]): strin
  * user message the model reads is a projection of it (`composeUserContent`). Inputs without attachments stay `pi.user`.
  */
 export const USER_ENTRY = "oshawott.user";
-export type UserEntryData = { text: string; attachments: AttachmentRef[] };
+type UserEntryData = { text: string; attachments: AttachmentRef[] };
 
 export function userEntry(text: string, attachments: readonly AttachmentRef[]): { kind: string; data: UserEntryData } | undefined {
 	if (!attachments.length) return undefined;

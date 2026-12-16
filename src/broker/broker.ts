@@ -200,7 +200,7 @@ async function siteAccess(tabId: number, context: Context): Promise<void> {
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The error a page tool gets while a dialog freezes the page: none of its scripts, the page tools' included, run. */
-export function dialogBlocks(dialog: Dialog): string {
+function dialogBlocks(dialog: Dialog): string {
 	const asked = dialog.type === "beforeunload" ? "a question whether to leave the page" : `a ${dialog.type} dialog: “${dialog.message}”`;
 	return `The page shows ${asked}. It is frozen until the dialog is answered: answer it with page_dialog first.`;
 }
@@ -307,7 +307,7 @@ function watchPageErrors(name: string) {
 	addEventListener("unhandledrejection", (event) => send(`Unhandled rejection: ${describe(event.reason)}`));
 }
 
-export async function injectPage(tabId: number) {
+async function injectPage(tabId: number) {
 	try {
 		const errors = `oshawott-${crypto.randomUUID()}`;
 		const [first] = await ext.scripting.executeScript({

@@ -4,7 +4,7 @@ import { DialogSchema, MODIFIERS, RequestSchema } from "../contracts/browser.ts"
 import { arr, bool, int, map, num, obj, oneOf, opt, type Schema, type Static, str } from "../lib/chord.ts";
 import { LIMITS } from "./page-limits.ts";
 
-export interface PageToolSpec<A extends Properties = Properties, R extends Schema = Schema> {
+interface PageToolSpec<A extends Properties = Properties, R extends Schema = Schema> {
 	readonly description: string;
 	readonly args: A;
 	readonly result: R;
@@ -68,7 +68,7 @@ export const SnapshotResult = obj({
 	viewport: opt(obj({ height: int(), scrollY: int(), scrollHeight: int() })),
 });
 
-export const INSPECT_PARTS = ["html", "attributes", "styles", "box"] as const;
+const INSPECT_PARTS = ["html", "attributes", "styles", "box"] as const;
 
 const Inspected = obj({
 	ref: str(),

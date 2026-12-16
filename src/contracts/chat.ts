@@ -67,7 +67,7 @@ export const ProviderSummary = obj({
 });
 export type ProviderSummary = Static<typeof ProviderSummary>;
 
-export const LoginPrompt = obj({
+const LoginPrompt = obj({
 	id: str(),
 	/** `code` is an authorization code pasted from the provider's page. */
 	kind: oneOf("text", "secret", "code", "select"),
@@ -75,7 +75,7 @@ export const LoginPrompt = obj({
 	placeholder: str(),
 	options: arr(obj({ id: str(), label: str() })),
 });
-export type LoginPrompt = Static<typeof LoginPrompt>;
+type LoginPrompt = Static<typeof LoginPrompt>;
 
 export const LoginError = oneOf("timeout", "denied", "expired", "mismatch", "missing_code", "network", "http", "unknown");
 export type LoginError = Static<typeof LoginError>;
@@ -123,12 +123,12 @@ export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 export const BusyMode = oneOf("steer", "followUp");
 export type BusyMode = Static<typeof BusyMode>;
 export const DEFAULT_BUSY_MODE: BusyMode = "steer";
-export const QueueUpdateResult = oneOf("updated", "not_found");
-export type QueueUpdateResult = Static<typeof QueueUpdateResult>;
-export const QueueCancelResult = oneOf("aborted", "already_placed", "settled", "not_found");
-export type QueueCancelResult = Static<typeof QueueCancelResult>;
+const QueueUpdateResult = oneOf("updated", "not_found");
+type QueueUpdateResult = Static<typeof QueueUpdateResult>;
+const QueueCancelResult = oneOf("aborted", "already_placed", "settled", "not_found");
+type QueueCancelResult = Static<typeof QueueCancelResult>;
 
-export const ChatFile = obj({ path: str(), size: int(), mtimeMs: num() });
+const ChatFile = obj({ path: str(), size: int(), mtimeMs: num() });
 
 export const AttachmentInput = obj({
 	id: str({ min: 1, max: 100 }),
@@ -144,7 +144,7 @@ export type ChatStatus = Static<typeof ChatStatus>;
 export const ChatSummary = obj({ id: int(), title: str(), createdAt: num(), updatedAt: num(), status: ChatStatus });
 export type ChatSummary = Static<typeof ChatSummary>;
 
-export const MAX_INSTRUCTIONS_CHARS = 100_000;
+const MAX_INSTRUCTIONS_CHARS = 100_000;
 
 export const Workspace = remote("oshawott.workspace", {
 	version: 12,
@@ -193,10 +193,10 @@ export const Workspace = remote("oshawott.workspace", {
 	},
 });
 
-export const PanelEntryQuery = obj({
+const PanelEntryQuery = obj({
 	minEntryId: opt(typed<EntryId>(int())), maxEntryId: opt(typed<EntryId>(int())), order: opt(oneOf("ascending", "descending")),
 });
-export type PanelEntryQuery = Static<typeof PanelEntryQuery>;
+type PanelEntryQuery = Static<typeof PanelEntryQuery>;
 
 export const Chat = remote("oshawott.chat", {
 	version: 9,

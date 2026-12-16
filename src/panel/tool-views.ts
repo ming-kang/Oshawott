@@ -23,7 +23,7 @@ export interface ToolBodyView {
 }
 
 /** A `body` must build safe nodes from `args` and `result` (via `h`/`textContent`) and must never assign model text to `innerHTML`. */
-export interface ToolView {
+interface ToolView {
 	readonly icon: IconName | ((args: Record<string, unknown>) => IconName);
 	readonly label: string | ((args: Record<string, unknown>) => string);
 	readonly argsMeta?: (args: Record<string, unknown>) => string | undefined;
@@ -32,7 +32,7 @@ export interface ToolView {
 	readonly body?: (args: Record<string, unknown>, result?: ToolResult) => ToolBodyView | undefined;
 }
 
-export interface ToolLook {
+interface ToolLook {
 	icon: IconName;
 	label: string;
 	meta?: string;

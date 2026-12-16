@@ -3,7 +3,7 @@ import { requireContentVision } from "./attachments.ts";
 import { WorkspaceDoc, type WorkspaceChat, type WorkspaceState } from "./docs.ts";
 import { type FacetServices, gone } from "./facet-services.ts";
 
-export type Admission =
+type Admission =
 	| { readonly admitted: false; readonly submissionId: SubmissionId }
 	| { readonly admitted: true; readonly submissionId: SubmissionId; readonly summary: WorkspaceChat; readonly workspace: WorkspaceState };
 

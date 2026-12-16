@@ -10,7 +10,7 @@ import { ChordError } from "../lib/chord.ts";
 import type { FileBackend } from "./files.ts";
 import { resolvePath, WORKSPACE } from "./files.ts";
 
-export type PreparedAttachment = StoredAttachment & { created: boolean };
+type PreparedAttachment = StoredAttachment & { created: boolean };
 
 function invalid(error: unknown): never {
 	throw new ChordError({ code: "invalid", reason: "args", message: error instanceof Error ? error.message : String(error) });

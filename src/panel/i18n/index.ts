@@ -15,7 +15,7 @@ export function savedLanguagePreference(): LanguagePreference {
 	return "system";
 }
 
-export function savedLanguage(): Language {
+function savedLanguage(): Language {
 	const preference = savedLanguagePreference();
 	if (preference !== "system") return preference;
 	return (globalThis.navigator?.language || "en").toLowerCase().startsWith("zh") ? "zh-CN" : "en";

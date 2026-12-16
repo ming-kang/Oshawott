@@ -3,7 +3,7 @@ import type { ModelApi, ModelConfig, ProviderSummary } from "../contracts/chat.t
 import { compactTokens } from "./models.ts";
 import { t } from "./i18n/index.ts";
 
-export const WELL_KNOWN = ["anthropic", "openai", "google", "openrouter", "deepseek", "xai", "github-copilot", "openai-codex", "mistral", "groq"];
+const WELL_KNOWN = ["anthropic", "openai", "google", "openrouter", "deepseek", "xai", "github-copilot", "openai-codex", "mistral", "groq"];
 export const providerRank = (provider: ProviderSummary) => {
 	const at = WELL_KNOWN.indexOf(provider.id);
 	return at < 0 ? WELL_KNOWN.length : at;

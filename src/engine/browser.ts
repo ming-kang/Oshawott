@@ -30,7 +30,7 @@ const pageLate = (tabId: number) => `The page in tab ${tabId} did not take Oshaw
 
 const lastError = () => ext.runtime.lastError?.message;
 
-export interface BrowserEngineOptions {
+interface BrowserEngineOptions {
 	readonly broker: (context: Context, brokerPorts: Arrivals<"broker">) => Promise<Link>;
 }
 

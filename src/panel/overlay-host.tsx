@@ -24,7 +24,7 @@ function elementOf(value: unknown): HTMLElement | undefined {
 	return element instanceof HTMLElement ? element : undefined;
 }
 
-export function placePopover(root: HTMLElement, active: ActiveOverlay) {
+function placePopover(root: HTMLElement, active: ActiveOverlay) {
 	const { anchor, boundary } = active;
 	const anchorRect = anchor.getBoundingClientRect();
 	const boundaryRect = boundary?.getBoundingClientRect() ?? anchorRect;

@@ -14,7 +14,7 @@ import type { LoginSessions } from "./oauth.ts";
 import { Published } from "./published.ts";
 import { modelFromConfig, normalizeProfile, probeProviderModels } from "./provider-discovery.ts";
 
-export interface ProvidersServices {
+interface ProvidersServices {
 	readonly harness: Harness;
 	readonly models: MutableModels;
 	readonly credentials: CredentialStore;
@@ -65,7 +65,7 @@ function apiKey(key: string): string {
 	return trimmed;
 }
 
-export type ProviderSnapshot = { list: ProviderSummary[] };
+type ProviderSnapshot = { list: ProviderSummary[] };
 
 /**
  * Providers, their credentials and the models chats point at. Runtime registrations and discovery status live here;

@@ -1,9 +1,9 @@
 import { shallowRef, type Component } from "vue";
 
-export type OverlayKind = "drawer" | "sheet" | "popover";
-export type OverlayId = "chats" | "files" | "settings" | "provider" | "model" | "thinking" | "stop" | "chat-actions";
+type OverlayKind = "drawer" | "sheet" | "popover";
+type OverlayId = "chats" | "files" | "settings" | "provider" | "model" | "thinking" | "stop" | "chat-actions";
 
-export type OverlayPlacement = {
+type OverlayPlacement = {
 	id: OverlayId;
 	kind: OverlayKind;
 	anchor: HTMLElement;

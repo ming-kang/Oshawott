@@ -1,4 +1,4 @@
-export type ErrorKind = "auth" | "rate_limit" | "overloaded" | "server" | "bad_request" | "network" | "timeout" | "unknown";
+type ErrorKind = "auth" | "rate_limit" | "overloaded" | "server" | "bad_request" | "network" | "timeout" | "unknown";
 
 export type ErrorDescription = {
 	status?: number;

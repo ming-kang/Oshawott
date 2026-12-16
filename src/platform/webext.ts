@@ -3,7 +3,7 @@ export interface WebExtEvent<L extends (...args: never[]) => unknown> {
 	removeListener(listener: L): void;
 }
 
-export interface MessageSender {
+interface MessageSender {
 	readonly id?: string;
 	readonly url?: string;
 	readonly tab?: TabInfo;
@@ -33,7 +33,7 @@ export interface TabInfo {
 	readonly lastAccessed?: number;
 }
 
-export interface WebRequestEvent<D> {
+interface WebRequestEvent<D> {
 	addListener(listener: (details: D) => void, filter: { urls: string[]; types?: string[] }): void;
 	removeListener(listener: (details: D) => void): void;
 }
@@ -49,7 +49,7 @@ export interface Debuggee {
 	readonly tabId?: number;
 }
 
-export interface WebExt {
+interface WebExt {
 	readonly permissions: {
 		contains(permissions: { origins: string[] }): Promise<boolean>;
 		request(permissions: { origins: string[] }): Promise<boolean>;

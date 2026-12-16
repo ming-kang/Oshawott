@@ -2,10 +2,11 @@ import { defineExtension, defineTool, type Extension, section, type ToolExecutio
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
 import { arr, bool, int, map, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import { MAX_FILE_BYTES } from "../contracts/chat.ts";
 import { hostOf } from "../platform/patterns.ts";
 import { TOOL_PREVIEW_CHARS, type ToolDetails } from "../tools/details.ts";
 import { approval, withdrawApproval } from "./approvals.ts";
-import { ChatFiles, MAX_FILE_BYTES } from "./files.ts";
+import { ChatFiles } from "./files.ts";
 
 const FETCH_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_CHARS = 20_000;
@@ -144,7 +145,7 @@ export function redirectGuesses(url: URL): string[] {
 	return [...guesses];
 }
 
-export interface FilesToolsOptions {
+interface FilesToolsOptions {
 	readonly fetch: typeof fetch;
 	/** The user's "ask before acting" preference, read at each call. */
 	readonly confirmActions?: () => boolean;

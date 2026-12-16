@@ -1,7 +1,7 @@
 import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, THINKING_LEVELS, type ModelConfig, type ModelSummary, type ProviderSummary, type ThinkingLevel } from "../contracts/chat.ts";
 import { compactTokens } from "./models.ts";
 
-export type MatchTier = "exact" | "normalized" | "fuzzy";
+type MatchTier = "exact" | "normalized" | "fuzzy";
 
 export interface BuiltinCandidate {
 	readonly providerId: string;
@@ -10,7 +10,7 @@ export interface BuiltinCandidate {
 	readonly tier: MatchTier;
 }
 
-export type BuiltinFieldKey = "name" | "contextWindow" | "maxTokens" | "vision" | "thinkingLevels";
+type BuiltinFieldKey = "name" | "contextWindow" | "maxTokens" | "vision" | "thinkingLevels";
 
 export interface BuiltinFieldChange {
 	readonly field: BuiltinFieldKey;
@@ -38,7 +38,7 @@ function basenameOf(id: string): string {
 	return id.includes("/") ? id.slice(id.lastIndexOf("/") + 1) : id;
 }
 
-export function normalizeModelId(id: string): string {
+function normalizeModelId(id: string): string {
 	return basenameOf(id)
 		.toLowerCase()
 		.replace(/[^a-z0-9]+/g, "-")
@@ -128,7 +128,7 @@ function formatLevels(levels: readonly ThinkingLevel[], formatLevel: (level: Thi
 	return canonicalLevels(levels).map(formatLevel).join(", ");
 }
 
-export interface DiffFormatters {
+interface DiffFormatters {
 	readonly formatBoolean: (value: boolean) => string;
 	readonly formatThinkingLevel: (level: ThinkingLevel) => string;
 	readonly unsetLabel: string;

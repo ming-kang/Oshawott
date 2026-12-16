@@ -3,8 +3,6 @@ import { BACKGROUND_CONTEXT, type Reference } from "../../lib/chord.ts";
 import { t } from "../i18n/index.ts";
 import { click, control, input, until } from "./dom.ts";
 
-export { click, control, input, until };
-
 type Step = { name: string; ok: boolean; detail?: string };
 type Source = Pick<Reference<typeof Workspace>, "providers" | "defaultModel" | "setDefaultConfiguration">;
 const context = BACKGROUND_CONTEXT;

@@ -6,8 +6,8 @@ import {
 import { blobPart } from "../lib/bytes.ts";
 import { t } from "./i18n/index.ts";
 
-export type PendingAttachment = AttachmentInput & { previewUrl?: string };
-export type AttachmentError = { id: string; name: string; message: string };
+type PendingAttachment = AttachmentInput & { previewUrl?: string };
+type AttachmentError = { id: string; name: string; message: string };
 
 export const pendingInput = (item: PendingAttachment): AttachmentInput => ({
 	id: item.id, name: item.name, mimeType: item.mimeType, data: item.data,

@@ -3,7 +3,7 @@
 // from another page load, or issued before a navigation, cannot resolve, so a stale ref never reaches a
 // different element that happens to have the same number.
 
-export interface Connected {
+interface Connected {
 	readonly isConnected: boolean;
 }
 

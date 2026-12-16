@@ -59,7 +59,7 @@ export function transcriptItems(view: TranscriptView, previous: readonly Transcr
 	return items;
 }
 
-export type TranscriptRow =
+type TranscriptRow =
 	| { key: string; kind: "item"; item: TranscriptItem }
 	| { key: string; kind: "run"; items: readonly TranscriptItem[]; calls: readonly { id: string; name: string }[]; failures: number };
 

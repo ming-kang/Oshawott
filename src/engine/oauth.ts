@@ -3,7 +3,7 @@ import type { LoginError, LoginView } from "../contracts/chat.ts";
 import { Published } from "./published.ts";
 
 /** How a browser completes one provider's Pi-AI sign-in. */
-export interface OAuthSetup {
+interface OAuthSetup {
 	/** The answer to the flow's method choice: the one method that needs no loopback callback. */
 	readonly select?: string;
 	/** The answer to the flow's free-text question (GitHub Enterprise domain: none). */
@@ -11,9 +11,9 @@ export interface OAuthSetup {
 }
 export type OAuthSetups = Readonly<Record<string, OAuthSetup>>;
 
-export type LoginSnapshot = { items: LoginView[] };
+type LoginSnapshot = { items: LoginView[] };
 
-export interface LoginSessionsOptions {
+interface LoginSessionsOptions {
 	readonly models: Models;
 	readonly setups?: OAuthSetups;
 	readonly now?: () => number;
@@ -23,7 +23,7 @@ export interface LoginSessionsOptions {
 	readonly settledMs?: number;
 }
 
-export const LOGIN_TIMEOUT_MS = 15 * 60_000;
+const LOGIN_TIMEOUT_MS = 15 * 60_000;
 const SETTLED_MS = 60_000;
 const MAX_TEXT = 300;
 

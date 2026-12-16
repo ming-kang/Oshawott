@@ -11,7 +11,7 @@ export function shownModel(providers: readonly ProviderSummary[], chosen: ModelR
 
 export const sameModel = (a: ModelRef | undefined, b: ModelRef | undefined) => a?.provider === b?.provider && a?.modelId === b?.modelId;
 
-export function findModel(providers: readonly ProviderSummary[], model: ModelRef | undefined): ModelSummary | undefined {
+function findModel(providers: readonly ProviderSummary[], model: ModelRef | undefined): ModelSummary | undefined {
 	if (!model) return undefined;
 	return providers.find((provider) => provider.id === model.provider)?.models.find((item) => item.id === model.modelId);
 }

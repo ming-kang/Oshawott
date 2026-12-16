@@ -23,7 +23,6 @@ import {
 import { MAX_FILE_BYTES } from "../contracts/chat.ts";
 import type { Context } from "../lib/chord.ts";
 
-export { MAX_FILE_BYTES };
 export const WORKSPACE = "/workspace";
 
 export type Entry = { readonly kind: "file" | "directory"; readonly size: number; readonly mtimeMs: number };
@@ -91,7 +90,7 @@ const DIRECTORY: Entry = { kind: "directory", size: 0, mtimeMs: 0 };
 
 type TreeEntry = Entry & { readonly path: string };
 
-export type WorkspaceFile = { readonly path: string; readonly size: number; readonly mtimeMs: number };
+type WorkspaceFile = { readonly path: string; readonly size: number; readonly mtimeMs: number };
 
 export class ChatFiles implements ExecutionEnv {
 	readonly id: string;

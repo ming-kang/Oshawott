@@ -4,7 +4,7 @@ import {
 } from "../contracts/chat.ts";
 
 /** `fallback` follows the first message; `manual` and `auto` are never replaced by a generated title. */
-export type TitleSource = "fallback" | "manual" | "auto";
+type TitleSource = "fallback" | "manual" | "auto";
 /** Internal list metadata; runtime status is derived from Durable rather than stored here. */
 export type WorkspaceChat = {
 	id: number;
