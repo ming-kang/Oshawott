@@ -13,8 +13,11 @@ const HEARTBEAT_MS = 60_000;
 
 /** How long a navigation may take before the tools get the tab as it is. */
 const LOAD_TIMEOUT_MS = 15_000;
-/** How long after an action a navigation it caused may still begin loading. */
-const SETTLE_WINDOW_MS = 400;
+/**
+ * How long after an action a navigation it caused may still begin loading: one it starts reaches the extension within
+ * ~70 ms in Chromium and Firefox. A load its requests lead to begins later, and is caught once they settle.
+ */
+const SETTLE_WINDOW_MS = 200;
 const GROUP_TITLE = "Oshawott";
 const GROUP_COLOR = "purple";
 const SITE_ACCESS_TIMEOUT_MS = 5 * 60_000;
