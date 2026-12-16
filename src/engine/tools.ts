@@ -195,6 +195,26 @@ const DIALOG_WATCH_MS = 60_000;
 const STALL_MS = 10_000;
 const STALLED = "The page stopped answering after the action: most likely it shows a dialog (an alert, confirm or prompt) " +
 	"waiting on the user. Ask the user to answer it in the tab; until then the page may not respond to page tools.";
+/** How long a page has to answer a call that reads it; a page frozen on a dialog, or busy in its own scripts, never does. */
+const ANSWER_MS = 15_000;
+const UNANSWERED = `The page did not answer within ${ANSWER_MS / 1000} s: most likely it shows a dialog (an alert, confirm ` +
+	"or prompt) waiting on an answer, or its own scripts are busy. page_dialog answers a dialog or says it cannot; " +
+	"otherwise ask the user to look at the tab.";
+class Unanswered extends Error {}
+
+/**
+ * A page call that only reads, given ANSWER_MS past the `busyMs` it takes by design, then dropped: unbounded, a page
+ * frozen on a dialog the debugger has not seen would hold the turn until the user stops it.
+ */
+async function answered<T>(context: Context, call: (context: Context) => Promise<T>, busyMs = 0): Promise<T> {
+	const deadline = AbortSignal.timeout(ANSWER_MS + busyMs);
+	const bounded = withAbortSignal(AbortSignal.any([deadline, ...(context.abortSignal ? [context.abortSignal] : [])]), context);
+	try {
+		return await call(bounded);
+	} catch (error) {
+		throw deadline.aborted && !context.abortSignal?.aborted ? new Unanswered(UNANSWERED) : error;
+	}
+}
 /** A drag moves in steps, so drag libraries see a pointer travel rather than jump. */
 const DRAG_STEPS = 8;
 
@@ -369,12 +389,19 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 					lines: [`Navigated to ${after.url} (${after.title}). Earlier refs are stale: take a new snapshot.`, ...observed.lines, ...openedTabs],
 				};
 			}
-			// A page frozen on a dialog cannot say what changed until the dialog is answered.
-			const state = observed.page.dialog || stalled ? null : await withPage(host, tab.tabId, context, (page) => page.settled({ receiptId, ref }, context));
+			// A page frozen on a dialog cannot say what changed until the dialog is answered. One that froze after the
+			// action returned gets a line saying so: the action itself is done.
+			let unanswered: string | undefined;
+			const state = observed.page.dialog || stalled ? null : await withPage(host, tab.tabId, context, (page) =>
+				answered(context, (context) => page.settled({ receiptId, ref }, context))).catch((error: unknown) => {
+				if (!(error instanceof Unanswered)) throw error;
+				unanswered = error.message;
+				return null;
+			});
 			if (!state) {
 				return {
 					page: { url: after.url, title: after.title, navigated: false, opened: [] as string[], ...extra },
-					lines: [...observed.lines, ...openedTabs],
+					lines: [...observed.lines, ...openedTabs, ...(unanswered === undefined ? [] : [unanswered])],
 				};
 			}
 			const lines: string[] = [];
@@ -487,7 +514,7 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 		}
 		// Described before the action, which may remove the element; the tool card names it instead of its ref.
 		const pointed = (row.describe ?? byRef)(rest);
-		const element = pointed && await withPage(host, tab.tabId, context, (page) => page.describe(pointed, context));
+		const element = pointed && await withPage(host, tab.tabId, context, (page) => answered(context, (context) => page.describe(pointed, context)));
 		if (options.unsafe) {
 			const target = element ? `${element.name || element.role} (${element.role})` : tab.title;
 			const park = await approve(api, confirmActions(), name, `${target}${options.quote ?? row.quote?.(rest) ?? ""}`, tab.url, context, note);
@@ -513,9 +540,10 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 					return done.result as Results[N];
 				}
 			}
+			if (!row.receipt) return answered(context, (context) => callPageTool(page, name, pageArgs, context));
 			const acting = options.call?.(page, receiptId) ?? callPageTool(page, name, pageArgs, context);
 			// An upload's time is its files' transfer, not a sign of a frozen page.
-			if (!attached && (!row.receipt || options.call)) return acting;
+			if (!attached && options.call) return acting;
 			if (!attached) {
 				const outcome = await unlessStalled(acting);
 				if ("value" in outcome) return outcome.value;
@@ -563,7 +591,9 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 			let result: Static<typeof Done>;
 			try {
 				const left = Math.max(0, deadline - Date.now());
-				result = await withPage(host, tabId, context, (page) => page.page_wait({ ...condition, timeoutMs: Math.min(left, WAIT.slice) }, context));
+				const timeoutMs = Math.min(left, WAIT.slice);
+				result = await withPage(host, tabId, context, (page) =>
+					answered(context, (context) => page.page_wait({ ...condition, timeoutMs }, context), timeoutMs));
 			} catch (error) {
 				const gone = await browser(context, (browser) => browser.getTab({ tabId }, context)).then((each) => each === null, () => true);
 				if (slice === 0 || gone || context.abortSignal?.aborted || Date.now() >= deadline) throw error;
@@ -766,7 +796,7 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 					throw new Error(`Not a region: [${args.region.join(", ")}]. Pass [x0, y0, x1, y1] in viewport CSS pixels.`);
 				}
 			}
-			const view = await withPage(host, tab.tabId, context, (page) => page.viewport(context));
+			const view = await withPage(host, tab.tabId, context, (page) => answered(context, (context) => page.viewport(context)));
 			const { dataUrl } = await browser(context, (browser) => browser.capture({ tabId: tab.tabId, native: nativeInput() }, context));
 			const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
 			const type = args.saveTo !== undefined && /\.png$/i.test(args.saveTo) ? "image/png" : "image/jpeg";

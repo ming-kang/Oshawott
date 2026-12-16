@@ -569,6 +569,25 @@ test("without the debugger, an action whose page stops answering ends with advic
 	}
 });
 
+test("a read of a page that never answers fails in bounded time, with advice on the dialog it likely shows", async () => {
+	const f = await fixture([tab(7, "example.com")], {
+		// A confirm froze the page: its scripts, ours included, wait on the user. Letting go of the call the Engine drops
+		// only spares closing the fake page's host a wait.
+		page: { page_snapshot: (_args, ctx) => new Promise((_resolve, reject) => ctx.abortSignal?.addEventListener("abort", () => reject(ctx.abortSignal?.reason))) },
+	});
+	try {
+		await f.start("page_snapshot", {}, 7);
+		const read = await until(() => {
+			const results = (f.chat.view.value?.entries ?? []).filter((entry) => entry.kind === "pi.tool-result");
+			return results.at(-1)?.model?.[0] as unknown as ToolResult | undefined;
+		}, "the read to give up on the page", 25_000);
+		assert.equal(read.isError, true);
+		assert.match(textOf(read), /did not answer within 15 s.*dialog.*page_dialog/s);
+	} finally {
+		await f.close();
+	}
+});
+
 test("a long page_wait outlives a reload between its slices, and a first slice's error ends it at once", async () => {
 	const slices: number[] = [];
 	let outcomes: (() => { ok: boolean; detail?: string })[] = [];
