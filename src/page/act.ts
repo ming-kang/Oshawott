@@ -3,7 +3,7 @@ import { LIMITS } from "../tools/page-limits.ts";
 import { type PageToolArgs as Args, WAIT } from "../tools/page-tools.ts";
 import { blobPart } from "../lib/bytes.ts";
 import { clip, squash, take } from "./limits.ts";
-import { atPoint, CAPTIONED, deepMatching, element, HIGHLIGHT_TAG, inputType, INTERACTIVE, isAnchor, isButton, isDisabled, isHtml, isInput, isSelect, isTextArea, lineOf, matching, nameOf, own, parentOf, peek, roleOf, tagOf, textOf, topRect, visible } from "./tree.ts";
+import { atPoint, CAPTIONED, deepMatching, element, focusedElement, foreignFrame, HIGHLIGHT_TAG, inputType, INTERACTIVE, isAnchor, isButton, isDisabled, isHtml, isInput, isSelect, isTextArea, lineOf, matching, nameOf, own, parentOf, peek, roleOf, tagOf, textOf, topRect, visible } from "./tree.ts";
 
 const DIALOGS = "dialog[open], [role=dialog], [role=alertdialog]";
 const openDialogs = () => matching(DIALOGS).filter(visible);
@@ -283,8 +283,21 @@ function fieldFor(target: Element): Element {
 	throw new Error(`${label(target)} is not a text field.`);
 }
 
+/** The field page_type acts on: by ref, else the one with the keyboard focus. */
+function typingTarget(ref: string | undefined): HTMLElement {
+	if (ref !== undefined) return fieldFor(element(ref)) as HTMLElement;
+	const focused = focusedElement();
+	if (focused && foreignFrame(focused)) {
+		throw new Error("The keyboard focus is inside another site's frame: only native input types there (Chromium, with native input on).");
+	}
+	if (!focused || !(isInput(focused) || isTextArea(focused) || (isHtml(focused) && focused.isContentEditable))) {
+		throw new Error("No text field has the keyboard focus: click the field first, or pass its ref.");
+	}
+	return focused as HTMLElement;
+}
+
 export function type({ ref, text, submit }: Args<"page_type">) {
-	const target = fieldFor(element(ref)) as HTMLElement;
+	const target = typingTarget(ref);
 	if (isDisabled(target) || (target as HTMLInputElement).readOnly) throw new Error(`${label(target)} is read-only.`);
 	target.scrollIntoView({ block: "center", inline: "nearest" });
 	target.focus({ preventScroll: true });
@@ -495,7 +508,9 @@ function aimHover({ ref }: AimArgs): Aimed {
 }
 
 function aimType({ ref }: AimArgs): Aimed {
-	const target = fieldFor(element(ref ?? "")) as HTMLElement;
+	const focused = ref === undefined ? focusedElement() : null;
+	if (focused && foreignFrame(focused)) return { native: true, frame: true, detail: "Typed into the focused field of a frame from another site." };
+	const target = typingTarget(ref);
 	if (isDisabled(target) || (target as HTMLInputElement).readOnly) throw new Error(`${label(target)} is read-only.`);
 	if (nativeWidget(target)) return { native: false };
 	target.scrollIntoView(INSTANT_CENTER);

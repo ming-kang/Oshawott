@@ -2,7 +2,7 @@ import type { Static } from "../lib/chord.ts";
 import { LIMITS } from "../tools/page-limits.ts";
 import type { ExtractResult, InspectResult, PageToolArgs as Args, SnapshotResult, Structure } from "../tools/page-tools.ts";
 import { clip, cut, RAW_CELLS, RAW_ROWS, type RawRow, shapeGrid, squash, take, takeWhere } from "./limits.ts";
-import { atPoint, deep, deepMatching, element, frameDoc, INTERACTIVE, isTable, lineOf, matching, nameOf, observe, onscreen, own, parentOf, ref, roleOf, shadowOf, tagOf, textOf, topRect, visible } from "./tree.ts";
+import { atPoint, deep, deepMatching, element, foreignFrame, frameDoc, INTERACTIVE, isTable, lineOf, matching, nameOf, observe, onscreen, own, parentOf, ref, roleOf, shadowOf, tagOf, textOf, topRect, visible } from "./tree.ts";
 
 const TABLES = "table, [role=table], [role=grid], [role=treegrid]";
 const LISTS = "ul, ol, dl";
@@ -150,6 +150,20 @@ function structureOf(root: Element): Static<typeof Structure> {
 	};
 }
 
+/** Visible frames this page cannot read into, where only a picture and native input reach. */
+function foreignFrames(root: Element): NonNullable<Static<typeof SnapshotResult>["frames"]> {
+	const frames: NonNullable<Static<typeof SnapshotResult>["frames"]> = [];
+	const round = (n: number) => Math.round(n);
+	for (const each of deep(root)) {
+		if (frames.length >= LIMITS.frames) break;
+		if (!foreignFrame(each) || !visible(each)) continue;
+		const box = topRect(each);
+		const url = (each as HTMLIFrameElement).src || "about:blank";
+		frames.push({ url: clip(url, LIMITS.url)[0], x: round(box.x), y: round(box.y), width: round(box.width), height: round(box.height) });
+	}
+	return frames;
+}
+
 export function snapshot({ maxChars = 20_000, structure, textOffset = 0, ...scope }: Args<"page_snapshot">): Static<typeof SnapshotResult> {
 	const body = document.body ?? document.documentElement;
 	const [root = body] = target(scope, body);
@@ -166,6 +180,7 @@ export function snapshot({ maxChars = 20_000, structure, textOffset = 0, ...scop
 	}
 	const text = pageText(root);
 	const [shown, truncated] = cut(text.slice(textOffset), maxChars);
+	const frames = foreignFrames(root);
 	return {
 		url: clip(location.href, LIMITS.url)[0],
 		title: clip(document.title, LIMITS.title)[0],
@@ -177,6 +192,7 @@ export function snapshot({ maxChars = 20_000, structure, textOffset = 0, ...scop
 		elementsTruncated,
 		viewport: { height: innerHeight, scrollY: Math.round(window.scrollY), scrollHeight: document.documentElement.scrollHeight },
 		...(structure ? { structure: structureOf(root) } : {}),
+		...(frames.length ? { frames } : {}),
 	};
 }
 

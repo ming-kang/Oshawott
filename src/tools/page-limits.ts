@@ -20,6 +20,7 @@ export const LIMITS = {
 	lists: 10,
 	items: 100,
 	item: 200,
+	frames: 10,
 	extractItems: 100,
 	extractItemsMax: 1_000,
 	extractFields: 20,

@@ -284,6 +284,14 @@ try {
 	step("native click and typing reach the page as trusted input", attached.reason === undefined && typed.native && readBack.value === "otters"
 		&& await log() === "click:true input:true enter:true:otters ", await log());
 
+	const { frames } = await page("page_snapshot", {});
+	const framed = frames?.find((each) => each.url.includes("/native-frame"));
+	await call("input", { steps: press({ x: framed.x + 20, y: framed.y + framed.height / 2 }) });
+	const focusInFrame = await page("aim", { action: "type" });
+	await call("input", { steps: [{ kind: "key", key: "a", commands: ["selectAll"] }, { kind: "text", text: "4242" }] });
+	const card = await nativeTab.frames().find((each) => each.url().includes("/native-frame")).$eval("#card", (input) => input.value);
+	step("a frame from another site: the snapshot lists it, a native click focuses it, typing without a ref replaces its field", framed.url.startsWith("http://localhost") && focusInFrame.frame === true && card === "4242", `${JSON.stringify(framed)}; field “${card}”`);
+
 	const confirmed = await click("Ask");
 	const blocked = await call("siteAccess").then(() => "allowed", (error) => error.message.split("\n")[0]);
 	await call("answerDialog", { accept: true });

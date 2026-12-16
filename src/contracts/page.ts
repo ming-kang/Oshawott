@@ -49,6 +49,8 @@ export const Aimed = obj({
 	detail: opt(str()),
 	/** page_type: a password field, whose value is never read back. */
 	secret: opt(bool()),
+	/** page_type: the focused field is inside another site's frame, out of reach: keys select its content, and nothing reads it back. */
+	frame: opt(bool()),
 });
 export type Aimed = Static<typeof Aimed>;
 

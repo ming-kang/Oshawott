@@ -131,6 +131,20 @@ export function frameDoc(element: Element): Document | null {
 	}
 }
 
+/** The element with the keyboard focus, through open shadow roots and same-origin frames; a foreign frame is as deep as it goes. */
+export function focusedElement(): Element | null {
+	let active = document.activeElement;
+	for (;;) {
+		if (!active) return null;
+		const inner = shadowOf(active)?.activeElement ?? frameDoc(active)?.activeElement;
+		if (!inner || inner === active || inner === inner.ownerDocument.body) return active;
+		active = inner;
+	}
+}
+
+/** A frame whose document this page cannot reach: another site's, or a sandboxed one. */
+export const foreignFrame = (element: Element) => (element.localName === "iframe" || element.localName === "frame") && frameDoc(element) === null;
+
 /**
  * Nothing inside a `display: none` subtree renders, so scans never descend into one. `checkVisibility`
  * answers box existence from layout without a computed style; only boxless elements (a hidden subtree

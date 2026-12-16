@@ -30,6 +30,10 @@ export function renderSnapshot(snapshot: Static<typeof SnapshotResult>): string 
 			: `Elements (${snapshot.elements.length}):`,
 	];
 	for (const element of snapshot.elements) lines.push(renderElement(element));
+	if (snapshot.frames?.length) {
+		lines.push("Frames from other sites (not read here: page_screenshot shows them; with native input, page_click at a point inside and page_type without ref act in them):");
+		for (const frame of snapshot.frames) lines.push(`- ${frame.url} at x=${frame.x} y=${frame.y} ${frame.width}×${frame.height}`);
+	}
 	for (const table of snapshot.structure?.tables ?? []) {
 		lines.push(`Table [${table.ref}]${table.caption === undefined ? "" : ` "${table.caption}"`}`);
 		if (table.headers.length) lines.push(table.headers.join(" | "));

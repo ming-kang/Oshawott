@@ -30,6 +30,8 @@ export const InputStep = obj({
 	deltaY: opt(num()),
 	key: opt(str({ max: 32 })),
 	text: opt(str()),
+	/** key: editing commands the key runs, as "selectAll" — the same on every platform, unlike its shortcut. */
+	commands: opt(arr(str({ max: 32 }), { max: 4 })),
 	modifiers: opt(arr(oneOf(...MODIFIERS), { max: MODIFIERS.length })),
 	ms: opt(int({ min: 0, max: 1_000 })),
 });

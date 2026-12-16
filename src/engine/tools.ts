@@ -196,8 +196,10 @@ function inputSteps(action: AimArgs["action"], args: Record<string, unknown>, ai
 			return [{ kind: "key", key: String(args.key), modifiers }];
 		case "type": {
 			const text = String(args.text ?? "");
-			// The page selected the field's content: text replaces it, and an empty text deletes it.
-			return [text ? { kind: "text", text } : { kind: "key", key: "Delete" }];
+			// The page selected the field's content — or, in a frame out of its reach, a select-all key does — so text
+			// replaces it, and an empty text deletes it.
+			const select: InputStep[] = aimed.frame ? [{ kind: "key", key: "a", commands: ["selectAll"] }] : [];
+			return [...select, text ? { kind: "text", text } : { kind: "key", key: "Delete" }];
 		}
 		case "drag": {
 			const to = { x: aimed.toX ?? at.x, y: aimed.toY ?? at.y };
@@ -422,7 +424,7 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 		const input = (steps: InputStep[]) => browser(context, (browser) => browser.input({ tabId, steps }, context));
 		const { dialog } = await input(inputSteps(action, args, aimed));
 		if (action !== "type" || dialog) return { result: { ok: true, ...(aimed.detail ? { detail: aimed.detail } : {}) }, dialog };
-		const back = aimed.secret ? {} : await page.field({ ref: String(args.ref), text: String(args.text ?? "") }, context);
+		const back = aimed.secret || args.ref === undefined ? {} : await page.field({ ref: String(args.ref), text: String(args.text ?? "") }, context);
 		const submitted = args.submit === true ? await input([{ kind: "key", key: "Enter" }]) : {};
 		return {
 			result: { ok: true, detail: [aimed.detail, back.note].filter(Boolean).join(" "), ...(back.value === undefined ? {} : { value: back.value }) },

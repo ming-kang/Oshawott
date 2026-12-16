@@ -61,6 +61,8 @@ export const SnapshotResult = obj({
 	/** True when `elements` reached the cap and more interactive elements exist. */
 	elementsTruncated: bool(),
 	structure: opt(Structure),
+	/** Frames from another site, which no snapshot reads into, with their boxes in viewport CSS pixels. */
+	frames: opt(arr(obj({ url: str(), x: num(), y: num(), width: num(), height: num() }))),
 	/** The top viewport's height and scroll position, the `offscreen` marks' frame of reference. */
 	viewport: opt(obj({ height: int(), scrollY: int(), scrollHeight: int() })),
 });
@@ -151,7 +153,8 @@ export const pageTools = {
 			"document only — selectors never reach into page components or frames, refs do) limits the snapshot to " +
 			"that element's subtree; `structure` adds the visible tables and lists as data; `textOffset` continues a " +
 			"cut page text from that character offset. `offscreen` marks elements outside the viewport: scroll to " +
-			"them before acting. A selector that matches nothing is an error.",
+			"them before acting. `frames` lists frames from other sites, which no snapshot reads: page_screenshot " +
+			"shows them. A selector that matches nothing is an error.",
 		args: {
 			maxChars: opt(int({ min: 200, max: 200_000 })),
 			ref: opt(str()),
@@ -223,10 +226,11 @@ export const pageTools = {
 	page_type: spec({
 		description:
 			"Type text into the text field or editable element with this `ref`, replacing its content; `submit` presses " +
-			"Enter after it. A ref naming a page component types into the field it hosts inside. Not for dropdowns " +
-			"(page_select) or checkboxes (page_click). The result reports the value " +
-			"the field actually holds, which the page may have reformatted or rejected.",
-		args: { ref: str(), text: str(), submit: opt(bool()) },
+			"Enter after it. A ref naming a page component types into the field it hosts inside. Without `ref` it types " +
+			"into the field that has the keyboard focus — with native input, also one inside another site's frame, " +
+			"focused by a page_click at its coordinates. Not for dropdowns (page_select) or checkboxes (page_click). " +
+			"The result reports the value the field actually holds, which the page may have reformatted or rejected.",
+		args: { ref: opt(str()), text: str(), submit: opt(bool()) },
 		result: Done,
 		replay: "unsafe",
 	}),

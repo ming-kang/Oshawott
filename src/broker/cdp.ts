@@ -38,17 +38,21 @@ type Button = keyof typeof BUTTON_BITS;
 
 const modifierMask = (modifiers: readonly string[] = []) => modifiers.reduce((mask, name) => mask | (MODIFIER_BITS[name] ?? 0), 0);
 
-function keyEvent(type: string, definition: KeyDefinition, modifiers: number, text?: string) {
+function keyEvent(type: string, definition: KeyDefinition, modifiers: number, text?: string, commands?: readonly string[]) {
 	return {
 		type, modifiers, key: definition.key, code: definition.code,
 		windowsVirtualKeyCode: definition.keyCode, nativeVirtualKeyCode: definition.keyCode,
 		location: definition.location ?? 0,
 		...(text === undefined ? {} : { text, unmodifiedText: text }),
+		...(commands?.length ? { commands } : {}),
 	};
 }
 
-/** Modifiers down, the key down and up, modifiers up in reverse. Control or Meta make it a shortcut, which types nothing. */
-function keyCommands(name: string, modifiers: readonly string[] = []): [string, object][] {
+/**
+ * Modifiers down, the key down and up, modifiers up in reverse. Control or Meta make it a shortcut, which types
+ * nothing; so do `editing` commands, which the key runs instead.
+ */
+function keyCommands(name: string, modifiers: readonly string[] = [], editing?: readonly string[]): [string, object][] {
 	const definition = keyDefinition(name);
 	const commands: [string, object][] = [];
 	let held = 0;
@@ -56,11 +60,11 @@ function keyCommands(name: string, modifiers: readonly string[] = []): [string, 
 		held |= MODIFIER_BITS[modifier] ?? 0;
 		commands.push(["Input.dispatchKeyEvent", keyEvent("rawKeyDown", keyDefinition(modifier), held)]);
 	}
-	const shortcut = (held & (MODIFIER_BITS.Control! | MODIFIER_BITS.Meta!)) !== 0;
+	const shortcut = (held & (MODIFIER_BITS.Control! | MODIFIER_BITS.Meta!)) !== 0 || Boolean(editing?.length);
 	const shifted = (held & MODIFIER_BITS.Shift!) !== 0 && definition.text !== undefined && /^[a-z]$/.test(definition.text);
 	const text = shortcut ? undefined : shifted ? definition.text!.toUpperCase() : definition.text;
 	const pressed = shifted ? { ...definition, key: definition.key.toUpperCase() } : definition;
-	commands.push(["Input.dispatchKeyEvent", keyEvent(text === undefined ? "rawKeyDown" : "keyDown", pressed, held, text)]);
+	commands.push(["Input.dispatchKeyEvent", keyEvent(text === undefined ? "rawKeyDown" : "keyDown", pressed, held, text, editing)]);
 	commands.push(["Input.dispatchKeyEvent", keyEvent("keyUp", pressed, held)]);
 	for (const modifier of [...modifiers].reverse()) {
 		held &= ~(MODIFIER_BITS[modifier] ?? 0);
@@ -299,7 +303,7 @@ export class Debuggers {
 			case "wheel":
 				return [["Input.dispatchMouseEvent", { type: "mouseWheel", ...point, button: "none", deltaX: step.deltaX ?? 0, deltaY: step.deltaY ?? 0, modifiers }]];
 			case "key":
-				return keyCommands(step.key ?? "", step.modifiers);
+				return keyCommands(step.key ?? "", step.modifiers, step.commands);
 			case "text":
 				return [["Input.insertText", { text: step.text ?? "" }]];
 			default:

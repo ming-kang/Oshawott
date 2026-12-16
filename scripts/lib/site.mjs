@@ -94,6 +94,7 @@ export const NATIVE_PAGE = `<!doctype html><title>Native fixture</title>
 <button id="save" onclick="fetch('/api/save',{method:'POST'}).then(r=>log('saved:'+r.status))">Save</button>
 <div id="card" class="zone" draggable="true" tabindex="0" aria-label="Card" ondragstart="event.dataTransfer.setData('text/plain','card')">Card</div>
 <div id="drop" class="zone" tabindex="0" aria-label="Drop zone" ondragover="event.preventDefault()" ondrop="event.preventDefault();log('drop:'+event.dataTransfer.getData('text/plain'))">Drop here</div>
+<iframe title="Payment" src="FRAME_ORIGIN/native-frame" style="display:block;width:320px;height:40px;border:1px solid #888"></iframe>
 <pre id="log"></pre><script>function log(t){document.getElementById('log').textContent+=t+' '}</script>`;
 
 export const TEST_DOWNLOAD = `${JSON.stringify({ items: [1, 2, 3], note: "Oshawott 文件" })}\n`;
@@ -155,7 +156,9 @@ export async function testSite({ page = TEST_PAGE, routes = {} } = {}) {
 		if (req.url === "/nested") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NESTED_PAGE);
 		if (req.url === "/nested-frame") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NESTED_FRAME);
 		if (req.url === "/extract") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(EXTRACT_PAGE);
-		if (req.url === "/native") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NATIVE_PAGE);
+		// The frame comes from another origin: the same server under another host name.
+		if (req.url === "/native") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NATIVE_PAGE.replace("FRAME_ORIGIN", `http://localhost:${req.socket.localPort}`));
+		if (req.url === "/native-frame") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end('<!doctype html><body style="margin:0"><input id="card" aria-label="Card number" value="old" style="width:100%;height:100%;box-sizing:border-box">');
 		if (req.method === "POST" && req.url === "/api/save") return res.writeHead(500, { "content-type": "application/json" }).end("{}");
 		if (req.url?.startsWith("/inspect")) {
 			const strict = req.url === "/inspect-csp" ? { "content-security-policy": "default-src 'none'; script-src 'none'" } : {};

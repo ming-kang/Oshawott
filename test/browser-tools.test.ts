@@ -584,6 +584,12 @@ test("with native input, an action goes through the browser's input where the pa
 		assert.deepEqual(log, ["aim type", 'input [{"kind":"text","text":"Ada"}]', "field", 'input [{"kind":"key","key":"Enter"}]']);
 		assert.match(textOf(typed), /Typed into textbox "Name"\. The field now holds "Ada L\."/);
 
+		// Without a ref, into another site's frame: a select-all key stands in for the page's selection, and nothing reads it back.
+		log.length = 0;
+		aimed = { native: true, frame: true, detail: "Typed into the focused field of a frame from another site." };
+		await f.call("page_type", { text: "4242" }, 7);
+		assert.deepEqual(log, ["aim type", 'input [{"kind":"key","key":"a","commands":["selectAll"]},{"kind":"text","text":"4242"}]']);
+
 		// A native widget or a covered target: page events act, and native input sends nothing.
 		log.length = 0;
 		aimed = { native: false };
