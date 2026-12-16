@@ -104,9 +104,14 @@ export const textOf = (element: Element) => (isHtml(element) ? element.innerText
 
 export const HIGHLIGHT_TAG = "oshawott-highlight";
 
-// A content script reaches closed shadow roots only through these extension-only accessors.
+/** The elements the DOM lets host a shadow root, besides custom elements. */
+const SHADOW_HOSTS = new Set(["article", "aside", "blockquote", "body", "div", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "main", "nav", "p", "section", "span"]);
+
+// A content script reaches closed shadow roots only through these extension-only accessors, each a costly call
+// on a full scan, so elements that cannot host a root skip them.
 export function shadowOf(element: Element): ShadowRoot | null {
 	if (element.shadowRoot) return element.shadowRoot;
+	if (!element.localName.includes("-") && !SHADOW_HOSTS.has(element.localName)) return null;
 	try {
 		const root = (globalThis as { chrome?: { dom?: { openOrClosedShadowRoot?: (host: Element) => ShadowRoot } } })
 			.chrome?.dom?.openOrClosedShadowRoot?.(element);
@@ -158,14 +163,18 @@ function displayNone(element: Element): boolean {
 
 /** `root` and every element under it in document order, descending into shadow roots and same-origin frames. */
 export function* deep(root: Element): Generator<Element> {
-	if (root.localName === HIGHLIGHT_TAG) return;
-	yield root;
-	if (displayNone(root)) return;
-	const shadow = shadowOf(root);
-	if (shadow) for (const child of shadow.children) yield* deep(child);
-	for (const child of root.children) yield* deep(child);
-	const frame = frameDoc(root);
-	if (frame?.documentElement) yield* deep(frame.documentElement);
+	// An explicit stack, pushed in reverse: nested generators cost several times the walk itself.
+	const stack = [root];
+	for (let next = stack.pop(); next; next = stack.pop()) {
+		if (next.localName === HIGHLIGHT_TAG) continue;
+		yield next;
+		if (displayNone(next)) continue;
+		const frame = frameDoc(next)?.documentElement;
+		if (frame) stack.push(frame);
+		for (let child = next.lastElementChild; child; child = child.previousElementSibling) stack.push(child);
+		const shadow = shadowOf(next);
+		for (let child = shadow?.lastElementChild; child; child = child.previousElementSibling) stack.push(child);
+	}
 }
 
 export function* deepMatching(root: Element, selector: string): Generator<Element> {
