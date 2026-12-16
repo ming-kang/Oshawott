@@ -4,7 +4,7 @@ import { type Context, createHost, defineFacet, type Host } from "../lib/chord.t
 import { Serial } from "../lib/serial.ts";
 import { isFileUrl } from "../platform/patterns.ts";
 import { ext, type TabInfo } from "../platform/webext.ts";
-import { Debuggers } from "./cdp.ts";
+import { Debuggers, type Observed } from "./cdp.ts";
 import { WebRequests } from "./requests.ts";
 
 export const WAKE_ALARM = "oshawott:wake";
@@ -48,7 +48,7 @@ const tabsOf = (tabs: readonly TabInfo[]) => tabs.map(tabOf);
 interface LoadWait {
 	/** The navigation to wait for, run once the listeners are attached. */
 	trigger?: () => Promise<unknown>;
-	/** The tab is already known to be loading, so its next `complete` counts. */
+	/** The tab counts as loading: its next `complete` ends the wait, as does one it already reached. */
 	loading?: boolean;
 	/** Watch an action's side effects instead of a navigation: give up after this long without a load, count any `complete`, and let a closing tab end the wait. */
 	settleMs?: number;
@@ -387,11 +387,13 @@ export async function startBroker(context: Context): Promise<Host<Principal>> {
 							settle: async ({ tabId, cursor }) => {
 								const begun = Date.now();
 								const loaded = await loadEnded(tabId, { settleMs: SETTLE_WINDOW_MS });
-								const tab = tabOf(await ext.tabs.get(tabId));
 								// A window that passed without a load counts toward the requests' quiet; a loaded page's own requests start after it.
 								const quietSince = loaded ? Date.now() : begun;
-								if (native.attached(tabId)) return { tab, ...await native.observe(tabId, cursor ?? native.cursor(tabId)!, quietSince) };
-								return { tab, ...(cursor === undefined ? {} : await requests.observe(tabId, cursor, quietSince)) };
+								const observed: Observed = native.attached(tabId) ? await native.observe(tabId, cursor ?? native.cursor(tabId)!, quietSince)
+									: cursor === undefined ? {} : await requests.observe(tabId, cursor, quietSince);
+								// A load the requests led to — a form sent by fetch, then a redirect — ends the settle too; a frozen page loads nothing.
+								if (!observed.dialog) await loadEnded(tabId, { loading: true, settleMs: 0 });
+								return { tab: tabOf(await ext.tabs.get(tabId)), ...observed };
 							},
 							capture: async ({ tabId, native: wanted }) => ({ dataUrl: await captureTab(tabId, wanted === true) }),
 							session: async () => {

@@ -262,7 +262,7 @@ test("stopping a site access wait rejects and removes its listener", async () =>
 });
 
 test("settle returns once the load an action started completes, not at the load timeout", async () => {
-	const { settle, close } = await client();
+	const { browser, settle, close } = await client();
 	try {
 		tabs.set(7, tab(7));
 		const at = performance.now();
@@ -275,6 +275,22 @@ test("settle returns once the load an action started completes, not at the load 
 		assert.equal((await pending).tab.tabId, 7);
 		const elapsed = performance.now() - at;
 		assert.ok(elapsed < 5_000, `settle on a navigating tab took ${Math.round(elapsed)}ms`);
+
+		// A form sent by fetch, then a redirect: the load starts only once the action's request ended, long after the action.
+		tabs.set(9, tab(9));
+		const { cursor } = await browser.watch({ tabId: 9 }, context);
+		const sent = browser.settle({ tabId: 9, cursor: cursor! }, context);
+		setTimeout(() => request("onBeforeRequest", { requestId: "login", tabId: 9, method: "POST", url: "https://example.com/login" }), 20);
+		setTimeout(() => request("onCompleted", { requestId: "login", tabId: 9, statusCode: 200 }), 450);
+		setTimeout(() => {
+			tabs.get(9)!.status = "loading";
+			fire(9, "loading");
+		}, 470);
+		setTimeout(() => {
+			Object.assign(tabs.get(9)!, { status: "complete", url: "https://example.com/home" });
+			fire(9, "complete");
+		}, 800);
+		assert.equal((await sent).tab.url, "https://example.com/home");
 	} finally {
 		await close();
 	}
