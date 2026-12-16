@@ -64,6 +64,22 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 		const active = (await ext.tabs.get(target!.id!)).active;
 		const { dataUrl } = await background.oshawott.browser("capture", { tabId: target!.id! });
 		step("page_screenshot pictures the target tab", dataUrl.startsWith("data:image/"), `${active ? "active" : "background"} tab; ${dataUrl.length} chars`);
+		const native = new URL("/native", origin).href;
+		const saving = await ext.tabs.create({ url: native, active: false });
+		try {
+			// A new tab reports a complete about:blank before its URL loads.
+			await until(async () => {
+				const now = await ext.tabs.get(saving.id!);
+				return now.url === native && now.status === "complete";
+			});
+			const save = (await background.oshawott.page(saving.id!, "page_snapshot", {})).elements.find((e: { name: string }) => e.name === "Save").ref;
+			const { cursor } = await background.oshawott.browser("watch", { tabId: saving.id! });
+			await background.oshawott.page(saving.id!, "page_click", { ref: save });
+			const { requests } = await background.oshawott.browser("settle", { tabId: saving.id!, cursor });
+			step("webRequest reports the request an action started", requests?.length === 1 && requests[0].status === 500, JSON.stringify(requests));
+		} finally {
+			await ext.tabs.remove(saving.id!);
+		}
 
 		steps.push(...await testPageTools(origin, (tabId, tool, args) => background.oshawott.page(tabId, tool, args)));
 		steps.push(...await testLocalFilePage(origin, (tabId, tool, args) => background.oshawott.page(tabId, tool, args)));

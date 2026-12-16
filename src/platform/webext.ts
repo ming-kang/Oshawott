@@ -33,6 +33,18 @@ export interface TabInfo {
 	readonly lastAccessed?: number;
 }
 
+export interface WebRequestEvent<D> {
+	addListener(listener: (details: D) => void, filter: { urls: string[]; types?: string[] }): void;
+	removeListener(listener: (details: D) => void): void;
+}
+
+interface RequestDetails {
+	readonly requestId: string;
+	readonly tabId: number;
+	readonly method: string;
+	readonly url: string;
+}
+
 export interface Debuggee {
 	readonly tabId?: number;
 }
@@ -103,6 +115,12 @@ export interface WebExt {
 	};
 	readonly action: {
 		readonly onClicked: WebExtEvent<(tab: TabInfo) => void>;
+	};
+	/** Observation only: what requests tabs make and how they end. */
+	readonly webRequest?: {
+		readonly onBeforeRequest: WebRequestEvent<RequestDetails>;
+		readonly onCompleted: WebRequestEvent<RequestDetails & { readonly statusCode: number }>;
+		readonly onErrorOccurred: WebRequestEvent<RequestDetails & { readonly error: string }>;
 	};
 	/** Chromium only: the DevTools protocol on a tab. Attaching shows the browser's "started debugging" bar. */
 	readonly debugger?: {

@@ -314,7 +314,8 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 	/**
 	 * What the page did after an action: a navigation (refs are then stale and the origin re-binds silently), or its
 	 * title, newly opened dialogs, elements that appeared, the target's new state and tabs the action opened; with
-	 * native input (`cursor`), also the requests it started, alerts it showed and a JavaScript dialog it waits on.
+	 * a `cursor` from `watch`, also the requests it started; with native input, alerts it showed and a JavaScript dialog it
+	 * waits on.
 	 * A failure here must never fail an action that succeeded, so this reports nothing when the tab or the page
 	 * cannot be read — except a dialog native input already saw.
 	 */
@@ -459,10 +460,11 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 		// Attached before the page measures anything: the debugging bar that attaching opens moves the page.
 		const action = row.native?.(rest);
 		const native = row.receipt && nativeInput() ? await browser(context, (browser) => browser.native({ tabId: tab.tabId }, context)) : undefined;
-		const cursor = native?.cursor;
+		const attached = native !== undefined && native.reason === undefined;
+		const cursor = row.receipt ? (await browser(context, (browser) => browser.watch({ tabId: tab.tabId }, context))).cursor : undefined;
 		let dialog: Dialog | undefined;
 		const result = await withPage(host, tab.tabId, context, async (page): Promise<Results[N]> => {
-			if (cursor !== undefined && action !== undefined) {
+			if (attached && action !== undefined) {
 				const aimed = await page.aim(aimArgs(action, rest, receiptId), context);
 				if (aimed.native) {
 					const done = await actNatively(page, tab.tabId, action, rest, aimed, context);
@@ -471,7 +473,7 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 				}
 			}
 			const acting = options.call?.(page, receiptId) ?? callPageTool(page, name, pageArgs, context);
-			if (cursor === undefined) return acting;
+			if (!attached) return acting;
 			const outcome = await orDialog(acting, tab.tabId, context);
 			if ("value" in outcome) return outcome.value;
 			dialog = outcome.dialog;
@@ -748,10 +750,8 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 			let reason: NativeUnavailable | "off" | undefined;
 			if (!open) {
 				// Not watching this tab yet: attaching reports a dialog already open.
-				const native: { cursor?: number; reason?: NativeUnavailable | "off" } = nativeInput()
-					? await browser(context, (browser) => browser.native({ tabId: tab.tabId }, context)) : { reason: "off" };
-				reason = native.reason;
-				if (native.cursor !== undefined) open = await browser(context, (browser) => browser.dialog({ tabId: tab.tabId, waitMs: 300 }, context));
+				reason = nativeInput() ? (await browser(context, (browser) => browser.native({ tabId: tab.tabId }, context))).reason : "off";
+				if (reason === undefined) open = await browser(context, (browser) => browser.dialog({ tabId: tab.tabId, waitMs: 300 }, context));
 			}
 			if (!open) {
 				throw new Error(reason === undefined ? `No dialog is open on tab ${tab.tabId}.`
@@ -763,7 +763,7 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 			const answer = !args.accept ? "Cancel" : open.type === "prompt" && args.text !== undefined ? `OK with “${args.text.slice(0, 80)}”` : "OK";
 			const park = await approve(api, confirmActions(), "page_dialog", `${asked}: ${answer}`, tab.url, context, note);
 			if (park) return park;
-			const { cursor } = await browser(context, (browser) => browser.native({ tabId: tab.tabId }, context));
+			const { cursor } = await browser(context, (browser) => browser.watch({ tabId: tab.tabId }, context));
 			await browser(context, (browser) => browser.answerDialog({ tabId: tab.tabId, accept: args.accept, ...(args.text === undefined ? {} : { text: args.text }) }, context));
 			const receipt = await receiptOf(tab, onTarget, api, context, crypto.randomUUID(), { cursor });
 			const detail = `${args.accept ? "Accepted" : "Dismissed"} ${asked}.`;

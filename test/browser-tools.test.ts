@@ -548,7 +548,7 @@ test("with native input, an action goes through the browser's input where the pa
 	let aimed: Aimed = { native: true, x: 10, y: 20, detail: 'Clicked button "Buy now".' };
 	const f = await fixture([tab(7, "example.com")], {
 		browser: {
-			native: async () => ({ cursor: 0 }),
+			native: async () => ({}),
 			input: async ({ steps }) => {
 				log.push(`input ${JSON.stringify(steps)}`);
 				return {};
@@ -609,7 +609,7 @@ test("a dialog an action opens is reported without waiting on the frozen page, a
 	let settledCalls = 0;
 	const f = await fixture([tab(7, "example.com")], {
 		browser: {
-			native: async () => ({ cursor: 0 }),
+			native: async () => ({}),
 			input: async () => {
 				open = confirm;
 				return { dialog: confirm };

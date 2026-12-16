@@ -42,6 +42,18 @@ let onCommand: (tabId: number, method: string, params?: Record<string, unknown>)
 const emit = (tabId: number, method: string, params: unknown) => {
 	for (const listener of [...debuggerEvents]) listener({ tabId }, method, params);
 };
+type WebRequestStage = "onBeforeRequest" | "onCompleted" | "onErrorOccurred";
+const webRequestListeners = new Map<WebRequestStage, Set<(details: object) => void>>();
+const webRequestEvent = (stage: WebRequestStage) => ({
+	addListener: (listener: (details: object) => void) => {
+		if (!webRequestListeners.has(stage)) webRequestListeners.set(stage, new Set());
+		webRequestListeners.get(stage)!.add(listener);
+	},
+	removeListener: (listener: (details: object) => void) => webRequestListeners.get(stage)?.delete(listener),
+});
+const request = (stage: WebRequestStage, details: object) => {
+	for (const listener of [...webRequestListeners.get(stage) ?? []]) listener(details);
+};
 
 (globalThis as { browser?: unknown }).browser = {
 	permissions: {
@@ -89,6 +101,7 @@ const emit = (tabId: number, method: string, params: unknown) => {
 		get: async (key: string) => ({ [key]: sessionStore[key] }),
 		set: async (items: Record<string, unknown>) => { Object.assign(sessionStore, items); },
 	} },
+	webRequest: { onBeforeRequest: webRequestEvent("onBeforeRequest"), onCompleted: webRequestEvent("onCompleted"), onErrorOccurred: webRequestEvent("onErrorOccurred") },
 	debugger: {
 		attach: async ({ tabId }: Debuggee) => {
 			if (attached.has(tabId!) || foreign.has(tabId!)) throw new Error(`Another debugger is already attached to the tab with id: ${tabId}.`);
@@ -374,8 +387,7 @@ test("native input stops at a dialog it opens, page tools refuse the frozen page
 			}
 			return {};
 		};
-		const { cursor } = await browser.native({ tabId: 21 }, context);
-		assert.equal(typeof cursor, "number");
+		assert.deepEqual(await browser.native({ tabId: 21 }, context), {});
 		const at = { x: 10, y: 20 };
 		const outcome = await browser.input({ tabId: 21, steps: [
 			{ kind: "move", ...at }, { kind: "down", ...at, clickCount: 1 }, { kind: "up", ...at, clickCount: 1 },
@@ -415,7 +427,8 @@ test("settle waits for the requests an action started and reports how they ended
 	const { browser, close } = await client();
 	try {
 		tabs.set(22, tab(22));
-		const { cursor } = await browser.native({ tabId: 22 }, context);
+		await browser.native({ tabId: 22 }, context);
+		const { cursor } = await browser.watch({ tabId: 22 }, context);
 		emit(22, "Network.requestWillBeSent", { requestId: "old", type: "Fetch", request: { method: "GET", url: "https://example.com/before" } });
 		const at = performance.now();
 		const settled = browser.settle({ tabId: 22, cursor: cursor! + 1 }, context);
@@ -435,6 +448,18 @@ test("settle waits for the requests an action started and reports how they ended
 		assert.deepEqual(alerts, ["Saved?"]);
 		assert.equal(dialog, undefined);
 		assert.ok(commands.some((each) => each.tabId === 22 && each.method === "Page.handleJavaScriptDialog"));
+
+		// Without the debugger, webRequest watches the tab for the action: only its own requests, redirects in place.
+		await browser.releaseNative({}, context);
+		const { cursor: watched } = await browser.watch({ tabId: 22 }, context);
+		const later = browser.settle({ tabId: 22, cursor: watched! }, context);
+		setTimeout(() => {
+			request("onBeforeRequest", { requestId: "9", tabId: 22, method: "GET", url: "https://example.com/api/list" });
+			request("onBeforeRequest", { requestId: "10", tabId: 99, method: "GET", url: "https://other.example/elsewhere" });
+			request("onBeforeRequest", { requestId: "9", tabId: 22, method: "GET", url: "https://example.com/api/list?page=1" });
+		}, 50);
+		setTimeout(() => request("onErrorOccurred", { requestId: "9", tabId: 22, method: "GET", url: "https://example.com/api/list?page=1", error: "net::ERR_CONNECTION_RESET" }), 150);
+		assert.deepEqual((await later).requests, [{ method: "GET", url: "https://example.com/api/list?page=1", error: "ERR_CONNECTION_RESET" }]);
 	} finally {
 		await browser.releaseNative({}, context);
 		await close();
@@ -445,7 +470,7 @@ test("the user's Cancel on the debugging bar keeps native input off until it is 
 	const { browser, close } = await client();
 	try {
 		tabs.set(23, tab(23));
-		assert.equal(typeof (await browser.native({ tabId: 23 }, context)).cursor, "number");
+		assert.deepEqual(await browser.native({ tabId: 23 }, context), {});
 		attached.delete(23);
 		for (const listener of [...debuggerDetaches]) listener({ tabId: 23 }, "canceled_by_user");
 		assert.deepEqual(await browser.native({ tabId: 23 }, context), { reason: "declined" });
@@ -457,7 +482,7 @@ test("the user's Cancel on the debugging bar keeps native input off until it is 
 		foreign.delete(23);
 		// A session this extension holds but forgot, as after a worker restart, is taken back.
 		attached.add(23);
-		assert.equal(typeof (await browser.native({ tabId: 23 }, context)).cursor, "number");
+		assert.deepEqual(await browser.native({ tabId: 23 }, context), {});
 	} finally {
 		await browser.releaseNative({}, context);
 		await close();

@@ -34,7 +34,7 @@ export function fakeBrowser(overrides: Partial<BrowserMembers> = {}): BrowserMem
 		openTab: unused, navigateTab: unused, activateTab: unused, closeTab: async () => null,
 		settle: unused, capture: unused, session: async () => "test-session",
 		attach: async () => null, siteAccess: async () => null, armWake: async () => null,
-		native: async () => ({ reason: "unsupported" as const }), input: unused, dialog: async () => null,
+		watch: async () => ({}), native: async () => ({ reason: "unsupported" as const }), input: unused, dialog: async () => null,
 		answerDialog: unused, releaseNative: async () => null,
 		...overrides,
 	};

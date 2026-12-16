@@ -1,9 +1,10 @@
 // Native input through Chromium's debugger (the DevTools protocol on one tab): trusted pointer and key events, the
 // page's JavaScript dialogs, the XHR and fetch requests an action starts, and screenshots of a tab by id.
-import type { Dialog, InputStep, NativeUnavailable, Request } from "../contracts/browser.ts";
+import type { Dialog, InputStep, NativeUnavailable } from "../contracts/browser.ts";
 import { keyDefinition, type KeyDefinition } from "../lib/keys.ts";
 import { KeyedSerial } from "../lib/serial.ts";
 import { type Debuggee, ext } from "../platform/webext.ts";
+import { type Listed, RequestLog } from "./requests.ts";
 
 type DebuggerApi = NonNullable<typeof ext.debugger>;
 
@@ -16,12 +17,6 @@ const COMMAND_TIMEOUT_MS = 10_000;
 const CAPTURE_TIMEOUT_MS = 5_000;
 /** Survives worker restarts but not the browser's: the user's "Cancel" on the bar holds for this browser session. */
 const DECLINED_KEY = "oshawott-native-declined";
-const KEEP_REQUESTS = 200;
-/** After an action: requests it started may finish within this long, and the network counts as idle after this quiet. */
-const NETWORK_SETTLE_MS = 3_000;
-const NETWORK_QUIET_MS = 150;
-const LISTED_REQUESTS = 5;
-const MAX_URL = 200;
 const MAX_MESSAGE = 500;
 const TRACKED = new Set(["XHR", "Fetch"]);
 
@@ -76,58 +71,17 @@ function keyCommands(name: string, modifiers: readonly string[] = []): [string, 
 
 // ── Tabs ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-interface Tracked { seq: number; method: string; url: string; status?: number; error?: string; done: boolean }
-
-/** What the debugger knows of one attached tab. */
-class TabState {
+/** What the debugger knows of one attached tab: its requests, and a dialog, alerts and pointer state besides. */
+class TabState extends RequestLog {
 	dialog: Dialog | undefined;
 	alerts: string[] = [];
 	fileChooser = false;
-	readonly requests = new Map<string, Tracked>();
-	seq = 0;
 	buttons = 0;
 	button: Button | "none" = "none";
 	at = { x: 0, y: 0 };
-	readonly #waiters = new Set<() => void>();
-
-	notify() {
-		for (const waiter of [...this.#waiters]) waiter();
-	}
-
-	/** Resolves once `done()` holds — checked now and at each notify — or after `ms`, or when `signal` aborts. */
-	until(done: () => boolean, ms: number, signal?: AbortSignal): Promise<void> {
-		if (done() || signal?.aborted) return Promise.resolve();
-		return new Promise((resolve) => {
-			const finish = () => {
-				clearTimeout(timer);
-				this.#waiters.delete(check);
-				signal?.removeEventListener("abort", finish);
-				resolve();
-			};
-			const check = () => { if (done()) finish(); };
-			const timer = setTimeout(finish, ms);
-			this.#waiters.add(check);
-			signal?.addEventListener("abort", finish, { once: true });
-		});
-	}
-
-	pendingSince(cursor: number) {
-		for (const request of this.requests.values()) if (request.seq > cursor && !request.done) return true;
-		return false;
-	}
-
-	trim() {
-		if (this.requests.size <= KEEP_REQUESTS) return;
-		for (const [id, request] of this.requests) {
-			if (this.requests.size <= KEEP_REQUESTS) break;
-			if (request.done) this.requests.delete(id);
-		}
-	}
 }
 
-export interface Observed {
-	requests?: Request[];
-	requestsMore?: boolean;
+export interface Observed extends Listed {
 	alerts?: string[];
 	dialog?: Dialog;
 	fileChooser?: boolean;
@@ -160,13 +114,13 @@ export class Debuggers {
 	}
 
 	/** Attaches to the tab, or gives the reason native input cannot drive it. */
-	async native(tabId: number): Promise<{ cursor?: number; reason?: NativeUnavailable }> {
+	async native(tabId: number): Promise<{ reason?: NativeUnavailable }> {
 		if (!this.#api) return { reason: "unsupported" };
 		if (await this.#isDeclined()) return { reason: "declined" };
 		try {
-			const state = await this.#attach(tabId);
+			await this.#attach(tabId);
 			this.#touch();
-			return { cursor: state.seq };
+			return {};
 		} catch (error) {
 			console.debug("[oshawott broker] debugger", tabId, error);
 			return { reason: /already attached|another debugger/i.test(messageOf(error)) ? "busy" : "failed" };
@@ -219,36 +173,24 @@ export class Debuggers {
 		state.notify();
 	}
 
+	/** The cursor of an attached tab's requests: what a later `observe` lists requests after. */
+	cursor(tabId: number): number | undefined {
+		return this.#tabs.get(tabId)?.seq;
+	}
+
 	/**
-	 * What the tab did since `cursor`: waits until the XHR and fetch requests started since then are done — and the
-	 * network stayed quiet a moment — at most a few seconds, then lists them with alerts shown and a dialog left open.
+	 * What the tab did since `cursor`: the XHR and fetch requests started since then, once settled — a dialog cuts
+	 * that short, as the frozen page finishes nothing — with alerts shown and a dialog left open.
 	 */
 	async observe(tabId: number, cursor: number): Promise<Observed> {
 		const state = this.#tabs.get(tabId);
 		if (!state) return {};
-		const deadline = Date.now() + NETWORK_SETTLE_MS;
-		while (Date.now() < deadline && !state.dialog && this.#tabs.get(tabId) === state) {
-			if (state.pendingSince(cursor)) {
-				await state.until(() => !state.pendingSince(cursor) || state.dialog !== undefined, deadline - Date.now());
-				continue;
-			}
-			const seen = state.seq;
-			await state.until(() => state.seq !== seen || state.dialog !== undefined, Math.min(NETWORK_QUIET_MS, deadline - Date.now()));
-			if (state.seq === seen) break;
-		}
-		const since = [...state.requests.values()].filter((request) => request.seq > cursor);
-		const requests = since.slice(0, LISTED_REQUESTS).map(({ method, url, status, error, done }): Request => ({
-			method, url: clip(url, MAX_URL),
-			...(status === undefined ? {} : { status }),
-			...(error === undefined ? {} : { error }),
-			...(done ? {} : { pending: true }),
-		}));
+		const listed = await state.settle(cursor, () => state.dialog !== undefined || this.#tabs.get(tabId) !== state);
 		const alerts = state.alerts.splice(0);
 		const fileChooser = state.fileChooser;
 		state.fileChooser = false;
 		return {
-			...(requests.length ? { requests } : {}),
-			...(since.length > LISTED_REQUESTS ? { requestsMore: true } : {}),
+			...listed,
 			...(alerts.length ? { alerts } : {}),
 			...(state.dialog ? { dialog: state.dialog } : {}),
 			...(fileChooser ? { fileChooser } : {}),
@@ -389,34 +331,22 @@ export class Debuggers {
 				state.fileChooser = true;
 				return;
 			case "Network.requestWillBeSent": {
-				const { requestId, request, type, redirectResponse } = params as {
-					requestId: string; request: { url: string; method: string }; type?: string; redirectResponse?: unknown;
-				};
-				const known = state.requests.get(requestId);
-				if (known && redirectResponse) {
-					known.url = request.url;
-					return;
-				}
-				if (!type || !TRACKED.has(type)) return;
-				state.requests.set(requestId, { seq: ++state.seq, method: request.method, url: request.url, done: false });
-				state.trim();
-				state.notify();
+				// Each redirect hop repeats the request's id and type: it keeps the request's place.
+				const { requestId, request, type } = params as { requestId: string; request: { url: string; method: string }; type?: string };
+				if (type && TRACKED.has(type)) state.started(requestId, request.method, request.url);
 				return;
 			}
 			case "Network.responseReceived": {
 				const { requestId, response } = params as { requestId: string; response: { status: number } };
-				const known = state.requests.get(requestId);
-				if (known) known.status = response.status;
+				state.responded(requestId, response.status);
 				return;
 			}
 			case "Network.loadingFinished":
+				state.finished((params as { requestId: string }).requestId);
+				return;
 			case "Network.loadingFailed": {
 				const { requestId, errorText, canceled, blockedReason } = params as { requestId: string; errorText?: string; canceled?: boolean; blockedReason?: string };
-				const known = state.requests.get(requestId);
-				if (!known) return;
-				known.done = true;
-				if (method === "Network.loadingFailed") known.error = canceled ? "canceled" : blockedReason ? `blocked (${blockedReason})` : errorText || "failed";
-				state.notify();
+				state.finished(requestId, canceled ? "canceled" : blockedReason ? `blocked (${blockedReason})` : errorText || "failed");
 				return;
 			}
 		}

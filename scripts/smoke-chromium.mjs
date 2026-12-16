@@ -276,12 +276,12 @@ try {
 	const press = (at) => [{ kind: "move", x: at.x, y: at.y }, { kind: "down", x: at.x, y: at.y }, { kind: "up", x: at.x, y: at.y }];
 	const click = async (name) => call("input", { steps: press(await page("aim", { action: "click", ref: refs[name] })) });
 
-	const { cursor } = await call("native");
+	const attached = await call("native");
 	await click("Trusted");
 	const typed = await page("aim", { action: "type", ref: refs.Field });
 	await call("input", { steps: [{ kind: "text", text: "otters" }, { kind: "key", key: "Enter" }] });
 	const readBack = await page("field", { ref: refs.Field, text: "otters" });
-	step("native click and typing reach the page as trusted input", typeof cursor === "number" && typed.native && readBack.value === "otters"
+	step("native click and typing reach the page as trusted input", attached.reason === undefined && typed.native && readBack.value === "otters"
 		&& await log() === "click:true input:true enter:true:otters ", await log());
 
 	const confirmed = await click("Ask");
@@ -290,7 +290,7 @@ try {
 	step("a confirm() stops native input and blocks the page until answered", confirmed.dialog?.type === "confirm" && confirmed.dialog.message === "Delete it?"
 		&& blocked.includes("page_dialog") && (await log()).endsWith("confirm:true "), `${JSON.stringify(confirmed.dialog)}; ${blocked}`);
 
-	const { cursor: before } = await call("native");
+	const { cursor: before } = await call("watch");
 	await click("Save");
 	const settled = await call("settle", { cursor: before });
 	const failed = settled.requests?.find((r) => r.url.endsWith("/api/save"));
@@ -316,6 +316,13 @@ try {
 	// Puppeteer is attached to every tab too, so ask whether this extension still is.
 	const released = await evaluateIn(worker, `chrome.debugger.detach({ tabId: ${nativeId} }).then(() => false, () => true)`);
 	step("CDP screenshots, then the debugger detaches on release", shot.dataUrl.startsWith("data:image/") && released, `${shot.dataUrl.length} chars`);
+
+	await nativeTab.goto(`${site.url}native`);
+	const plain = Object.fromEntries((await page("page_snapshot", {})).elements.map((e) => [e.name, e.ref]));
+	const { cursor: watched } = await call("watch");
+	await page("page_click", { ref: plain.Save });
+	const watchedRequests = (await call("settle", { cursor: watched })).requests;
+	step("without the debugger, webRequest reports the request an action started", watchedRequests?.length === 1 && watchedRequests[0].status === 500, JSON.stringify(watchedRequests));
 } catch (error) {
 	const panel = (await browser.pages()).find((p) => p.url().endsWith("/panel.html"));
 	if (panel) {

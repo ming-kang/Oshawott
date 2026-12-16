@@ -55,8 +55,8 @@ export const Browser = remote("oshawott.browser", {
 		closeTab: method(obj({ tabId: int() })),
 		/**
 		 * The tab after an action: waits briefly for a navigation the action started and for that load to finish, then —
-		 * with the `cursor` native input returned before the action — for the XHR and fetch requests it started. Reports
-		 * those requests, alerts the page showed (accepted at once) and a dialog left open.
+		 * with the `cursor` `watch` returned before the action — for the XHR and fetch requests it started. Reports those
+		 * requests and, on a tab native input drives, alerts the page showed (accepted at once) and a dialog left open.
 		 */
 		settle: method(obj({ tabId: int(), cursor: opt(int()) }), obj({
 			tab: TabSchema,
@@ -88,10 +88,12 @@ export const Browser = remote("oshawott.browser", {
 		 */
 		armWake: method(obj({ active: bool(), at: opt(num()) })),
 		/**
-		 * Attaches the debugger to the tab for native input, or gives the `reason` it cannot. `cursor`, present once
-		 * attached, marks the tab's network activity so far, for `settle`.
+		 * Watches the tab's XHR and fetch requests for an action about to start: `cursor` marks those so far, for
+		 * `settle`. Absent where the browser cannot watch them.
 		 */
-		native: method(obj({ tabId: int() }), obj({ cursor: opt(int()), reason: opt(NativeUnavailable) })),
+		watch: method(obj({ tabId: int() }), obj({ cursor: opt(int()) })),
+		/** Attaches the debugger to the tab for native input, or gives the `reason` it cannot. */
+		native: method(obj({ tabId: int() }), obj({ reason: opt(NativeUnavailable) })),
 		/** Runs native input steps on an attached tab; stops early, reporting it, when a dialog opens. */
 		input: method(obj({ tabId: int(), steps: arr(InputStep, { min: 1, max: 64 }) }), obj({ dialog: opt(DialogSchema) })),
 		/** The dialog open on an attached tab, if any; waits up to `waitMs` for one to open. */

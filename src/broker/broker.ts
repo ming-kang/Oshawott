@@ -5,6 +5,7 @@ import { Serial } from "../lib/serial.ts";
 import { isFileUrl } from "../platform/patterns.ts";
 import { ext, type TabInfo } from "../platform/webext.ts";
 import { Debuggers } from "./cdp.ts";
+import { WebRequests } from "./requests.ts";
 
 export const WAKE_ALARM = "oshawott:wake";
 /** While a run is active, a recovery alarm this far ahead (Chromium's minimum alarm delay is 30 s). */
@@ -30,6 +31,7 @@ const JPEG = { format: "jpeg", quality: 85 };
 /** Without storage.session: one id per broker lifetime, so closed tabs are still foreign after a restart. */
 let sessionId: string | undefined;
 let debuggers: Debuggers | undefined;
+let webRequests: WebRequests | undefined;
 
 function tabOf(tab: TabInfo): Tab {
 	return {
@@ -272,7 +274,7 @@ async function captureTab(tabId: number, native: boolean): Promise<string> {
 	if (native && debuggers?.supported) {
 		const tab = await ext.tabs.get(tabId);
 		// The visible tab needs no debugger; a background one has no other way, so it attaches for it.
-		const ready = debuggers.attached(tabId) || (!tab.active && (await debuggers.native(tabId)).cursor !== undefined);
+		const ready = debuggers.attached(tabId) || (!tab.active && (await debuggers.native(tabId)).reason === undefined);
 		if (ready) {
 			try {
 				return await debuggers.capture(tabId);
@@ -311,6 +313,7 @@ export async function armWake({ active, at }: { active: boolean; at?: number | u
 
 export async function startBroker(context: Context): Promise<Host<Principal>> {
 	const native = debuggers ??= new Debuggers();
+	const requests = webRequests ??= new WebRequests();
 	const host = createHost<Principal>({
 		address: BrokerHost(),
 		principal: { kind: "broker" },
@@ -357,7 +360,8 @@ export async function startBroker(context: Context): Promise<Host<Principal>> {
 							},
 							settle: async ({ tabId, cursor }) => {
 								const tab = await waitForLoad(tabId, { settleMs: SETTLE_WINDOW_MS });
-								return { tab, ...(cursor === undefined ? {} : await native.observe(tabId, cursor)) };
+								if (native.attached(tabId)) return { tab, ...await native.observe(tabId, cursor ?? native.cursor(tabId)!) };
+								return { tab, ...(cursor === undefined ? {} : await requests.observe(tabId, cursor)) };
 							},
 							capture: async ({ tabId, native: wanted }) => ({ dataUrl: await captureTab(tabId, wanted === true) }),
 							session: async () => {
@@ -383,6 +387,11 @@ export async function startBroker(context: Context): Promise<Host<Principal>> {
 								if (!wake.active) await native.release();
 								await armWake(wake);
 								return null;
+							},
+							// The debugger sees what webRequest misses — a request a service worker answers — so it counts where attached.
+							watch: async ({ tabId }) => {
+								const cursor = native.attached(tabId) ? native.cursor(tabId) : requests.watch(tabId);
+								return cursor === undefined ? {} : { cursor };
 							},
 							native: ({ tabId }) => native.native(tabId),
 							input: ({ tabId, steps }) => native.input(tabId, steps),
