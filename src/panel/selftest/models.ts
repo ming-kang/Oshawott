@@ -153,8 +153,8 @@ export async function testModelManagement(source: Source, origin: string): Promi
 			: "";
 		step("model management browser flow", false, `${phase}: ${String(error)}${diagnostic}${conversation}`);
 	} finally {
-		const demo = source.providers.value.flatMap((provider) => provider.models.filter((model) => provider.id === "demo").map((model) => ({ provider: provider.id, modelId: model.id })))[0];
-		if (demo) await source.setDefaultConfiguration({ model: demo, thinkingLevel: "off" as ThinkingLevel }, context).catch(() => null);
+		const demo = source.providers.value.find((provider) => provider.id === "demo")?.models[0];
+		if (demo) await source.setDefaultConfiguration({ model: { provider: "demo", modelId: demo.id }, thinkingLevel: "off" as ThinkingLevel }, context).catch(() => null);
 		for (let index = 0; index < 3 && document.querySelector(".overlay:not(.leaving)"); index++) {
 			document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 			await new Promise((resolve) => setTimeout(resolve, 200));
