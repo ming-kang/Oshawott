@@ -20,9 +20,10 @@ export class Arrivals<K> {
 	/**
 	 * The port that already arrived for `key`, or the one `summon` makes arrive within `ms`. Arrival, timeout, abort and a
 	 * failed summon all settle through one path, which removes the waiter, the timer and the abort listener. Concurrent
-	 * obtains queue rather than overwrite each other: every summon arrives its own port for its own waiter.
+	 * obtains queue rather than overwrite each other: every summon arrives its own port for its own waiter. A timeout
+	 * fails with `late`, when given, for whoever reads it.
 	 */
-	obtain(key: K, ms: number, context: Context, summon: () => Promise<unknown>): Promise<PortLink> {
+	obtain(key: K, ms: number, context: Context, summon: () => Promise<unknown>, late?: string): Promise<PortLink> {
 		const ready = this.#links.get(key);
 		this.#links.delete(key);
 		if (ready && !ready.closed) return Promise.resolve(ready);
@@ -41,7 +42,7 @@ export class Arrivals<K> {
 				finish();
 			};
 			const aborted = () => settle(() => reject(signal?.reason ?? new Error("aborted")));
-			const timer = setTimeout(() => settle(() => reject(new Error(`No port for ${String(key)} within ${ms} ms`))), ms);
+			const timer = setTimeout(() => settle(() => reject(new Error(late ?? `No port for ${String(key)} within ${ms} ms`))), ms);
 			signal?.addEventListener("abort", aborted, { once: true });
 			const waiters = this.#waiters.get(key) ?? new Set();
 			waiters.add(waiter);

@@ -21,6 +21,10 @@ import { IndexedDbFileBackend } from "./files-idb.ts";
 import { using, withPage } from "./tools.ts";
 
 const ATTACH_TIMEOUT_MS = 10_000;
+/** The page tools' error when a page never takes the page script: the browser holds it back until the page can run it. */
+const pageLate = (tabId: number) => `The page in tab ${tabId} did not take Oshawott's page script within ${ATTACH_TIMEOUT_MS / 1000} s: ` +
+	"it may still be loading, or show a dialog (an alert, confirm or prompt) waiting on an answer. page_dialog answers a " +
+	"dialog or says it cannot; otherwise retry shortly, or ask the user to look at the tab.";
 
 const lastError = () => ext.runtime.lastError?.message;
 
@@ -90,7 +94,7 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 			broker: (ctx) => options.broker(ctx, brokers),
 			tab: (tabId, ctx) =>
 				tabs.obtain(tabId, ATTACH_TIMEOUT_MS, ctx, () =>
-					using(engine!.host, Browser, {}, ctx, (browser) => browser.attach({ tabId }, ctx))),
+					using(engine!.host, Browser, {}, ctx, (browser) => browser.attach({ tabId }, ctx)), pageLate(tabId)),
 			extensions: [createCodemodeExtension({ sandbox })],
 		},
 		context,

@@ -7,7 +7,7 @@ import type { Principal } from "../contracts/hosts.ts";
 import { type AimArgs, type Aimed, Page } from "../contracts/page.ts";
 import { mimeForPath } from "../lib/attachments.ts";
 import { toBase64 } from "../lib/base64.ts";
-import { arr, bool, type Context, type Contract, type Host, int, num, obj, oneOf, opt, type ParamsOf, type Reference, str, withAbortSignal } from "../lib/chord.ts";
+import { arr, bool, type Context, type Contract, type GetOptions, type Host, int, num, obj, oneOf, opt, type ParamsOf, type Reference, str, withAbortSignal } from "../lib/chord.ts";
 import { knownKey } from "../lib/keys.ts";
 import { KeyedSerial } from "../lib/serial.ts";
 import { pageUrl } from "../page/refs.ts";
@@ -30,8 +30,9 @@ export async function using<C extends Contract, T>(
 	params: ParamsOf<C>,
 	context: Context,
 	fn: (ref: Reference<C>) => Promise<T>,
+	options?: GetOptions,
 ): Promise<T> {
-	const ref = await host.get(Type, params, context);
+	const ref = await host.get(Type, params, context, options);
 	try {
 		return await fn(ref);
 	} finally {
@@ -46,7 +47,8 @@ export async function withPage<T>(
 	fn: (page: Reference<typeof Page>) => Promise<T>,
 ): Promise<T> {
 	await using(host, Browser, {}, context, (browser) => browser.siteAccess({ tabId }, context));
-	return using(host, Page, { tabId }, context, fn);
+	// A page that has not taken the page script when the Engine's attach gives up will not take it on its own.
+	return using(host, Page, { tabId }, context, fn, { readyTimeout: ANSWER_MS });
 }
 
 function text(value: unknown) {
@@ -195,7 +197,10 @@ const DIALOG_WATCH_MS = 60_000;
 const STALL_MS = 10_000;
 const STALLED = "The page stopped answering after the action: most likely it shows a dialog (an alert, confirm or prompt) " +
 	"waiting on the user. Ask the user to answer it in the tab; until then the page may not respond to page tools.";
-/** How long a page has to answer a call that reads it; a page frozen on a dialog, or busy in its own scripts, never does. */
+/**
+ * How long a page has to take the page script, and to answer a call that reads it: a page frozen on a dialog, or busy
+ * in its own scripts, does neither.
+ */
 const ANSWER_MS = 15_000;
 const UNANSWERED = `The page did not answer within ${ANSWER_MS / 1000} s: most likely it shows a dialog (an alert, confirm ` +
 	"or prompt) waiting on an answer, or its own scripts are busy. page_dialog answers a dialog or says it cannot; " +
