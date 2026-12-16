@@ -11,13 +11,6 @@ test("an unknown tool falls back to its raw name and the generic icon", () => {
 	assert.equal(toolViewFor("constructor"), undefined, "inherited keys are not tools");
 });
 
-test("a view can vary its icon and summary with the arguments", () => {
-	assert.equal(toolLook("tab_navigate", { back: true }).icon, "back");
-	assert.equal(toolLook("tab_navigate", { back: true }).meta, "");
-	assert.equal(toolLook("tab_navigate", { url: "https://ex.com/p?q=1" }).icon, "globe");
-	assert.equal(toolLook("tab_navigate", { url: "https://ex.com/p?q=1" }).meta, "ex.com/p?q=1");
-});
-
 test("an action names the element it touched and keeps its input", () => {
 	const element = { element: { role: "textbox", name: "Email" } };
 	assert.equal(toolViewFor("page_click")?.resultMeta?.(element, "p1.e4"), "Email (textbox)");

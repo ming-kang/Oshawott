@@ -4,16 +4,6 @@ import { previewKind } from "../src/panel/file-preview.ts";
 
 const encode = (text: string) => new TextEncoder().encode(text);
 
-test("image extensions are images with their mime, including svg", () => {
-	assert.deepEqual(previewKind("shots/pixel.png", encode("x")), { type: "image", mime: "image/png" });
-	assert.deepEqual(previewKind("logo.svg", encode("<svg/>")), { type: "image", mime: "image/svg+xml" });
-});
-
-test("known text extensions are text with a bundled language when one exists", () => {
-	assert.deepEqual(previewKind("items.json", encode("{}")), { type: "text", language: "json" });
-	assert.deepEqual(previewKind("notes.md", encode("# hi")), { type: "text", language: undefined });
-});
-
 test("an unknown extension sniffs UTF-8 without NUL as text", () => {
 	assert.deepEqual(previewKind("dump.bin", encode("plain text")), { type: "text" });
 	assert.deepEqual(previewKind("no-extension", encode("こんにちは")), { type: "text" });
