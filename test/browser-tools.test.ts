@@ -543,6 +543,39 @@ test("a waiting approval outlives a recycled Engine, and Stop withdraws one", as
 
 const textOf = (result: ToolResult) => result.content.map((part) => part.text ?? "").join("\n");
 
+test("a long page_wait outlives a reload between its slices, and a first slice's error ends it at once", async () => {
+	const slices: number[] = [];
+	let outcomes: (() => { ok: boolean; detail?: string })[] = [];
+	const f = await fixture([tab(7, "example.com")], {
+		page: {
+			page_wait: async ({ timeoutMs }) => {
+				slices.push(timeoutMs ?? 0);
+				return outcomes.shift()!();
+			},
+		},
+	});
+	try {
+		outcomes = [
+			() => ({ ok: false, detail: "\"Ready\" did not appear after 30000 ms." }),
+			() => { throw new Error("the page reloaded"); },
+			() => ({ ok: true, detail: "\"Ready\" is there." }),
+		];
+		const waited = await f.call("page_wait", { text: "Ready", timeoutMs: 600_000 }, 7);
+		assert.equal(waited.isError, false);
+		assert.match(textOf(waited), /"Ready\\" is there/);
+		assert.equal(slices.length, 3);
+		assert.ok(slices.every((ms) => ms <= 30_000), JSON.stringify(slices));
+
+		outcomes = [() => { throw new Error("Invalid CSS selector: [["); }];
+		const refused = await f.call("page_wait", { selector: "[[", timeoutMs: 600_000 }, 7);
+		assert.equal(refused.isError, true);
+		assert.match(textOf(refused), /Invalid CSS selector/);
+		assert.equal(slices.length, 4);
+	} finally {
+		await f.close();
+	}
+});
+
 test("with native input, an action goes through the browser's input where the page readied it, never also through page events", async () => {
 	const log: string[] = [];
 	let aimed: Aimed = { native: true, x: 10, y: 20, detail: 'Clicked button "Buy now".' };

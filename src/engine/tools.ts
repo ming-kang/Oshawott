@@ -13,7 +13,7 @@ import { KeyedSerial } from "../lib/serial.ts";
 import { pageUrl } from "../page/refs.ts";
 import { hostOf, isFileUrl, isHttpUrl } from "../platform/patterns.ts";
 import { SNAPSHOT_PREVIEW_ELEMENTS, TOOL_PREVIEW_CHARS, type ToolDetails } from "../tools/details.ts";
-import { Described, Done, InspectResult, type PageToolName, pageTools, SnapshotResult } from "../tools/page-tools.ts";
+import { Described, Done, InspectResult, type PageToolName, pageTools, SnapshotResult, WAIT } from "../tools/page-tools.ts";
 import { renderElement, renderInspect, renderSnapshot } from "../tools/render.ts";
 import { approval, withdrawApproval } from "./approvals.ts";
 import { trimPageReads } from "./context-trim.ts";
@@ -69,6 +69,20 @@ function siteOf(url: string): string {
 
 /** Schemes page tools run on: web pages, plus local files already open in a tab. */
 const isPageUrl = (url: string) => isHttpUrl(url) || isFileUrl(url);
+/** Between page_wait slices after one failed: a reloading page takes this long, at least, to take a script again. */
+const WAIT_RETRY_MS = 500;
+
+function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
+	return new Promise((resolve) => {
+		const timer = setTimeout(done, ms);
+		function done() {
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", done);
+			resolve();
+		}
+		signal?.addEventListener("abort", done, { once: true });
+	});
+}
 
 function inspectDetails({ url, matched, truncated, elements }: Static<typeof InspectResult>): Extract<ToolDetails, { kind: "page_inspect" }> {
 	// Share the preview budget across rows and across HTML, attributes and styles. The raw tool text has its own limit.
@@ -509,6 +523,52 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 		});
 	};
 
+	/**
+	 * page_wait in page calls of at most a slice each, so a long wait — an export, a report — outlives a reload or a
+	 * navigation between them. A first slice that fails ends the wait (a bad selector fails at once); after that, a
+	 * failing slice is the page going away, and the next one waits on the page that comes.
+	 */
+	const waitInSlices = async (tabId: number, condition: { selector?: string; text?: string; gone?: boolean }, timeoutMs: number, context: Context) => {
+		const deadline = Date.now() + timeoutMs;
+		for (let slice = 0; ; slice++) {
+			let result: Static<typeof Done>;
+			try {
+				const left = Math.max(0, deadline - Date.now());
+				result = await withPage(host, tabId, context, (page) => page.page_wait({ ...condition, timeoutMs: Math.min(left, WAIT.slice) }, context));
+			} catch (error) {
+				const gone = await browser(context, (browser) => browser.getTab({ tabId }, context)).then((each) => each === null, () => true);
+				if (slice === 0 || gone || context.abortSignal?.aborted || Date.now() >= deadline) throw error;
+				await sleep(WAIT_RETRY_MS, context.abortSignal);
+				continue;
+			}
+			if (result.ok) return result;
+			if (Date.now() < deadline) continue;
+			if (timeoutMs <= WAIT.slice) return result;
+			const what = condition.selector ?? `"${condition.text}"`;
+			return { ok: false, detail: `${what} ${condition.gone ? "was still there" : "did not appear"} within ${Math.round(timeoutMs / 1000)} s.` };
+		}
+	};
+
+	const waitTool = defineTool({
+		name: "page_wait",
+		description: pageTools.page_wait.description,
+		parameters: obj({ ...pageTools.page_wait.args, tabId: opt(int()) }),
+		structuredOutputSchema: Done,
+		replay: "safe",
+		execute: async (args, api, context) => {
+			const { tabId: named, timeoutMs = WAIT.default, ...condition } = args;
+			const { tab, note } = await tabOf(named, api, context);
+			if (!isPageUrl(tab.url)) {
+				throw new Error(`Page tools cannot run on ${tab.url || "this tab"}: only on http, https, and local file pages.`);
+			}
+			const result = condition.selector === undefined && condition.text === undefined
+				? await sleep(timeoutMs, context.abortSignal).then((): Static<typeof Done> => ({ ok: true, detail: `Waited ${timeoutMs} ms.` }))
+				: await waitInSlices(tab.tabId, condition, timeoutMs, context);
+			const body = JSON.stringify(result);
+			return { output: text(note === undefined ? body : `${note}\n${body}`), structuredOutput: result, details: pageActions.page_wait.details?.(result, undefined) };
+		},
+	});
+
 	const upload = defineTool({
 		name: "page_upload",
 		description:
@@ -838,8 +898,8 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 			),
 		],
 		tools: [
-			...(Object.keys(pageTools) as PageToolName[]).map(pageTool),
-			screenshot, upload, dialogTool,
+			...(Object.keys(pageTools) as PageToolName[]).filter((name) => name !== "page_wait").map(pageTool),
+			waitTool, screenshot, upload, dialogTool,
 			tabsList, tabOpen, tabNavigate, tabActivate, tabClose,
 		],
 		// What a request carries: superseded page reads shrink to stubs, old screenshots to notes. History is untouched.
