@@ -96,8 +96,11 @@ export const ExtractResult = obj({
 });
 
 export const MODIFIERS = ["Alt", "Control", "Meta", "Shift"] as const;
-/** page_wait's bounds; the Engine waits in `slice`-long page calls, so a reload in between does not end a long wait. */
-export const WAIT = { default: 5_000, max: 600_000, slice: 30_000 } as const;
+/**
+ * page_wait's bounds. The Engine watches in `slice`-long page calls, so a reload in between does not end a long wait;
+ * past `live` the call parks between checks `poll` apart, holding no Engine.
+ */
+export const WAIT = { default: 5_000, max: 86_400_000, slice: 30_000, live: 600_000, poll: 60_000 } as const;
 
 /** A JavaScript dialog the page opened: while one is open, the page's scripts, the page tools' included, are frozen. */
 export const DialogSchema = obj({
@@ -278,8 +281,9 @@ export const pageTools = {
 	page_wait: spec({
 		description:
 			"Wait until a visible element matches `selector` or the page shows `text` (`gone`: until it no longer does), " +
-			`at most \`timeoutMs\` (default ${WAIT.default}; up to ${WAIT.max}, ten minutes, for work the page finishes ` +
-			"later, such as an export or a report — the page may reload or navigate meanwhile). With neither, just waits that long. " +
+			`at most \`timeoutMs\` (default ${WAIT.default}; up to ${WAIT.max}, a day, for work the page finishes later, ` +
+			"such as an export or a report — the page may reload or navigate meanwhile; past ten minutes the page is checked " +
+			"about once a minute, and the user can stop the wait). With neither, just waits that long. " +
 			"`ok` is false when the time ran out. `selector` matches the top document only: it does not reach " +
 			"into page components or frames. Use it after an action whose result loads later.",
 		args: {

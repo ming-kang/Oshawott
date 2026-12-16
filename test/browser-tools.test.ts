@@ -17,7 +17,7 @@ import {
 type ToolResult = { role: "toolResult"; toolName: string; isError: boolean; details?: unknown; content: { type: string; text?: string }[] };
 
 /** An Engine with a scripted model, a browser of `tabs` (the first is active) and one page that counts its clicks. */
-async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>; page?: Partial<PageMembers>; fetch?: typeof fetch; files?: FileBackend; storage?: Storage; vision?: false } = {}) {
+async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>; page?: Partial<PageMembers>; fetch?: typeof fetch; files?: FileBackend; storage?: Storage; vision?: false; now?: () => number } = {}) {
 	const opened: string[] = [];
 	const clicks: number[] = [];
 	const broker = await serveBrowser(fakeBrowser({
@@ -58,6 +58,7 @@ async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>
 	const open = async () => {
 		const engine = await openEngine(broker, {
 			models, files: options.files, storage: options.storage, tab: async (tabId) => linkTo(await page(tabId)), ...(options.fetch ? { fetch: options.fetch } : {}),
+			...(options.now ? { now: options.now } : {}),
 		});
 		return { engine, panel: await connectPanel(engine) };
 	};
@@ -616,6 +617,54 @@ test("a long page_wait outlives a reload between its slices, and a first slice's
 		assert.equal(refused.isError, true);
 		assert.match(textOf(refused), /Invalid CSS selector/);
 		assert.equal(slices.length, 4);
+	} finally {
+		await f.close();
+	}
+});
+
+test("a page_wait past ten minutes parks between looks, outlives an Engine restart, and ends when the page shows it", async () => {
+	let clock = Date.now();
+	let ready = false;
+	const looks: number[] = [];
+	let alarm: { active: boolean; at?: number } | undefined;
+	const f = await fixture([tab(7, "example.com")], {
+		now: () => clock,
+		storage: persistentStorage(),
+		browser: {
+			armWake: async (wake) => {
+				alarm = wake;
+				return null;
+			},
+		},
+		page: {
+			page_wait: async ({ timeoutMs = 0 }) => {
+				// The page watches as long as the slice lasts.
+				clock += timeoutMs;
+				looks.push(timeoutMs);
+				return ready ? { ok: true, detail: "\"Ready\" is there." } : { ok: false, detail: `"Ready" did not appear after ${timeoutMs} ms.` };
+			},
+		},
+	});
+	const results = () => (f.chat.view.value?.entries ?? []).filter((entry) => entry.kind === "pi.tool-result");
+	/** The call parked: nothing runs, and the browser's alarm is set for its next look. */
+	const parked = (what: string) => until(() => alarm?.active === false && alarm.at === clock + 60_000 || undefined, what);
+	try {
+		await f.start("page_wait", { text: "Ready", timeoutMs: 7_200_000 }, 7);
+		await parked("the wait to park after watching ten minutes");
+		assert.equal(looks.length, 20);
+		assert.equal(results().length, 0);
+
+		clock += 60_000;
+		await f.restart();
+		await parked("one look after the wake, then another park");
+		assert.deepEqual(looks.slice(20), [0]);
+
+		ready = true;
+		clock += 60_000;
+		await f.restart();
+		const waited = await until(() => results().at(-1)?.model?.[0] as unknown as ToolResult | undefined, "the wait's result");
+		assert.equal(waited.isError, false);
+		assert.match(textOf(waited), /"Ready\\" is there/);
 	} finally {
 		await f.close();
 	}

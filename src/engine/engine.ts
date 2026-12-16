@@ -130,6 +130,8 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 			},
 			// No attribution headers: they would need a public page of this app to point at, and there is none.
 			identity: { attribution: null },
+			// One clock with the wake timer, which arms from the deadlines Durable stores on it.
+			now,
 			onWake: armWake,
 			onReport: (report) => onError(report),
 		},

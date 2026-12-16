@@ -1,4 +1,4 @@
-import { AgentDoc, defineExtension, defineTool, type Extension, GenerationTask, hook, section, type ToolExecutionApi } from "@earendil-works/pi-durable";
+import { AgentDoc, defineExtension, defineTool, type Extension, GenerationTask, hook, section, type ToolExecutionApi, type ToolPark } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import type { MutableModels } from "@earendil-works/pi-ai";
 import type { Static } from "@earendil-works/pi-schema";
@@ -586,32 +586,33 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 	};
 
 	/**
-	 * page_wait in page calls of at most a slice each, so a long wait — an export, a report — outlives a reload or a
-	 * navigation between them. A first slice that fails ends the wait (a bad selector fails at once); after that, a
-	 * failing slice is the page going away, and the next one waits on the page that comes.
+	 * page_wait's watch of the page, in page calls of at most a slice each, so a long wait — an export, a report —
+	 * outlives a reload or a navigation between them. A first slice that fails ends the wait (a bad selector fails at
+	 * once); after that, a failing slice is the page going away, and the next one waits on the page that comes. `now` is
+	 * the Harness clock a later run compares the wait's deadline against.
 	 */
-	const waitInSlices = async (tabId: number, condition: { selector?: string; text?: string; gone?: boolean }, timeoutMs: number, context: Context) => {
-		const deadline = Date.now() + timeoutMs;
+	const waitInSlices = async (
+		tabId: number, condition: { selector?: string; text?: string; gone?: boolean }, timeoutMs: number, now: () => number, context: Context,
+	) => {
+		const deadline = now() + timeoutMs;
 		for (let slice = 0; ; slice++) {
 			let result: Static<typeof Done>;
 			try {
-				const left = Math.max(0, deadline - Date.now());
-				const timeoutMs = Math.min(left, WAIT.slice);
+				const timeoutMs = Math.min(Math.max(0, deadline - now()), WAIT.slice);
 				result = await withPage(host, tabId, context, (page) =>
 					answered(context, (context) => page.page_wait({ ...condition, timeoutMs }, context), timeoutMs));
 			} catch (error) {
 				const gone = await browser(context, (browser) => browser.getTab({ tabId }, context)).then((each) => each === null, () => true);
-				if (slice === 0 || gone || context.abortSignal?.aborted || Date.now() >= deadline) throw error;
+				if (slice === 0 || gone || context.abortSignal?.aborted || now() >= deadline) throw error;
 				await sleep(WAIT_RETRY_MS, context.abortSignal);
 				continue;
 			}
-			if (result.ok) return result;
-			if (Date.now() < deadline) continue;
-			if (timeoutMs <= WAIT.slice) return result;
-			const what = condition.selector ?? `"${condition.text}"`;
-			return { ok: false, detail: `${what} ${condition.gone ? "was still there" : "did not appear"} within ${Math.round(timeoutMs / 1000)} s.` };
+			if (result.ok || now() >= deadline) return result;
 		}
 	};
+
+	/** What a parked page_wait keeps for its later runs: when it ends, and the tab it watches. */
+	type WaitCheckpoint = { deadline: number; tabId: number };
 
 	const waitTool = defineTool({
 		name: "page_wait",
@@ -621,13 +622,35 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 		replay: "safe",
 		execute: async (args, api, context) => {
 			const { tabId: named, timeoutMs = WAIT.default, ...condition } = args;
-			const { tab, note } = await tabOf(named, api, context);
+			const saved = api.checkpoint as WaitCheckpoint | undefined;
+			const { tab, note } = await tabOf(named ?? saved?.tabId, api, context);
 			if (!isPageUrl(tab.url)) {
 				throw new Error(`Page tools cannot run on ${tab.url || "this tab"}: only on http, https, and local file pages.`);
 			}
-			const result = condition.selector === undefined && condition.text === undefined
-				? await sleep(timeoutMs, context.abortSignal).then((): Static<typeof Done> => ({ ok: true, detail: `Waited ${timeoutMs} ms.` }))
-				: await waitInSlices(tab.tabId, condition, timeoutMs, context);
+			const now = () => api.now();
+			const deadline = saved?.deadline ?? now() + timeoutMs;
+			const park = (until: number): ToolPark => ({ kind: "sleep", until, checkpoint: { deadline, tabId: tab.tabId } satisfies WaitCheckpoint });
+			let result: Static<typeof Done>;
+			if (condition.selector === undefined && condition.text === undefined) {
+				const left = deadline - now();
+				if (left > WAIT.live) return park(deadline);
+				await sleep(Math.max(0, left), context.abortSignal);
+				result = { ok: true, detail: `Waited ${timeoutMs} ms.` };
+			} else {
+				// The call's first run watches the page; a run after a park looks once, and parks again until the deadline.
+				try {
+					result = await waitInSlices(tab.tabId, condition, saved ? 0 : Math.min(timeoutMs, WAIT.live), now, context);
+				} catch (error) {
+					// A later look may find the page reloading, or frozen on a dialog the user has yet to answer.
+					if (!saved || context.abortSignal?.aborted || now() >= deadline) throw error;
+					return park(Math.min(now() + WAIT.poll, deadline));
+				}
+				if (!result.ok && now() < deadline) return park(Math.min(now() + WAIT.poll, deadline));
+				if (!result.ok && timeoutMs > WAIT.slice) {
+					const what = condition.selector ?? `"${condition.text}"`;
+					result = { ok: false, detail: `${what} ${condition.gone ? "was still there" : "did not appear"} within ${Math.round(timeoutMs / 1000)} s.` };
+				}
+			}
 			const body = JSON.stringify(result);
 			return { output: text(note === undefined ? body : `${note}\n${body}`), structuredOutput: result, details: pageActions.page_wait.details?.(result, undefined) };
 		},
