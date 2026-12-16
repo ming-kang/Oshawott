@@ -3,7 +3,7 @@ import { PORTS, type Principal, TabHost } from "../contracts/hosts.ts";
 import { BACKGROUND_CONTEXT, createHost, defineFacet } from "../lib/chord.ts";
 import { type PortLink, portLink } from "../link/port-link.ts";
 import { ext } from "../platform/webext.ts";
-import { act, actionReceipts, field, scroll, upload, wait, watchErrors } from "./act.ts";
+import { act, actionReceipts, field, upload, wait, watchErrors } from "./act.ts";
 import { describe, extract, inspect, snapshot, viewport } from "./read.ts";
 
 declare global {
@@ -35,10 +35,9 @@ async function start(tabId: number) {
 							page_snapshot: async (args) => snapshot(args),
 							page_inspect: async (args) => inspect(args),
 							page_extract: async (args) => extract(args),
-							page_scroll: async (args) => scroll(args),
 							page_wait: (args) => wait(args),
 							describe: async (args) => describe(args),
-							settled: async (args) => receipts.settled(args),
+							settled: (args) => receipts.settled(args),
 							viewport: async () => viewport(),
 							act: receipts.run(act),
 							field: async (args) => field(args),

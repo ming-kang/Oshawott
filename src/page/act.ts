@@ -4,7 +4,7 @@ import { type PageToolArgs as Args, WAIT } from "../tools/page-tools.ts";
 import { blobPart } from "../lib/bytes.ts";
 import { knownKey } from "../lib/keys.ts";
 import { clip, squash, take } from "./limits.ts";
-import { atPoint, CAPTIONED, deepMatching, element, focusedElement, foreignFrame, HIGHLIGHT_TAG, inputType, INTERACTIVE, isAnchor, isButton, isDisabled, isHtml, isInput, isSelect, isTextArea, lineOf, matching, nameOf, own, parentOf, peek, roleOf, tagOf, textOf, topRect, visible } from "./tree.ts";
+import { atPoint, CAPTIONED, deepMatching, element, focusedElement, foreignFrame, HIGHLIGHT_TAG, inputType, INTERACTIVE, isAnchor, isButton, isDisabled, isHtml, isInput, isSelect, isTextArea, lineOf, matching, nameOf, own, parentOf, peek, ref as refOf, roleOf, tagOf, textOf, topRect, visible } from "./tree.ts";
 
 const DIALOGS = "dialog[open], [role=dialog], [role=alertdialog]";
 
@@ -92,9 +92,12 @@ export function actionReceipts() {
 				return result;
 			};
 		},
-		settled({ receiptId, ref }: { receiptId: string; ref?: string }) {
+		async settled({ receiptId, ref }: { receiptId: string; ref?: string }) {
 			const before = forget(receiptId);
-			return before ? settled(ref, before) : null;
+			if (!before) return null;
+			// After the wheel's scroll comes to rest: what appeared is then what the scroll loaded.
+			const scrolled = await wheelReport(receiptId);
+			return { ...settled(ref, before), ...(scrolled ? { scrolled } : {}) };
 		},
 	};
 }
@@ -271,12 +274,6 @@ export function upload({ ref: name, files }: UploadArgs) {
 			`Attached ${files.map((file) => file.name).join(", ")} to ${label(input)}.` +
 			(missed.length ? ` ${missed.join(", ")} do not match accept="${input.accept}".` : ""),
 	};
-}
-
-export function scroll({ ref, pixels }: Args<"page_scroll">) {
-	if (ref !== undefined) element(ref).scrollIntoView({ block: "center", inline: "nearest" });
-	else window.scrollBy({ top: pixels ?? window.innerHeight * 0.8 });
-	return { ok: true, detail: `scrollY=${Math.round(window.scrollY)}` };
 }
 
 const WAIT_STEP_MS = 100;
@@ -566,7 +563,96 @@ export function act(args: ActArgs): Acted {
 		case "press": return actPress(args);
 		case "drag": return actDrag(args);
 		case "select": return actSelect(args);
+		case "scroll": return actScroll(args);
 	}
+}
+
+// ── Scrolling ───────────────────────────────────────────────────────────────────────────────────────────────────────
+// A wheel scrolls the innermost container under it that can still move that way, else the next one out: the page last.
+
+/** Whether `container` scrolls vertically at all: it overflows, and its style lets a wheel move it (the page always). */
+function scrollable(container: Element): boolean {
+	if (container.scrollHeight - container.clientHeight < 1) return false;
+	return container === container.ownerDocument.scrollingElement || /^(auto|scroll|overlay)$/.test(own(container).getComputedStyle(container).overflowY);
+}
+
+/** The containers a wheel at `start` may scroll, innermost first, across page components and same-origin frames. */
+function scrollChain(start: Element): Element[] {
+	const chain: Element[] = [];
+	for (let at: Element | null = start; at; at = parentOf(at)) if (scrollable(at)) chain.push(at);
+	const page = document.scrollingElement ?? document.documentElement;
+	if (!chain.includes(page)) chain.push(page);
+	return chain;
+}
+
+const canMove = (container: Element, dy: number) =>
+	dy > 0 ? container.scrollTop + container.clientHeight < container.scrollHeight - 1 : container.scrollTop > 0;
+
+function scrollerName(container: Element): string {
+	if (container === document.scrollingElement || container === document.documentElement) return "the page";
+	const frame = container === container.ownerDocument.scrollingElement ? container.ownerDocument.defaultView?.frameElement : null;
+	const named = frame ?? container;
+	const name = squash(named.getAttribute("aria-label") ?? named.getAttribute("title") ?? "");
+	return `${frame ? "the frame" : roleOf(named)}${name ? ` "${clip(name, LIMITS.name)[0]}"` : ""} (${refOf(named)})`;
+}
+
+function scrollLine(container: Element, moved: number): string {
+	const max = Math.round(Math.max(0, container.scrollHeight - container.clientHeight));
+	const top = Math.round(container.scrollTop);
+	const where = top >= max - 1 ? "the bottom" : top <= 0 ? "the top" : `${top} of ${max} px`;
+	const what = scrollerName(container);
+	if (moved === 0) return `Nothing scrolled: ${what} is at ${where}.`;
+	return `Scrolled ${what} ${moved > 0 ? "down" : "up"} ${Math.abs(moved)} px, to ${where}.`;
+}
+
+/** Where a turned wheel's receipt finds what moved: each container it may scroll, and where that stood. */
+interface Wheel { tops: [Element, number][]; dy: number; foreign: boolean }
+const wheels = new Map<string, Wheel>();
+
+function actScroll({ ref, pixels, native, receiptId }: ActArgs): Acted {
+	const target = ref === undefined ? undefined : element(ref);
+	if (target && pixels === undefined) {
+		target.scrollIntoView(INSTANT_CENTER);
+		flash(topRect(target));
+		return done(`Scrolled ${label(target)} into view.`);
+	}
+	const dy = pixels ?? Math.round(innerHeight * 0.8);
+	if (dy === 0) return done("Nothing scrolled: `pixels` is 0.");
+	target?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+	const middle = target ? middleOf(target) : { x: innerWidth / 2, y: innerHeight / 2 };
+	const at = (target && pressPoint(target)) ?? { x: Math.min(Math.max(middle.x, 1), innerWidth - 1), y: Math.min(Math.max(middle.y, 1), innerHeight - 1) };
+	const start = target ?? atPoint(at.x, at.y)?.element ?? document.documentElement;
+	const chain = scrollChain(start);
+	if (native && receiptId) {
+		if (wheels.size >= 8) wheels.delete(wheels.keys().next().value!);
+		wheels.set(receiptId, { tops: chain.map((container) => [container, container.scrollTop]), dy, foreign: foreignFrame(start) });
+		return { aimed: { ...at, wheel: dy } };
+	}
+	const scroller = chain.find((container) => canMove(container, dy)) ?? chain.at(-1)!;
+	const before = scroller.scrollTop;
+	scroller.scrollBy({ top: dy, behavior: "instant" });
+	return done(scrollLine(scroller, scroller.scrollTop - before));
+}
+
+/** What a native wheel moved, once its scroll is at rest: the browser may still be animating it. */
+async function wheelReport(receiptId: string): Promise<string | undefined> {
+	const wheel = wheels.get(receiptId);
+	if (!wheel) return undefined;
+	wheels.delete(receiptId);
+	const positions = () => wheel.tops.map(([container]) => Math.round(container.scrollTop)).join();
+	for (let last = positions(), waited = 0; waited < 1_000; waited += 50) {
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		const now = positions();
+		if (now === last) break;
+		last = now;
+	}
+	const moved = wheel.tops.find(([container, top]) => Math.round(container.scrollTop) !== Math.round(top));
+	if (moved) return scrollLine(moved[0], Math.round(moved[0].scrollTop - moved[1]));
+	if (wheel.foreign) return "The wheel turned over a frame from another site: what it scrolled there cannot be read.";
+	const movable = wheel.tops.find(([container]) => canMove(container, wheel.dy));
+	return movable
+		? "Nothing scrolled where the wheel turned: the page may use the wheel otherwise, as a map zooms."
+		: scrollLine(wheel.tops.at(-1)![0], 0);
 }
 
 /** What a native page_type left in the field; a password field reports nothing. */

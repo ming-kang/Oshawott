@@ -320,6 +320,17 @@ try {
 	const arrived = await until("the navigation after leaving", async () => nativeTab.url().endsWith("/extract") || undefined, 5_000).catch(() => false);
 	step("a leave-page question ends tab_navigate's wait, and answering it lets the navigation go on", left.includes("page_dialog") && waited < 5_000 && arrived, `${left} after ${waited} ms`);
 
+	await nativeTab.goto(`${site.url}scroll`);
+	await nativeTab.bringToFront();
+	const pane = (await page("page_inspect", { selector: "#pane" })).elements[0].ref;
+	const wheel = await aim({ action: "scroll", ref: pane, pixels: 150, receiptId: "wheel" });
+	await call("input", { steps: [{ kind: "move", x: wheel.x, y: wheel.y }, { kind: "wheel", x: wheel.x, y: wheel.y, deltaY: wheel.wheel }] });
+	const { scrolled } = await page("settled", { receiptId: "wheel" });
+	const pageY = await nativeTab.evaluate(() => scrollY);
+	step("a native wheel scrolls the list under it, not the page, and the receipt says where it stopped",
+		wheel.wheel === 150 && /^Scrolled div "Messages" \(.+\) down 150 px/.test(scrolled) && pageY === 0 && (await nativeTab.$eval("#log", (p) => p.textContent)).includes("wheel:true"),
+		`${scrolled}; page at ${pageY}`);
+
 	const shot = await call("capture", { native: true });
 	await evaluateIn(engine, `oshawott.browser("releaseNative", {})`);
 	// Puppeteer is attached to every tab too, so ask whether this extension still is.

@@ -170,7 +170,7 @@ const pageActions: { [N in keyof Results]: PageActionRow<Results[N]> } = {
 	page_press: { ...receipts, quote: (args) => `: ${String(args.key ?? "")}`, act: "press" },
 	page_hover: { ...receipts, act: "hover" },
 	page_drag: { ...receipts, describe: refOrPoint, act: "drag" },
-	page_scroll: {},
+	page_scroll: { ...receipts, act: "scroll" },
 	page_wait: { details: ({ ok, detail }) => ({ kind: "page_wait", ok, ...(detail === undefined ? {} : { detail }) }) },
 	page_upload: receipts,
 };
@@ -234,6 +234,8 @@ function inputSteps(action: ActArgs["action"], args: Record<string, unknown>, ai
 			steps.push({ kind: "pause", ms: 50 }, { kind: "up", ...to, button: "left" });
 			return steps;
 		}
+		case "scroll":
+			return [{ kind: "move", ...at }, { kind: "wheel", ...at, deltaY: aimed.wheel ?? 0 }];
 		case "select":
 			throw new Error("A <select> is chosen with page events only.");
 	}
@@ -370,6 +372,7 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 				...(state?.target === undefined ? {} : { target: state.target }),
 				...(state?.targetGone ? { targetGone: true } : {}),
 				...(state?.errors?.length ? { errors: state.errors } : {}),
+				...(state?.scrolled ? { scrolled: state.scrolled } : {}),
 				...(spawned.length ? { newTabs: spawned.map(({ tabId, url, title }) => ({ tabId, url, title })) } : {}),
 				...(settled.requests?.length ? { requests: settled.requests, ...(settled.requestsMore ? { requestsMore: true } : {}) } : {}),
 				...(settled.alerts?.length ? { alerts: settled.alerts } : {}),

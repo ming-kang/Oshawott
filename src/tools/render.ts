@@ -99,6 +99,7 @@ export function renderReceipt(page: ReceiptPage, titleBefore: string): string[] 
 	const lines: string[] = [];
 	if (page.navigated) lines.push(`Navigated to ${page.url} (${page.title}). Earlier refs are stale: take a new snapshot.`);
 	else if (page.title !== titleBefore) lines.push(`The page is now titled "${page.title}".`);
+	if (page.scrolled) lines.push(page.scrolled);
 	if (page.opened.length) lines.push(`Opened: ${page.opened.map((name) => `dialog "${name}"`).join(", ")}.`);
 	const target = page.target;
 	if (page.targetGone) lines.push("The element is no longer on the page.");

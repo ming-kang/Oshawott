@@ -22,7 +22,7 @@ import { IndexedDbFileBackend } from "./files-idb.ts";
 import { using, withPage } from "./tools.ts";
 
 const ATTACH_TIMEOUT_MS = 10_000;
-const DEV_ACTIONS = ["click", "type", "select", "press", "hover", "drag"] as const;
+const DEV_ACTIONS = ["click", "type", "select", "press", "hover", "drag", "scroll"] as const;
 /** The page tools' error when a page never takes the page script: the browser holds it back until the page can run it. */
 const pageLate = (tabId: number) => `The page in tab ${tabId} did not take Oshawott's page script within ${ATTACH_TIMEOUT_MS / 1000} s: ` +
 	"it may still be loading, or show a dialog (an alert, confirm or prompt) waiting on an answer. page_dialog answers a " +

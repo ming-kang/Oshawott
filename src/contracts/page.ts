@@ -16,9 +16,9 @@ const uploadArgs = {
 const UploadArgs = obj(uploadArgs);
 export type UploadArgs = Static<typeof UploadArgs>;
 
-/** A pointer, key or field action: its tool's arguments, and whether the browser's own input may perform it. */
+/** A pointer, key, wheel or field action: its tool's arguments, and whether the browser's own input may perform it. */
 export const ActArgs = obj({
-	action: oneOf("click", "hover", "type", "press", "drag", "select"),
+	action: oneOf("click", "hover", "type", "press", "drag", "select", "scroll"),
 	native: opt(bool()),
 	ref: opt(str()),
 	x: opt(num()),
@@ -33,6 +33,7 @@ export const ActArgs = obj({
 	text: opt(str()),
 	submit: opt(bool()),
 	option: opt(str()),
+	pixels: opt(int()),
 	...receiptArgs,
 });
 export type ActArgs = Static<typeof ActArgs>;
@@ -48,6 +49,8 @@ export const Aimed = obj({
 	secret: opt(bool()),
 	/** page_type: the focused field is inside another site's frame, out of reach: keys select its content, and nothing reads it back. */
 	frame: opt(bool()),
+	/** page_scroll: how far to turn the wheel at the point, in CSS pixels (positive: down). */
+	wheel: opt(num()),
 });
 export type Aimed = Static<typeof Aimed>;
 
@@ -63,7 +66,6 @@ const methods = {
 	page_snapshot: method(obj(t.page_snapshot.args), t.page_snapshot.result),
 	page_inspect: method(obj(t.page_inspect.args), t.page_inspect.result),
 	page_extract: method(obj(t.page_extract.args), t.page_extract.result),
-	page_scroll: method(obj(t.page_scroll.args), t.page_scroll.result),
 	page_wait: method(obj(t.page_wait.args), t.page_wait.result),
 	/** Not a tool: names the element an action targets — by ref, or at a viewport point — so a confirmation can say what it is. */
 	describe: method(obj({ ref: opt(str()), x: opt(num()), y: opt(num()) }), Described),
@@ -77,6 +79,7 @@ const methods = {
 		target: opt(Element),
 		targetGone: opt(bool()),
 		errors: opt(arr(str())),
+		scrolled: opt(str()),
 	}), nul()])),
 	/** Not a tool: viewport metrics for page_screenshot's CSS-pixel regions. */
 	viewport: method(undefined, obj({ width: num(), height: num(), dpr: num() })),
@@ -92,7 +95,7 @@ const methods = {
 };
 
 export const Page = remote("oshawott.page", {
-	version: 9,
+	version: 10,
 	params: { tabId: int() },
 	hostAddress: ({ tabId }) => TabHost({ tabId }),
 	methods,

@@ -211,6 +211,16 @@ export async function testPageTools(origin: string, call: PageCall): Promise<Ste
 		const uploadLog = await nlog();
 		step("upload attaches files to a file input", attached.ok === true && uploadLog.includes("files:otter.txt:5"), uploadLog);
 
+		await visit("/scroll");
+		const pane = (await page("page_inspect", { selector: "#pane" })).elements[0].ref;
+		const inPane = await page("page_scroll", { ref: pane, pixels: 200 });
+		const paneEnd = await page("page_scroll", { ref: pane, pixels: 5_000 });
+		const onPage = await page("page_scroll", { pixels: 300 });
+		step("page_scroll by pixels scrolls the list under it, says when it reaches the bottom, and the page under the viewport's middle",
+			/^Scrolled div "Messages" \(.+\) down 200 px, to 200 of \d+ px\.$/.test(inPane.detail) && / to the bottom\.$/.test(paneEnd.detail)
+			&& /^Scrolled the page down 300 px, to 300 of \d+ px\.$/.test(onPage.detail),
+			[inPane.detail, paneEnd.detail, onPage.detail].join(" | "));
+
 		await visit("/inspect-csp");
 		const strict = await page("page_snapshot", { selector: "#scope", structure: true });
 		const strictInspect = await page("page_inspect", { selector: "#inside" });

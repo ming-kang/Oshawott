@@ -44,7 +44,7 @@ async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>
 			if (action === "click") clicks.push(tabId);
 			return { done: { ok: true } };
 		},
-		page_scroll: done, page_wait: done, field: async () => ({}),
+		page_wait: done, field: async () => ({}),
 		describe: async () => ({ role: "button", name: "Buy now" }),
 		settled: async () => ({ url: "https://example.com/", title: "Example", opened: [], appeared: [], appearedMore: false }),
 		viewport: async () => ({ width: 1280, height: 800, dpr: 1 }),
@@ -675,6 +675,7 @@ test("a page_wait past ten minutes parks between looks, outlives an Engine resta
 test("with native input, an action goes through the browser's input where the page readied it, never also through page events", async () => {
 	const log: string[] = [];
 	let aimed: Aimed | undefined = { x: 10, y: 20, detail: 'Clicked button "Buy now".' };
+	let scrolled: string | undefined;
 	const f = await fixture([tab(7, "example.com")], {
 		browser: {
 			watch: async () => ({}),
@@ -694,6 +695,7 @@ test("with native input, an action goes through the browser's input where the pa
 				log.push("field");
 				return { value: "Ada L.", note: "The field now holds \"Ada L.\": the page may have reformatted or rejected it." };
 			},
+			settled: async () => ({ url: "https://example.com/", title: "Example", opened: [], appeared: [], appearedMore: false, ...(scrolled ? { scrolled } : {}) }),
 		},
 	});
 	try {
@@ -719,6 +721,16 @@ test("with native input, an action goes through the browser's input where the pa
 		aimed = { frame: true, detail: "Typed into the focused field of a frame from another site." };
 		await f.call("page_type", { text: "4242" }, 7);
 		assert.deepEqual(log, ["act type natively", 'input [{"kind":"key","key":"a","commands":["selectAll"]},{"kind":"text","text":"4242"}]']);
+
+		// A scroll turns the wheel where the page pointed; the page says where it came to rest once the receipt reads it.
+		log.length = 0;
+		aimed = { x: 640, y: 360, wheel: 300 };
+		scrolled = "Scrolled the page down 300 px, to the bottom.";
+		const wheel = await f.call("page_scroll", { pixels: 300 }, 7);
+		const point = { x: 640, y: 360 };
+		assert.deepEqual(log, ["act scroll natively", `input ${JSON.stringify([{ kind: "move", ...point }, { kind: "wheel", ...point, deltaY: 300 }])}`]);
+		assert.match(textOf(wheel), /Scrolled the page down 300 px, to the bottom\./);
+		scrolled = undefined;
 
 		// A native widget or a covered target: page events act, and native input sends nothing.
 		log.length = 0;

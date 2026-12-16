@@ -131,6 +131,8 @@ export const Done = obj({
 		fileChooser: opt(bool()),
 		/** Uncaught errors the page's scripts threw after the action began. */
 		errors: opt(arr(str())),
+		/** page_scroll with the browser's own wheel: what it moved, and where that stopped. */
+		scrolled: opt(str()),
 	})),
 });
 
@@ -257,7 +259,11 @@ export const pageTools = {
 		replay: "unsafe",
 	}),
 	page_scroll: spec({
-		description: "Scroll the element with this `ref` into view, or the page by `pixels` (negative scrolls up).",
+		description:
+			"Scroll the element with this `ref` into view. With `pixels` (negative: up), scroll by that much whatever " +
+			"scrolls there, as a mouse wheel would: the page, or a panel or list inside it — under `ref`, or else under " +
+			"the middle of the viewport. With neither, scroll a screenful down. Says what scrolled and whether it reached " +
+			"the top or bottom, and reports what the scroll loaded, like an action.",
 		args: { ref: opt(str()), pixels: opt(int()) },
 		result: Done,
 		replay: "safe",

@@ -38,7 +38,7 @@ test("a panel's prompt runs a page tool on its tab and the answer reaches the pa
 		},
 		page_inspect: async () => ({ url: "https://example.com/", matched: 0, truncated: false, elements: [] }),
 		page_extract: async () => ({ url: "https://example.com/", matched: 0, truncated: false, items: [] }),
-		page_scroll: done, page_wait: done, act: async () => ({ done: { ok: true } }), field: async () => ({}),
+		page_wait: done, act: async () => ({ done: { ok: true } }), field: async () => ({}),
 		describe: async () => ({ role: "link", name: "More information" }),
 		settled: async () => ({ url: "https://example.com/", title: "Example Domain", opened: [], appeared: [], appearedMore: false }),
 		viewport: async () => ({ width: 1280, height: 800, dpr: 1 }),
