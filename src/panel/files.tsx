@@ -1,5 +1,7 @@
 import { prettyJson } from "./json.ts";
 import { computed, defineComponent, onBeforeUnmount, onMounted, shallowRef, watch, type PropType } from "vue";
+import { MAX_FILE_BYTES } from "../contracts/chat.ts";
+import { MAX_CHAT_FILE_BYTES } from "../lib/attachments.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { blobPart, formatBytes } from "../lib/bytes.ts";
 import { Icon, NativeView } from "./components.tsx";
@@ -80,7 +82,8 @@ const FileRow = defineComponent({
 		controller: { type: Object as PropType<PanelController>, required: true },
 		source: { type: Object as PropType<ChatRef>, required: true }, file: { type: Object as PropType<FileInfo>, required: true },
 		refresh: { type: Function as PropType<() => Promise<void>>, required: true },
-		expanded: Boolean,
+		expanded: Boolean, selected: Boolean, uploading: Boolean,
+		onSelect: { type: Function as PropType<() => void>, required: true },
 		onToggle: { type: Function as PropType<() => void>, required: true },
 	},
 	setup(props) {
@@ -96,12 +99,12 @@ const FileRow = defineComponent({
 			props.controller.composer.insertText(`/workspace/${props.file.path}`);
 		};
 		const remove = (event: MouseEvent) => {
-			const { path } = props.file;
+			const { file, source } = props;
 			props.controller.overlays.confirm(event, {
-				subject: path, message: t("files.deleteHint"), action: t("files.remove"),
+				subject: file.path, message: t("files.deleteHint"), action: t("files.remove"),
 				run: async () => {
-					await props.source.removeFile({ path }, context);
-					toast(t("files.removed", path));
+					if (!await source.removeFiles({ files: [file] }, context)) throw new Error(t("files.changed"));
+					toast(t("files.removed", file.path));
 					await props.refresh();
 				},
 			});
@@ -109,7 +112,7 @@ const FileRow = defineComponent({
 		return () => (
 			<div class="file-row" role="listitem" data-path={props.file.path}>
 				<div class="file-line">
-					<span class="file-icon"><Icon name="file" size={20} /></span>
+					<input class="file-select" type="checkbox" checked={props.selected} aria-label={t("files.select", props.file.path)} onChange={props.onSelect} />
 					<button class="file-info" type="button" title={t("files.preview")} aria-label={`${t("files.preview")}: ${props.file.path}`}
 						aria-expanded={props.expanded} onClick={() => props.onToggle()}>
 						<span class="file-path" title={props.file.path}>{props.file.path}</span>
@@ -117,11 +120,11 @@ const FileRow = defineComponent({
 					</button>
 					<div class="file-actions">
 						<button class="icon-btn small file-insert" type="button" title={t("files.insert")} aria-label={`${t("files.insert")}: ${props.file.path}`}
-							disabled={downloading.value} onClick={insert}><Icon name="insert" size={15} /></button>
+							disabled={downloading.value || props.uploading} onClick={insert}><Icon name="insert" size={15} /></button>
 						<button class="icon-btn small file-download" type="button" title={t("files.download")} aria-label={`${t("files.download")}: ${props.file.path}`}
 							disabled={downloading.value} onClick={() => void save()}><Icon name="download" size={16} /></button>
 						<button class="icon-btn small file-remove" type="button" title={t("files.remove")} aria-haspopup="dialog"
-							aria-label={`${t("files.remove")}: ${props.file.path}`} disabled={downloading.value} onClick={remove}>
+							aria-label={`${t("files.remove")}: ${props.file.path}`} disabled={downloading.value || props.uploading} onClick={remove}>
 							<Icon name="trash" size={15} />
 						</button>
 					</div>
@@ -138,6 +141,13 @@ export const FilesSheet = defineComponent({
 		const source = props.controller.session.chat;
 		if (!source) throw new Error("The chat is not open.");
 		const files = shallowRef<readonly FileInfo[]>([]);
+		const used = computed(() => files.value.reduce((sum, file) => sum + file.size, 0));
+		const selected = shallowRef(new Set<string>());
+		const picker = shallowRef<HTMLInputElement>();
+		const progress = shallowRef("");
+		const failures = shallowRef<string[]>([]);
+		const uploading = computed(() => !!progress.value);
+		props.controller.overlays.protectSheet(() => false, () => uploading.value);
 		const loading = shallowRef(true);
 		const error = shallowRef("");
 		const previewPath = shallowRef<string>();
@@ -149,12 +159,67 @@ export const FilesSheet = defineComponent({
 			error.value = "";
 			try {
 				const result = await source.files(context);
-				if (!disposed && ticket === revision) files.value = result;
+				if (disposed || ticket !== revision) return;
+				const previous = new Map(files.value.map((file) => [file.path, file]));
+				selected.value = new Set(result.filter(({ path, size, mtimeMs }) => {
+					const old = previous.get(path);
+					return selected.value.has(path) && old?.size === size && old.mtimeMs === mtimeMs;
+				}).map((file) => file.path));
+				files.value = result;
 			} catch (reason) {
 				if (!disposed && ticket === revision) error.value = errorMessage(reason);
 			} finally {
 				if (!disposed && ticket === revision) loading.value = false;
 			}
+		};
+		const upload = async () => {
+			const input = picker.value!;
+			const batch = Array.from(input.files ?? []);
+			input.value = "";
+			if (!batch.length || uploading.value) return;
+			const errors: string[] = [];
+			failures.value = [];
+			try {
+				for (const [index, file] of batch.entries()) {
+					if (disposed) return;
+					progress.value = t("files.uploading", index + 1, batch.length);
+					try {
+						if (file.size > MAX_FILE_BYTES) throw new Error(t("files.tooLarge", formatBytes(MAX_FILE_BYTES)));
+						const data = new Uint8Array(await file.arrayBuffer());
+						const result = await source.uploadFile({ name: file.name, data }, context);
+						if (result !== "uploaded") errors.push(`${file.name}: ${t(`files.${result}`)}`);
+					} catch (reason) {
+						errors.push(`${file.name}: ${errorMessage(reason)}`);
+					}
+				}
+				failures.value = errors;
+				if (errors.length < batch.length) toast(t("files.uploaded", batch.length - errors.length));
+				await refresh();
+			} finally {
+				progress.value = "";
+			}
+		};
+		const toggle = (path: string) => {
+			const next = new Set(selected.value);
+			if (!next.delete(path)) next.add(path);
+			selected.value = next;
+		};
+		const allSelected = computed(() => selected.value.size === files.value.length);
+		const toggleAll = () => {
+			selected.value = allSelected.value ? new Set() : new Set(files.value.map((file) => file.path));
+		};
+		const removeSelected = (event: MouseEvent) => {
+			const targets = files.value.filter((file) => selected.value.has(file.path));
+			props.controller.overlays.confirm(event, {
+				subject: t("files.deleteSelected", targets.length), message: t("files.batchHint"), action: t("files.delete"),
+				content: () => <ul class="files-targets">{targets.map(({ path }) => <li key={path}><bdi>{path}</bdi></li>)}</ul>,
+				run: async () => {
+					if (!await source.removeFiles({ files: targets }, context)) throw new Error(t("files.changed"));
+					selected.value = new Set();
+					toast(t("files.deleted", targets.length));
+					await refresh();
+				},
+			});
 		};
 		onMounted(() => void refresh());
 		onBeforeUnmount(() => { disposed = true; revision++; });
@@ -162,18 +227,36 @@ export const FilesSheet = defineComponent({
 		return () => (
 			<section class="sheet" id="files" role="dialog" aria-modal="true" aria-label={t("files.title")}>
 				<div class="panel-head">
-					<button class="icon-btn" id="files-back" type="button" title={t("files.back")} aria-label={t("files.back")} onClick={() => props.controller.overlays.close()}><Icon name="back" size={18} /></button>
+					<button class="icon-btn" id="files-back" type="button" disabled={uploading.value} title={t("files.back")} aria-label={t("files.back")} onClick={() => props.controller.overlays.close()}><Icon name="back" size={18} /></button>
 					<span class="panel-title">{t("files.title")}</span>
 					<button class="icon-btn" id="files-refresh" type="button" title={t("files.refresh")} aria-label={t("files.refresh")}
-						disabled={loading.value} onClick={() => void refresh()}><Icon name="refresh" size={18} /></button>
+						disabled={loading.value || uploading.value} onClick={() => void refresh()}><Icon name="refresh" size={18} /></button>
 				</div>
 				<div class="sheet-body files-body">
 					<div class="files-location"><Icon name="folder" size={18} /><code>/workspace</code>
-						<div class="files-summary" role="status">{loading.value ? t("files.loading") : error.value ? "" : t("files.count", files.value.length, formatBytes(files.value.reduce((sum, file) => sum + file.size, 0)))}</div></div>
+						<div class="files-summary" role="status">{loading.value ? t("files.loading") : error.value ? "" : t("files.count", files.value.length, formatBytes(used.value), formatBytes(MAX_CHAT_FILE_BYTES))}</div></div>
+					{!error.value && used.value >= MAX_CHAT_FILE_BYTES * 0.9 && <div class="files-warning" role="status">
+						{t(used.value >= MAX_CHAT_FILE_BYTES ? "files.full" : "files.near")}
+					</div>}
+					<div class="files-toolbar">
+						<input hidden type="file" multiple ref={picker} id="files-input" onChange={() => void upload()} />
+						<button type="button" class="btn small" id="files-upload" disabled={uploading.value} onClick={() => picker.value?.click()}>
+							<Icon name="plus" size={15} />{t("files.upload")}
+						</button>
+						{!error.value && files.value.length > 0 && <button type="button" class="btn small" id="files-select-all"
+							onClick={toggleAll}>
+							{t(allSelected.value ? "files.clear" : "files.all")}
+						</button>}
+						{!error.value && selected.value.size > 0 && <button type="button" class="btn small danger" id="files-delete-selected" aria-haspopup="dialog"
+							disabled={loading.value || uploading.value} onClick={removeSelected}>{t("files.deleteSelected", selected.value.size)}</button>}
+					</div>
+					<div class="files-hint" role="status">{progress.value || t("files.uploadHint", formatBytes(MAX_FILE_BYTES))}</div>
+					{failures.value.length > 0 && <ul class="files-targets files-warning" role="alert">{failures.value.map((message) => <li>{message}</li>)}</ul>}
 					<div class="card file-list" id="file-list" role="list" aria-busy={loading.value}>
 						{error.value ? <div class="files-error" role="alert"><Icon name="alert" size={18} /><span>{error.value}</span></div>
 							: files.value.length ? files.value.map((file) => (
-								<FileRow controller={props.controller} source={source} file={file} refresh={refresh} key={file.path}
+								<FileRow controller={props.controller} source={source} file={file} refresh={refresh} key={`${file.path}:${file.mtimeMs}:${file.size}`}
+									selected={selected.value.has(file.path)} uploading={uploading.value} onSelect={() => toggle(file.path)}
 									expanded={previewPath.value === file.path}
 									onToggle={() => { previewPath.value = previewPath.value === file.path ? undefined : file.path; }} />
 							))

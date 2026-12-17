@@ -8,7 +8,7 @@ import {
 import { toBase64 } from "../lib/base64.ts";
 import { ChordError } from "../lib/chord.ts";
 import type { FileBackend } from "./files.ts";
-import { resolvePath, WORKSPACE } from "./files.ts";
+import { resolvePath, WORKSPACE, workspaceBytes } from "./files.ts";
 
 type PreparedAttachment = StoredAttachment & { created: boolean };
 
@@ -39,7 +39,7 @@ export async function storeAttachments(
 		return await files.transact(chat, "readwrite", async (tx) => {
 			const directory = await tx.get(ATTACHMENTS_DIR);
 			if (directory && directory.kind !== "directory") throw new Error(`${ATTACHMENTS_DIR} is not a directory.`);
-			let used = (await tx.below(WORKSPACE)).reduce((sum, [, entry]) => sum + (entry.kind === "file" ? entry.size : 0), 0);
+			let used = await workspaceBytes(tx);
 			const paths = new Set<string>();
 			const owner = safeId(scope);
 			if (!owner) throw new Error("Every attachment batch needs a valid request ID.");

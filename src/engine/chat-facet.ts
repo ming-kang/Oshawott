@@ -12,7 +12,7 @@ import {
 import { admitInput } from "./admission.ts";
 import { ApprovalsDoc, decideApproval, forgetAllowedSites } from "./approvals.ts";
 import { TargetDoc, WorkspaceDoc } from "./docs.ts";
-import { type FacetServices, forbidden, gone } from "./facet-services.ts";
+import { type FacetServices, forbidden, gone, withVersionLock } from "./facet-services.ts";
 import { ChatFiles, resolvePath, WORKSPACE } from "./files.ts";
 import { completeAttachmentDeletes, intendAttachmentDeletes } from "./files-lifecycle.ts";
 import { retarget } from "./target.ts";
@@ -210,11 +210,14 @@ export function serveChat(host: FacetHost<Principal>, services: FacetServices) {
 				await conversation(ctx);
 				return getOrThrow(await files.readBinaryFile(inWorkspace(path), ctx));
 			},
-			removeFile: async ({ path }, ctx) => {
+			uploadFile: ({ name, data }, ctx) => withVersionLock(services, id, ctx, async () => {
 				await conversation(ctx);
-				getOrThrow(await files.remove(inWorkspace(path), undefined, ctx));
-				return null;
-			},
+				return getOrThrow(await files.uploadFile(name, data, ctx));
+			}),
+			removeFiles: locked(async ({ files: selected }, ctx) => {
+				await conversation(ctx);
+				return getOrThrow(await files.removeWorkspaceFiles(selected, ctx));
+			}),
 		};
 	});
 }

@@ -165,14 +165,16 @@ test("a model fetches into a file, Code Mode reads/writes/edits it, and the pane
 		assert.match(textOf(listed!), /items\.json {2}\(17 bytes\)/);
 		assert.match(textOf(listed!), /summary\.txt {2}\(6 bytes\)/);
 
+		const saved = await chat.files(context);
 		assert.deepEqual(
-			(await chat.files(context)).map((file) => [file.path, file.size]),
+			saved.map((file) => [file.path, file.size]),
 			[["items.json", 17], ["large.json", new TextEncoder().encode(large).length], ["summary.txt", 6]],
 		);
 		assert.equal(decoder.decode(await chat.readFile({ path: "items.json" }, context)), '{"items":[1,2,3]}');
 		await assert.rejects(chat.readFile({ path: "../../tmp/x" }, context), /Not a file of this chat/);
-		await assert.rejects(chat.removeFile({ path: "/tmp/x" }, context), /Not a file of this chat/);
-		await chat.removeFile({ path: "summary.txt" }, context);
+		const summary = saved.find((file) => file.path === "summary.txt")!;
+		await assert.rejects(chat.removeFiles({ files: [{ ...summary, path: "/tmp/x" }] }, context), /Invalid workspace path/);
+		assert.equal(await chat.removeFiles({ files: [summary] }, context), true);
 		assert.deepEqual((await chat.files(context)).map((file) => file.path), ["items.json", "large.json"]);
 
 		await workspace.deleteChat({ id }, context);

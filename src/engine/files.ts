@@ -20,7 +20,8 @@ import {
 	type TextLineReader,
 } from "@earendil-works/pi-durable/env";
 
-import { MAX_FILE_BYTES } from "../contracts/chat.ts";
+import { MAX_FILE_BYTES, type UploadResult } from "../contracts/chat.ts";
+import { ATTACHMENTS_DIR, MAX_CHAT_FILE_BYTES } from "../lib/attachments.ts";
 import type { Context } from "../lib/chord.ts";
 
 export const WORKSPACE = "/workspace";
@@ -34,6 +35,10 @@ export interface FileTx {
 	below(dir: string): Promise<(readonly [string, Entry])[]>;
 	put(path: string, entry: Entry, data?: Uint8Array): void;
 	delete(path: string): void;
+}
+
+export async function workspaceBytes(tx: FileTx): Promise<number> {
+	return (await tx.below(WORKSPACE)).reduce((sum, [, entry]) => sum + (entry.kind === "file" ? entry.size : 0), 0);
 }
 
 export interface FileBackend {
@@ -540,6 +545,33 @@ export class ChatFiles implements ExecutionEnv {
 	}
 
 	async cleanup(_context: Context): Promise<void> {}
+
+	async uploadFile(name: string, data: Uint8Array, context: Context) {
+		const path = `${WORKSPACE}/${name}`;
+		return this.#run<UploadResult>("readwrite", context, path, async (tx) => {
+			if (!name.trim() || name === "." || name === ".." || /[\\/:\u0000-\u001f\u007f]/.test(name)
+				|| path === ATTACHMENTS_DIR || data.length > MAX_FILE_BYTES) return ok("invalid");
+			if (await tx.get(path)) return ok("exists");
+			if ((await workspaceBytes(tx)) + data.length > MAX_CHAT_FILE_BYTES) return ok("quota");
+			tx.put(path, { kind: "file", size: data.length, mtimeMs: this.#now() }, data);
+			return ok("uploaded");
+		});
+	}
+
+	async removeWorkspaceFiles(files: readonly WorkspaceFile[], context: Context) {
+		return this.#run<boolean>("readwrite", context, WORKSPACE, async (tx) => {
+			const paths = new Set<string>();
+			for (const file of files) {
+				const path = `${WORKSPACE}/${file.path}`;
+				if (resolvePath(WORKSPACE, file.path) !== path) return fail("invalid", `Invalid workspace path: ${file.path}`);
+				const entry = await tx.get(path);
+				if (entry?.kind !== "file" || file.size !== entry.size || file.mtimeMs !== entry.mtimeMs) return ok(false);
+				paths.add(path);
+			}
+			for (const path of paths) tx.delete(path);
+			return ok(true);
+		});
+	}
 
 	async workspaceFiles(context: Context): Promise<Result<WorkspaceFile[], FileError>> {
 		const listed = await this.listTree(WORKSPACE, context);

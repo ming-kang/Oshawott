@@ -130,6 +130,8 @@ const QueueCancelResult = oneOf("aborted", "already_placed", "settled", "not_fou
 type QueueCancelResult = Static<typeof QueueCancelResult>;
 
 const ChatFile = obj({ path: str(), size: int(), mtimeMs: num() });
+export const UploadResult = oneOf("uploaded", "exists", "quota", "invalid");
+export type UploadResult = Static<typeof UploadResult>;
 
 export const AttachmentInput = obj({
 	id: str({ min: 1, max: 100 }),
@@ -243,7 +245,7 @@ const PanelEntryQuery = obj({
 type PanelEntryQuery = Static<typeof PanelEntryQuery>;
 
 export const Chat = remote("oshawott.chat", {
-	version: 11,
+	version: 12,
 	params: { id: int() },
 	hostAddress: () => EngineHost(),
 	state: {
@@ -291,9 +293,11 @@ export const Chat = remote("oshawott.chat", {
 			obj({ query: PanelEntryQuery, limit: int({ min: 1, max: 200 }), cursor: opt(typed<Cursor>(unknown())) }),
 			typed<Page<EntryRecord, Cursor>>(unknown()),
 		),
-		/** The chat's files below `/workspace` (what the model wrote or downloaded), by path relative to it. */
+		/** The chat's files below `/workspace`, by path relative to it. */
 		files: method(undefined, arr(ChatFile)),
 		readFile: method(obj({ path: str() }), bytes({ max: MAX_FILE_BYTES })),
-		removeFile: method(obj({ path: str() })),
+		uploadFile: method(obj({ name: str({ min: 1, max: 500 }), data: bytes({ max: MAX_FILE_BYTES }) }), UploadResult),
+		/** False if any selected file changed or disappeared; nothing is deleted in that case. */
+		removeFiles: method(obj({ files: arr(ChatFile, { min: 1 }) }), bool()),
 	},
 });

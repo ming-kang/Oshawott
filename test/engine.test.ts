@@ -265,6 +265,12 @@ test("forkChat makes an edit a new version of the chat and leaves the original u
 	assert.ok(file);
 	assert.deepEqual(new Uint8Array(await filesBranch.readFile({ path: file.path }, context)), bytes);
 
+	assert.equal(await filesBranch.uploadFile({ name: "branch.bin", data: bytes }, context), "uploaded");
+	assert.deepEqual(await fileChat.files(context), [file]);
+	assert.equal(await filesBranch.removeFiles({ files: await filesBranch.files(context) }, context), true);
+	assert.deepEqual(await filesBranch.files(context), []);
+	assert.deepEqual(new Uint8Array(await fileChat.readFile({ path: relative }, context)), bytes);
+
 	// Deleting any version deletes the whole conversation and leaves other chats alone.
 	const deletion = panel.workspace.deleteChat({ id: thirdId }, context);
 	const racingFork = panel.workspace.forkChat({ id: branchId, entry: resentInput, requestId: "concurrent" }, context);

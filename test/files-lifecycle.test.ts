@@ -4,6 +4,8 @@ import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, InMemor
 import { defineExtension, defineTool, type Extension } from "@earendil-works/pi-durable";
 import { type ExecutionEnv, getOrThrow } from "@earendil-works/pi-durable/env";
 import { obj } from "@earendil-works/pi-schema";
+import { MAX_FILE_BYTES } from "../src/contracts/chat.ts";
+import { MAX_CHAT_FILE_BYTES } from "../src/lib/attachments.ts";
 import { FileDeletesDoc, WorkspaceDoc } from "../src/engine/docs.ts";
 import type { Engine } from "../src/engine/engine.ts";
 import { ChatFiles, type FileBackend } from "../src/engine/files.ts";
@@ -43,6 +45,44 @@ async function withWorld(files: FileBackend, use: (world: World) => Promise<void
 		await broker.close(context);
 	}
 }
+
+test("panel uploads are exclusive, share workspace quota with attachments, and delete only unchanged selections", async () => {
+	const files = await openFiles();
+	await withWorld(files, async (world) => {
+		const panel = await world.panel();
+		const id = await panel.workspace.createChat({}, context);
+		const chat = await panel.chat(id);
+		const upload = (name: string, data = new Uint8Array([0, 255])) => chat.uploadFile({ name, data }, context);
+		for (const name of [".", "..", "../outside", "nested/../alias", "/workspace/x", "..\\escape", "attachments", "attachments/x", "a\0b"]) {
+			assert.equal(await upload(name), "invalid", name);
+		}
+		await assert.rejects(upload("big", new Uint8Array(MAX_FILE_BYTES + 1)));
+		assert.deepEqual(await chat.files(context), []);
+		await files.transact(id, "readwrite", async (tx) => {
+			tx.put("/tmp/outside", { kind: "file", size: 10, mtimeMs: 1 });
+			tx.put("/workspace/attachments", { kind: "directory", size: 0, mtimeMs: 1 });
+			tx.put("/workspace/attachments/data", { kind: "file", size: MAX_CHAT_FILE_BYTES - 4, mtimeMs: 1 });
+		});
+		assert.equal(await upload("one.bin"), "uploaded");
+		assert.equal(await upload("one.bin", new Uint8Array([1])), "exists");
+		assert.deepEqual([...(await chat.readFile({ path: "one.bin" }, context))], [0, 255]);
+		assert.deepEqual((await Promise.all([upload("two"), upload("three")])).sort(), ["quota", "uploaded"]);
+		await assert.rejects(chat.send({ text: "", requestId: "over", attachments: [
+			{ name: "note.txt", id: "n", data: new Uint8Array([65]), mimeType: "text/plain" },
+		] }, context), /quota/);
+		const selected = (await chat.files(context)).filter((file) => !file.path.startsWith("attachments/"));
+		assert.equal(selected.length, 2);
+		const [first, second] = selected;
+		await assert.rejects(chat.removeFiles({ files: [first!, { ...second!, path: "x/../one.bin" }] }, context));
+		getOrThrow(await new ChatFiles(files, id).writeFile(second!.path, "new", context));
+		assert.equal(await chat.removeFiles({ files: selected }, context), false);
+		const refreshed = await chat.files(context);
+		assert.equal(refreshed.length, 3);
+		assert.equal(await chat.removeFiles({ files: refreshed.slice(1) }, context), true);
+		assert.deepEqual((await chat.files(context)).map((file) => file.path), ["attachments/data"]);
+		assert.equal(await upload("again"), "uploaded");
+	});
+});
 
 for (const when of ["before", "after"] as const) {
 	test(`file deletion resumes after a failure ${when} clearing, leaving other chats intact`, async () => {
@@ -117,6 +157,7 @@ test("deleted chats cannot submit or read files through old/new references or wr
 		await panel.workspace.deleteChat({ id }, context);
 		await assert.rejects(held.send({ text: "Recreate files.", requestId: "old" }, context), /No chat/);
 		await assert.rejects(held.files(context), /No chat/);
+		await assert.rejects(held.uploadFile({ name: "ghost.txt", data: new Uint8Array([1]) }, context), /No chat/);
 		const next = await (await world.panel()).chat(id);
 		await assert.rejects(next.send({ text: "Recreate files.", requestId: "new" }, context), /No chat/);
 		await assert.rejects(next.readFile({ path: "notes.txt" }, context), /No chat/);

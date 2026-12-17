@@ -78,6 +78,33 @@ export async function testAttachmentComposer(): Promise<AttachmentTestStep[]> {
 		click("#files-toggle");
 		await until(() => document.querySelector('.file-row[data-path$="notes.txt"]'));
 		step("attachments are visible in the existing file lifecycle", Boolean(document.querySelector('.file-row[data-path$="pixel.png"]') && document.querySelector('.file-row[data-path$="table.csv"]')));
+		const before = document.querySelector(".files-summary")?.textContent;
+		const batch = new DataTransfer();
+		batch.items.add(new File(["local"], "direct.txt"));
+		batch.items.add(new File(["duplicate"], "direct.txt"));
+		batch.items.add(new File([bytes(PNG)], "direct.png"));
+		const picker = document.querySelector<HTMLInputElement>("#files-input")!;
+		picker.files = batch.files;
+		picker.dispatchEvent(new Event("change", { bubbles: true }));
+		await until(() => document.querySelector('.file-row[data-path="direct.png"]'));
+		const summary = document.querySelector(".files-summary")?.textContent;
+		step("direct upload reports collisions, continues the batch and updates usage without composing a message",
+			picker.multiple && !picker.value && !!document.querySelector("#files [role=alert]")?.textContent.includes("direct.txt")
+			&& !!summary?.includes("100 MiB") && before !== summary && !chips().length && !prompt.value);
+		for (const path of ["direct.png", "direct.txt"]) click(`.file-row[data-path="${path}"] .file-select`);
+		await until(() => document.querySelector("#files-delete-selected"));
+		click("#files-delete-selected");
+		const targets = await until(() => document.querySelector(".confirm-dialog .files-targets"));
+		click(".confirm-cancel");
+		await until(() => !document.querySelector(".confirm-dialog"));
+		step("batch confirmation names only selected files and cancellation keeps the selection",
+			[...targets.children].map((item) => item.textContent).join() === "direct.png,direct.txt" && document.querySelectorAll(".file-select:checked").length === 2);
+		click("#files-delete-selected");
+		await until(() => document.querySelector(".confirm-action"));
+		click(".confirm-action");
+		await until(() => !document.querySelector(".confirm-dialog"));
+		step("one confirmation restores original usage and leaves attachments intact", before === document.querySelector(".files-summary")?.textContent
+			&& !document.querySelector('.file-row[data-path^="direct."]') && !!document.querySelector('.file-row[data-path$="notes.txt"]'));
 		click("#files-back");
 	} catch (error) {
 		step("attachment browser self-test", false, String(error));

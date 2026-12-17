@@ -112,8 +112,7 @@ try {
 	await panel.click("#new-chat");
 	await until("the pending chat count", () => panel.$eval('#chats-toggle [data-status="approval"]', (badge) => badge.textContent === "1" || undefined).catch(() => undefined));
 	await panel.click("#chats-toggle");
-	await panel.waitForSelector('.chat-item [data-action="approval"]');
-	await panel.click('.chat-item [data-action="approval"]');
+	await panel.locator('.chat-item [data-action="approval"]').click();
 	await approval();
 	const scope = await panel.$eval(".approval-site", (site) => site.textContent);
 	step("the drawer reopens a pending chat with its precise site and a separate one-time choice",
