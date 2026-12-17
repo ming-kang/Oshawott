@@ -109,7 +109,8 @@ export const PREFERENCE_DEFAULTS: Readonly<Preferences> = {
 	autoTitle: false, autoCompaction: true, autoRetry: true, confirmActions: false, nativeInput: true,
 };
 
-export const ApprovalDecision = oneOf("allow", "deny");
+/** `allowSite`: allow this and every later action on the same site until the user's next message. */
+export const ApprovalDecision = oneOf("allow", "deny", "allowSite");
 export type ApprovalDecision = Static<typeof ApprovalDecision>;
 /** An action waiting for the user's yes or no: the tool, what it acts on (an element, a URL) and the site. */
 export const ApprovalView = obj({ id: str(), tool: str(), target: str(), site: str() });
@@ -139,15 +140,36 @@ export const AttachmentInput = obj({
 export type AttachmentInput = Static<typeof AttachmentInput>;
 const AttachmentInputs = arr(AttachmentInput, { max: MAX_ATTACHMENTS });
 
-export const ChatStatus = oneOf("idle", "running", "waiting", "failed");
+/** `approval`: an action waits for the user's yes or no. */
+export const ChatStatus = oneOf("idle", "running", "waiting", "failed", "approval");
 export type ChatStatus = Static<typeof ChatStatus>;
-export const ChatSummary = obj({ id: int(), title: str(), createdAt: num(), updatedAt: num(), status: ChatStatus });
+/**
+ * Where a version branched from its group: the chat it was made from, the last entry of that chat's history it keeps
+ * (null when it keeps none), and the original user input it is a version of.
+ */
+export const ChatFork = obj({ parent: int(), at: union([int(), nul()]), slot: obj({ chat: int(), entry: int() }) });
+export type ChatFork = Static<typeof ChatFork>;
+/**
+ * Edits and regenerations are versions of one conversation: `group` is its first chat's id, and the list shows the
+ * group once, as its `shown` version. Every version carries the group's title.
+ */
+export const ChatSummary = obj({
+	id: int(), title: str(), createdAt: num(), updatedAt: num(), status: ChatStatus,
+	group: int(), shown: bool(), fork: union([ChatFork, nul()]),
+});
 export type ChatSummary = Static<typeof ChatSummary>;
+
+/** What still uses a provider: the default's model id and each chat's, with the chat's group title. */
+export const ProviderUsage = obj({
+	defaultModel: union([str(), nul()]),
+	chats: arr(obj({ id: int(), group: int(), title: str(), modelId: str() })),
+});
+export type ProviderUsage = Static<typeof ProviderUsage>;
 
 const MAX_INSTRUCTIONS_CHARS = 100_000;
 
 export const Workspace = remote("oshawott.workspace", {
-	version: 12,
+	version: 13,
 	params: {},
 	hostAddress: () => EngineHost(),
 	state: {
@@ -163,26 +185,40 @@ export const Workspace = remote("oshawott.workspace", {
 	methods: {
 		/** `title` empty or absent: the chat takes its first message's beginning when it is sent. */
 		createChat: method(obj({ title: opt(str()) }), int()),
-		/** Removes the chat from the list (stopping its run) and deletes its files; its record stays in storage. */
+		/**
+		 * Removes the chat and every other version of it from the list (stopping their runs) and deletes their files;
+		 * their records stay in storage.
+		 */
 		deleteChat: method(obj({ id: int() })),
-		/** Empty titles restore the first-message fallback but still count as a manual title decision. */
+		/** Renames the chat's group. Empty titles restore the first-message fallback but still count as a manual title decision. */
 		renameChat: method(obj({ id: int(), title: str({ max: 500 }) })),
-		/** Starts a new chat from `id`'s history before the user entry `entry` and resends that input (its text replaced by `text` when given). The original chat is unchanged. */
-		forkChat: method(obj({ id: int(), entry: typed<EntryId>(int()), title: str({ max: 500 }), text: opt(str({ max: 1_000_000 })), requestId: str({ min: 1, max: 200 }) }), int()),
+		/**
+		 * Starts a new version of `id` from its history before the user entry `entry` and resends that input (its text
+		 * replaced by `text` when given). The original version is unchanged; the new one is the group's shown version.
+		 */
+		forkChat: method(obj({ id: int(), entry: typed<EntryId>(int()), text: opt(str({ max: 1_000_000 })), requestId: str({ min: 1, max: 200 }) }), int()),
+		/** Makes `id` the version its group shows in the list. */
+		showVersion: method(obj({ id: int() })),
 		setPreference: method(obj({ key: Preference, enabled: bool() })),
 		/** Blank text restores the built-in instructions; both return the instructions now in effect. */
 		setInstructions: method(obj({ instructions: str({ max: MAX_INSTRUCTIONS_CHARS }) }), str()),
 		resetInstructions: method(undefined, str()),
 		setApiKey: method(obj({ provider: str(), key: str({ min: 1 }) })),
-		/** Signs out or forgets the API key: cancels any pending sign-in and deletes the provider's stored credential. */
-		removeCredential: method(obj({ provider: str() })),
+		/**
+		 * Signs out or forgets the API key: cancels any pending sign-in and deletes the provider's stored credential. The
+		 * default and the chats using the provider move to `replacement`; without one the default is cleared.
+		 */
+		removeCredential: method(obj({ provider: str(), replacement: opt(ModelRef) })),
 		/** Starts an account sign-in, or returns the one already pending for this provider. */
 		startLogin: method(obj({ provider: str() }), str()),
 		answerLogin: method(obj({ id: str(), promptId: str(), value: str({ max: 8192 }) })),
 		cancelLogin: method(obj({ id: str() })),
 		dismissLogin: method(obj({ id: str() })),
+		/** A chat whose model the profile no longer lists keeps it, unavailable until the user chooses another. */
 		saveProvider: method(obj({ profile: ProviderProfile, key: opt(str({ min: 1 })) })),
-		deleteProvider: method(obj({ provider: str() })),
+		/** The default and the chats using the provider move to `replacement`; without one the default is cleared. */
+		deleteProvider: method(obj({ provider: str(), replacement: opt(ModelRef) })),
+		providerUsage: method(obj({ provider: str() }), ProviderUsage),
 		refreshProvider: method(obj({ provider: str() })),
 		probeModels: method(
 			obj({ provider: opt(str()), baseUrl: str({ min: 1, max: 2048 }), api: ModelApi, key: opt(str({ min: 1 })) }),
@@ -199,7 +235,7 @@ const PanelEntryQuery = obj({
 type PanelEntryQuery = Static<typeof PanelEntryQuery>;
 
 export const Chat = remote("oshawott.chat", {
-	version: 9,
+	version: 10,
 	params: { id: int() },
 	hostAddress: () => EngineHost(),
 	state: {

@@ -21,16 +21,17 @@ const providers: ProviderSummary[] = [
 	provider("second", "Second", true, [model("three", "Model Three", true)]),
 ];
 
-test("model fallback skips disconnected and empty providers, preserving a connected choice", () => {
+test("new-chat fallback skips disconnected providers and missing models", () => {
 	assert.deepEqual(shownModel(providers, undefined), { provider: "first", modelId: "one" });
 	assert.deepEqual(shownModel(providers, { provider: "offline", modelId: "unavailable" }), { provider: "first", modelId: "one" });
+	assert.deepEqual(shownModel(providers, { provider: "second", modelId: "gone" }), { provider: "first", modelId: "one" });
 	const choice = { provider: "second", modelId: "three" };
 	assert.equal(shownModel(providers, choice), choice);
 });
 
-test("no fallback keeps a configured model reference for error feedback, or leaves an empty choice empty", () => {
+test("new chats have no sendable model without a connected catalog", () => {
 	const choice = { provider: "offline", modelId: "unavailable" };
-	assert.equal(shownModel([], choice), choice);
+	assert.equal(shownModel([], choice), undefined);
 	assert.equal(shownModel([providers[1]!], undefined), undefined);
 	assert.equal(shownModel([], undefined), undefined);
 });
@@ -46,7 +47,7 @@ test("thinking choices come from the selected model and clamp to a supported lev
 	assert.equal(clampThinking(["off"], "max"), "off");
 });
 
-test("panel send requests missing site access synchronously without waiting, but never requests granted access", async () => {
+test("panel sends request missing access synchronously only for usable models and preserve drafts when the chat model disappears", async () => {
 	const listeners = new Set<() => void>();
 	const event = { addListener: (listener: () => void) => listeners.add(listener), removeListener: (listener: () => void) => listeners.delete(listener) };
 	const starting = deferred();
@@ -100,6 +101,10 @@ test("panel send requests missing site access synchronously without waiting, but
 		await controller.store.attachWorkspace(panel.workspace, async () => {});
 		void controller.start();
 		await starting.promise;
+		controller.composer.text = "Before load";
+		await controller.send();
+		assert.equal(requests, 0);
+		controller.session.markLoaded();
 		for (const empty of ["", " \n\t "]) {
 			controller.composer.text = empty;
 			const sending = controller.send();
@@ -126,6 +131,30 @@ test("panel send requests missing site access synchronously without waiting, but
 			result.resolve(false);
 			Reflect.deleteProperty(controller.session, "configuring");
 		}
+		const original = controller.store.model.value!;
+		const catalog = controller.store.providers.value;
+		const current = catalog.find((item) => item.id === original.provider)!;
+		const other = providers[2]!;
+		controller.composer.text = "Keep this draft";
+		const files = [{ id: "note", name: "note.txt", mimeType: "text/plain", data: new Uint8Array([72, 105]) }];
+		controller.composer.attachments.restore(files);
+		const entry = controller.session.view!.entries[0]!.id;
+		requests = 0;
+		for (const unavailable of [[{ ...current, configured: false }, other], [{ ...current, models: other.models }, other], []]) {
+			controller.store.providers.value = unavailable;
+			assert.deepEqual(controller.store.model.value, original);
+			assert.equal(controller.store.configuration.value, undefined);
+			await controller.send();
+			await controller.send("Suggestion");
+			await controller.retry();
+			assert.equal(await controller.fork(entry), undefined);
+			assert.equal(await controller.fork(entry, "Edited"), undefined);
+			assert.equal(controller.composer.text, "Keep this draft");
+			assert.deepEqual(controller.composer.pending(), files);
+			assert.equal(requests, 0);
+		}
+		controller.store.providers.value = catalog;
+		assert.deepEqual(controller.store.configuration.value?.model, original);
 	} finally {
 		await panel.close();
 		await engine.close();

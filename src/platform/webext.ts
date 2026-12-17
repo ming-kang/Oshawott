@@ -116,6 +116,8 @@ interface WebExt {
 	};
 	readonly action: {
 		readonly onClicked: WebExtEvent<(tab: TabInfo) => void>;
+		setBadgeText(details: { text: string }): Promise<void>;
+		setBadgeBackgroundColor(details: { color: string }): Promise<void>;
 	};
 	/** Observation only: what requests tabs make and how they end. */
 	readonly webRequest?: {

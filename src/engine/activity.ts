@@ -4,13 +4,15 @@ import {
 } from "@earendil-works/pi-durable";
 import type { ChatStatus } from "../contracts/chat.ts";
 import { BACKGROUND_CONTEXT, type Context } from "../lib/chord.ts";
+import { ApprovalsDoc } from "./approvals.ts";
 import { WorkspaceDoc, type WorkspaceChat } from "./docs.ts";
 import { Published } from "./published.ts";
 
 type ChatActivity = { id: number; status: ChatStatus };
 export type ActivitySnapshot = { items: ChatActivity[] };
-type Docs = { live?: LiveState; inbox?: InboxState };
-type Attached = { live?: Observation<Readonly<LiveState>>; inbox?: Observation<Readonly<InboxState>> };
+type Approvals = { items: readonly unknown[] };
+type Docs = { live?: LiveState; inbox?: InboxState; approvals?: Approvals };
+type Attached = { live?: Observation<Readonly<LiveState>>; inbox?: Observation<Readonly<InboxState>>; approvals?: Observation<Readonly<Approvals>> };
 
 /** A conversation whose observation keeps failing is shown idle instead of reattaching forever. */
 const MAX_REATTACH = 3;
@@ -20,6 +22,7 @@ const asConversation = (id: number): ConversationId => id as ConversationId;
 
 /** Derive presentation state on every read; no persisted busy flag can go stale after an Engine restart. */
 export function chatStatus(docs: Docs | undefined, tasks: readonly TaskGraphNode[]): ChatStatus {
+	if (docs?.approvals?.items.length) return "approval";
 	const live = docs?.live;
 	const running = Boolean(live?.run || live?.compactions?.length)
 		|| tasks.some((task) => task.state.status === "pending" || task.state.status === "running" || task.state.status === "completing");
@@ -103,6 +106,7 @@ export class ConversationActivity {
 		const attached = this.#attached.get(id);
 		attached?.live?.detach();
 		attached?.inbox?.detach();
+		attached?.approvals?.detach();
 		this.#attached.delete(id);
 		this.#docs.delete(id);
 	}
@@ -110,6 +114,7 @@ export class ConversationActivity {
 	#release(id: number, attached: Attached) {
 		attached.live?.detach();
 		attached.inbox?.detach();
+		attached.approvals?.detach();
 		if (this.#attached.get(id) !== attached) return;
 		this.#attached.delete(id);
 		this.#docs.delete(id);
@@ -139,7 +144,7 @@ export class ConversationActivity {
 	}
 
 	/**
-	 * Attach both of a chat's documents, or neither. The typed record is in `#attached` and `#docs` for the whole
+	 * Attach all of a chat's documents, or none. The typed record is in `#attached` and `#docs` for the whole
 	 * attempt, so a serial Sync cannot attach the same chat twice; every exit releases it, so a failed or superseded
 	 * attempt leaves no half-attached chat behind for a later bounded retry.
 	 */
@@ -148,16 +153,18 @@ export class ConversationActivity {
 		const docs: Docs = {};
 		this.#attached.set(id, attached);
 		this.#docs.set(id, docs);
-		// The two initial observations are independent, so their waits run together. `allSettled` keeps the one that
-		// succeeded when the other failed, so the attempt can release it instead of leaking it.
+		// The initial observations are independent, so their waits run together. `allSettled` keeps the ones that
+		// succeeded when another failed, so the attempt can release them instead of leaking them.
 		const pending = [
 			this.#observe(id, LiveDoc, (value, ctx) => { docs.live = value; this.#publish(ctx); }),
 			this.#observe(id, InboxDoc, (value, ctx) => { docs.inbox = value; this.#publish(ctx); }),
+			this.#observeApprovals(id, (value, ctx) => { docs.approvals = value; this.#publish(ctx); }),
 		] as const;
-		const [live, inbox] = await Promise.allSettled(pending);
+		const [live, inbox, approvals] = await Promise.allSettled(pending);
 		attached.live = live.status === "fulfilled" ? live.value : undefined;
 		attached.inbox = inbox.status === "fulfilled" ? inbox.value : undefined;
-		const failed = [live, inbox].filter((result): result is PromiseRejectedResult => result.status === "rejected");
+		attached.approvals = approvals.status === "fulfilled" ? approvals.value : undefined;
+		const failed = [live, inbox, approvals].filter((result): result is PromiseRejectedResult => result.status === "rejected");
 		if (failed.length > 0) {
 			this.#release(id, attached);
 			// A value delivered before the other attach failed may have published a status nothing backs any more.
@@ -193,6 +200,14 @@ export class ConversationActivity {
 		}, BACKGROUND_CONTEXT);
 		if (observation && revision === 0) accept(observation.value, BACKGROUND_CONTEXT);
 		return observation;
+	}
+
+	/** A question is the first write to a chat's approvals: create the document so it can be followed from the start. */
+	async #observeApprovals(id: number, accept: (value: Readonly<Approvals>, context: Context) => void) {
+		const existing = await this.#observe(id, ApprovalsDoc, accept);
+		if (existing) return existing;
+		await this.#options.harness.commit(async (tx) => { await tx.doc(ApprovalsDoc, asConversation(id)); }, BACKGROUND_CONTEXT);
+		return this.#observe(id, ApprovalsDoc, accept);
 	}
 
 	#retry(id: number) {

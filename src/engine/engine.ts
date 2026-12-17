@@ -6,7 +6,7 @@ import { PANEL_LINK_LIMITS, PREFERENCE_DEFAULTS } from "../contracts/chat.ts";
 import { BrokerHost, EngineHost, type Principal, TabHost } from "../contracts/hosts.ts";
 import { PAGE_LINK_LIMITS } from "../contracts/page.ts";
 import { type Context, createHost, type Host, type HostError, type Link } from "../lib/chord.ts";
-import { ConversationActivity } from "./activity.ts";
+import { type ActivitySnapshot, ConversationActivity } from "./activity.ts";
 import { ProvidersDoc, WorkspaceDoc, type WorkspaceState } from "./docs.ts";
 import { panelFacet } from "./facet.ts";
 import { writeInstructions } from "./instructions.ts";
@@ -158,6 +158,22 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 	// attached before `harness.resume()`, so no recovered run is scheduled under the defaults instead of the stored policy.
 	const activity = new ConversationActivity({ harness, now, onError });
 	await activity.start(context);
+	// The toolbar button counts the chats waiting for the user's yes or no, so a question is seen with the panel closed.
+	let badge = "";
+	const showBadge = (snapshot: ActivitySnapshot) => {
+		const waiting = snapshot.items.filter((item) => item.status === "approval").length;
+		const text = waiting ? String(Math.min(waiting, 99)) : "";
+		if (text === badge) return;
+		badge = text;
+		void loaded.promise.then(() => using(host, Browser, {}, context, (browser) => browser.badge({ text }, context))).catch((error) => {
+			if (!closing) onError(error);
+		});
+	};
+	const badgeObservation = await activity.observe({
+		advance: (call) => { if (call.kind === "value") showBadge(call.value); },
+		end: () => {},
+	});
+	showBadge(badgeObservation.value);
 	const acceptWorkspace = (value: WorkspaceState | undefined, ctx: Context) => {
 		const native = preferences.nativeInput;
 		preferences = value?.preferences ?? PREFERENCE_DEFAULTS;
@@ -231,6 +247,7 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 			providers.close();
 			titles.close();
 			workspaceObservation.detach();
+			badgeObservation.detach();
 			activity.close();
 			try {
 				await harness.close(context);

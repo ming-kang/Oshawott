@@ -17,7 +17,7 @@ import { ChatSession, type WorkspaceRef } from "./session.ts";
 import { SettingsSheet } from "./settings.tsx";
 import { PanelStore } from "./store.ts";
 import { TabTracker } from "./tab.ts";
-import { supportedThinkingLevels, supportsVision } from "./models.ts";
+import { availableModel, supportedThinkingLevels, supportsVision } from "./models.ts";
 import { t } from "./i18n/index.ts";
 import { toast, toastError } from "./ui.ts";
 
@@ -132,40 +132,41 @@ export class PanelController {
 		const raw = given ?? this.composer.text;
 		const text = raw.trim();
 		const files = this.composer.pending();
-		if ((!text && !files.length) || this.store.sending.value || !this.session.workspace) return;
+		if ((!text && !files.length) || this.store.sending.value || !this.session.workspace || !this.store.ready.value) return;
+		const load = this.drafts.generation;
 		if (!this.#siteAccessGranted) {
 			void ext.permissions.request({ origins: ["<all_urls>"] }).then((granted) => {
 				this.#siteAccessGranted = granted;
 			}).catch(() => {});
 		}
-		if (this.session.configuring) await this.session.configuring;
-		if (this.store.sending.value || !this.session.workspace) return;
-		const delivery = this.store.busyMode.value;
-		if (!this.store.ready.value) {
-			if (given) this.composer.text = given;
-			this.openSettings();
-			return;
+		if (this.session.configuring) {
+			await this.session.configuring;
+			this.store.publishView();
 		}
+		const configuration = this.store.configuration.value;
+		if (!configuration || !this.store.ready.value || this.store.sending.value || load !== this.drafts.generation) return;
+		const delivery = this.store.busyMode.value;
 		this.store.sending.value = true;
 		const origin: Origin = { id: this.session.id, revision: this.composer.revision, load: this.drafts.generation };
 		try {
 			// Before the first send creates a chat, its shown configuration becomes the Workspace default.
-			const configuration = this.store.configuration.value;
-			if (configuration && origin.id === undefined && !this.store.matchesDefault(configuration)) {
+			if (origin.id === undefined && !this.store.matchesDefault(configuration)) {
 				await this.session.workspace.setDefaultConfiguration(configuration, context);
 			}
-			if (files.some((item) => item.mimeType.startsWith("image/")) && !supportsVision(this.store.providers.value, configuration?.model)) return;
+			if (files.some((item) => item.mimeType.startsWith("image/")) && !supportsVision(this.store.providers.value, configuration.model)) return;
 			const id = origin.id ?? await this.createChat(this.session.workspace, raw, files, origin);
-			await this.session.with(id, async (target) => {
-				const configured = configuration && target === this.session.chat && this.session.id === id && this.store.matchesChat(configuration);
-				if (configuration && !configured) await target.configure(configuration, context);
+			const sent = await this.session.with(id, async (target) => {
+				const configured = target === this.session.chat && this.session.id === id && this.store.matchesChat(configuration);
+				if (origin.id === undefined && !configured) await target.configure(configuration, context);
+				if (!availableModel(this.store.providers.value, configuration.model)) return false;
 				const tab = this.tabs.current;
 				await target.send({
 					text, requestId: crypto.randomUUID(), whenBusy: delivery, attachments: files,
 					...(tab?.available ? { tabId: tab.id } : {}),
 				}, context);
+				return true;
 			});
-			await this.settle(id, origin, given, raw, files);
+			if (sent) await this.settle(id, origin, given, raw, files);
 		} catch (error) {
 			toastError(error);
 		} finally {
@@ -174,15 +175,19 @@ export class PanelController {
 		}
 	}
 
+	async retry() {
+		if (!this.store.ready.value || this.session.configuring) return;
+		await this.session.chat?.continueQueued(context);
+	}
+
 	/** Edits or resends the input at `entry` by branching the current chat; the original chat is left untouched. */
 	async fork(entry: EntryId, text?: string): Promise<number | undefined> {
 		const workspace = this.session.workspace;
 		const parent = this.session.id;
-		if (!workspace || parent === undefined || this.store.forking.value) return undefined;
+		if (!workspace || parent === undefined || this.store.forking.value || !this.store.ready.value || this.session.configuring) return undefined;
 		this.store.forking.value = true;
 		try {
-			const title = this.store.chats.value.find((chat) => chat.id === parent)?.title || t("chat.untitled");
-			const id = await workspace.forkChat({ id: parent, entry, title: t("chat.branchTitle", title), requestId: crypto.randomUUID(), ...(text === undefined ? {} : { text }) }, context);
+			const id = await workspace.forkChat({ id: parent, entry, requestId: crypto.randomUUID(), ...(text === undefined ? {} : { text }) }, context);
 			this.selectChat(id);
 			toast(t("chat.branched"));
 			return id;
@@ -225,7 +230,7 @@ export class PanelController {
 		if (this.session.configuring) return;
 		const anchor = this.composer.modelButton.value;
 		if (this.overlays.current.value?.id === "model") return this.overlays.close();
-		if (!anchor || !this.session.workspace || !this.store.ready.value) return this.openSettings();
+		if (!anchor || !this.session.workspace || !this.store.hasModels.value) return this.openSettings();
 		this.overlays.open({ id: "model", kind: "popover", anchor, component: ModelMenu, props: { controller: this } });
 	}
 
@@ -234,7 +239,7 @@ export class PanelController {
 		const anchor = this.composer.thinkingButton.value;
 		if (this.overlays.current.value?.id === "thinking") return this.overlays.close();
 		const model = this.store.model.value;
-		if (!anchor || !this.session.workspace || !model) return;
+		if (!anchor || !this.session.workspace || !this.store.ready.value || !model) return;
 		const levels = supportedThinkingLevels(this.store.providers.value, model);
 		if (levels.length < 2) return;
 		this.overlays.open({

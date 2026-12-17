@@ -5,7 +5,7 @@ import { ConversationTranscript, type TranscriptItem as DurableTranscriptItem, t
 import { DEFAULT_BUSY_MODE, PREFERENCE_DEFAULTS, type ApprovalView, type BusyMode, type ChatConfiguration, type ChatSummary, type LoginView, type ModelRef, type Preferences, type ProviderSummary, type ThinkingLevel } from "../contracts/chat.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import type { ChatSession, WorkspaceRef } from "./session.ts";
-import { clampThinking, configuredProviders, sameModel, shownModel, supportedThinkingLevels } from "./models.ts";
+import { availableModel, clampThinking, configuredProviders, sameModel, shownModel, supportedThinkingLevels } from "./models.ts";
 import { watchMember } from "./watch-member.ts";
 
 export type QueueItem = Extract<InboxItem, { mode: BusyMode }>;
@@ -29,6 +29,7 @@ export class PanelStore {
 	readonly chats = shallowRef<readonly ChatSummary[]>([]);
 	readonly providers = shallowRef<readonly ProviderSummary[]>([]);
 	readonly connected = computed(() => configuredProviders(this.providers.value));
+	readonly hasModels = computed(() => this.connected.value.some((provider) => provider.models.length > 0));
 	readonly logins = shallowRef<readonly LoginView[]>([]);
 	readonly id: ComputedRef<number | undefined>;
 	readonly status: ComputedRef<ChatSession["status"]>;
@@ -57,7 +58,10 @@ export class PanelStore {
 		this.loaded = computed(() => session.loaded);
 		this.#agent = computed(() => this.transcript.value?.docs["pi.agent"] as AgentState | undefined);
 		this.model = computed((previous) => {
-			const next = shownModel(this.providers.value, this.#agent.value?.model ?? this.#defaultModel.value ?? undefined);
+			if (!this.loaded.value) return undefined;
+			const next = this.id.value === undefined
+				? shownModel(this.providers.value, this.#defaultModel.value ?? undefined)
+				: this.#agent.value?.model;
 			return sameModel(previous, next) ? previous : next;
 		});
 		const requested = computed<ThinkingLevel>(() =>
@@ -66,10 +70,10 @@ export class PanelStore {
 		this.thinking = computed(() => this.thinkingFor(this.model.value));
 		this.configuration = computed(() => {
 			const model = this.model.value;
-			return model ? { model, thinkingLevel: this.thinking.value } : undefined;
+			return model && availableModel(this.providers.value, model) ? { model, thinkingLevel: this.thinking.value } : undefined;
 		});
 		this.configuring = computed(() => session.configuring !== undefined);
-		this.ready = computed(() => this.connected.value.length > 0);
+		this.ready = computed(() => !this.reconnecting.value && this.configuration.value !== undefined);
 		this.title = computed(() => this.chats.value.find((chat) => chat.id === this.id.value)?.title ?? "");
 		this.live = computed(() => this.transcript.value?.docs["pi.live"] as LiveState | undefined);
 		this.busy = computed(() => Boolean(this.live.value?.run));

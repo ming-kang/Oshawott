@@ -35,7 +35,7 @@ export function fakeBrowser(overrides: Partial<BrowserMembers> = {}): BrowserMem
 		settle: unused, capture: unused, session: async () => "test-session",
 		attach: async () => null, siteAccess: async () => null, armWake: async () => null,
 		watch: async ({ native }) => (native ? { reason: "unsupported" as const } : {}), input: unused, dialog: async () => null,
-		answerDialog: unused, releaseNative: async () => null,
+		answerDialog: unused, releaseNative: async () => null, badge: async () => null,
 		...overrides,
 	};
 }

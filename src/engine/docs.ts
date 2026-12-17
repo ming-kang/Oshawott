@@ -1,6 +1,6 @@
 import { defineDoc } from "@earendil-works/pi-durable";
 import {
-	DEFAULT_BUSY_MODE, type BusyMode, type ModelRef, PREFERENCE_DEFAULTS, type Preferences, type ProviderProfile, type ThinkingLevel,
+	type ChatFork, DEFAULT_BUSY_MODE, type BusyMode, type ModelRef, PREFERENCE_DEFAULTS, type Preferences, type ProviderProfile, type ThinkingLevel,
 } from "../contracts/chat.ts";
 
 /** `fallback` follows the first message; `manual` and `auto` are never replaced by a generated title. */
@@ -18,6 +18,11 @@ export type WorkspaceChat = {
 	titleInitialized?: boolean;
 	/** Idempotence key of the forkChat call that created this chat; a retried call returns this chat instead of forking again. */
 	forkRequestId?: string;
+	/** A version's group: the first chat's id. Absent on that first chat and on chats forked before versions existed. */
+	group?: number;
+	fork?: ChatFork;
+	/** On a group's first chat: the version the list shows; absent shows the most recently active one. */
+	shown?: number;
 };
 
 export type WorkspaceState = {

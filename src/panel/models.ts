@@ -2,11 +2,15 @@ import { THINKING_LEVELS, type ModelRef, type ModelSummary, type ProviderSummary
 
 export const configuredProviders = (providers: readonly ProviderSummary[]) => providers.filter((provider) => provider.configured);
 
+export function availableModel(providers: readonly ProviderSummary[], model: ModelRef): boolean {
+	return providers.some((provider) => provider.configured && provider.id === model.provider && provider.models.some((item) => item.id === model.modelId));
+}
+
+/** Only a new chat may fall back when its preferred model is missing. */
 export function shownModel(providers: readonly ProviderSummary[], chosen: ModelRef | undefined): ModelRef | undefined {
-	const connected = configuredProviders(providers);
-	if (chosen && connected.some((provider) => provider.id === chosen.provider)) return chosen;
-	const first = connected.find((provider) => provider.models.length > 0);
-	return first ? { provider: first.id, modelId: first.models[0]!.id } : chosen;
+	if (chosen && availableModel(providers, chosen)) return chosen;
+	const first = providers.find((provider) => provider.configured && provider.models.length > 0);
+	return first ? { provider: first.id, modelId: first.models[0]!.id } : undefined;
 }
 
 export const sameModel = (a: ModelRef | undefined, b: ModelRef | undefined) => a?.provider === b?.provider && a?.modelId === b?.modelId;

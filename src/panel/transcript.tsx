@@ -35,6 +35,15 @@ const errorHeadline = (description: ErrorDescription) => {
 	}
 };
 
+const RetryButton = defineComponent({
+	props: { controller: { type: Object as PropType<PanelController>, required: true } },
+	setup(props) {
+		const { pending, run } = useAction();
+		return () => <button class="btn small" id="retry" type="button" disabled={pending.value || !props.controller.store.ready.value}
+			onClick={() => void run(() => props.controller.retry())}><Icon name="refresh" size={13} />{t("failure.retry")}</button>;
+	},
+});
+
 const ErrorNotice = defineComponent({
 	props: {
 		controller: { type: Object as PropType<PanelController> },
@@ -48,7 +57,6 @@ const ErrorNotice = defineComponent({
 	},
 	setup(props) {
 		const now = shallowRef(Date.now());
-		const pending = shallowRef(false);
 		let timer: ReturnType<typeof setInterval> | undefined;
 		watch(() => props.retryAt, (at) => {
 			if (at !== undefined && timer === undefined) timer = setInterval(() => { now.value = Date.now(); }, 1000);
@@ -72,10 +80,7 @@ const ErrorNotice = defineComponent({
 							{raws().map((part) => <pre>{part}</pre>)}
 						</div>
 					</details>
-					{props.retryable && <button class="btn small" id="retry" type="button" disabled={pending.value} onClick={() => {
-						pending.value = true;
-						void props.controller?.session.opened.continueQueued(BACKGROUND_CONTEXT).catch((error) => { pending.value = false; toastError(error); });
-					}}><Icon name="refresh" size={13} />{t("failure.retry")}</button>}
+					{props.retryable && props.controller && <RetryButton controller={props.controller} />}
 				</div>
 			</div>
 		);
@@ -192,7 +197,7 @@ const UserRow = defineComponent({
 							<div class="user-edit-actions">
 								<button class="btn small ghost user-edit-cancel" type="button" disabled={disabled}
 									onClick={() => { editing.value = false; }}>{t("settings.cancel")}</button>
-								<button class="btn small primary user-edit-send" type="button" disabled={disabled || (!draft.value.trim() && !attachments.length)}
+								<button class="btn small primary user-edit-send" type="button" disabled={disabled || !props.controller.store.ready.value || (!draft.value.trim() && !attachments.length)}
 									onClick={() => void send(attachments)}>{t("composer.send")}</button>
 							</div>
 						</div>
@@ -325,7 +330,6 @@ const FailureNotice = defineComponent({
 		raw: { type: String },
 	},
 	setup(props) {
-		const pending = shallowRef(false);
 		return () => {
 			const failure = props.failure;
 			if (failure.reason === "aborted") return <div class="divider"><span>{t("failure.aborted")}</span></div>;
@@ -339,10 +343,7 @@ const FailureNotice = defineComponent({
 					<span class="notice-icon"><Icon name="alert" size={16} /></span>
 					<div class="notice-body"><div>{label ? t(label) : t("failure.other", failure.reason)}</div>{failure.detail && <div class="notice-detail">{failure.detail}</div>}
 						{failure.reason === "no_model" ? <button class="btn small" type="button" onClick={() => props.controller.openModelMenu()}>{t("failure.chooseModel")}</button>
-							: <button class="btn small" id="retry" type="button" disabled={pending.value} onClick={() => {
-								pending.value = true;
-								void props.controller.session.opened.continueQueued(BACKGROUND_CONTEXT).catch((error) => { pending.value = false; toastError(error); });
-							}}><Icon name="refresh" size={13} />{t("failure.retry")}</button>}
+							: <RetryButton controller={props.controller} />}
 					</div>
 				</div>
 			);
@@ -358,7 +359,7 @@ const EmptyState = defineComponent({
 			<div class="empty"><div class="empty-logo"><Mascot /></div><h1>{t("empty.title")}</h1>
 				{props.controller.store.ready.value ? <div class="suggestions">{suggestions.map(([name, text]) => (
 					<button class="suggestion" type="button" onClick={() => void props.controller.send(text)}><span class="suggestion-icon"><Icon name={name} size={16} /></span><span>{text}</span></button>
-				))}</div> : <div class="setup"><div class="setup-icon"><Icon name="key" size={18} /></div><strong>{t("empty.setupTitle")}</strong>
+				))}</div> : props.controller.store.status.value === "open" ? null : <div class="setup"><div class="setup-icon"><Icon name="key" size={18} /></div><strong>{t("empty.setupTitle")}</strong>
 					<button class="btn primary" type="button" onClick={() => props.controller.openSettings()}>{t("empty.setupAction")}</button></div>}
 			</div>
 		);
@@ -391,7 +392,7 @@ export const Transcript = defineComponent({
 			if (item.kind === "live") return <AssistantRow controller={props.controller} item={item} cards={cards} syncCards={syncCards} key={item.key} />;
 			const entry = item.entry;
 			if (entry.kind === "pi.user" || entry.kind === USER_ENTRY) return <UserRow controller={props.controller} entry={entry} key={item.key} />;
-			if (entry.kind === "pi.assistant") return <AssistantRow controller={props.controller} item={item} cards={cards} syncCards={syncCards} notice={notice} forkFrom={forkFrom} disabled={store.forking.value} key={item.key} />;
+			if (entry.kind === "pi.assistant") return <AssistantRow controller={props.controller} item={item} cards={cards} syncCards={syncCards} notice={notice} forkFrom={forkFrom} disabled={store.forking.value || !store.ready.value} key={item.key} />;
 			if (entry.kind === "pi.tool-result") return <ToolResultRow entry={entry} cards={cards} key={item.key} />;
 			if (entry.kind === "pi.reset" || entry.kind === "pi.compaction") return <div class="divider" key={item.key}><span>{t(entry.kind === "pi.reset" ? "divider.reset" : "divider.compaction")}</span></div>;
 			return null;

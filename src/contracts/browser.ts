@@ -59,7 +59,7 @@ export const NativeUnavailable = oneOf("unsupported", "declined", "busy", "faile
 export type NativeUnavailable = Static<typeof NativeUnavailable>;
 
 export const Browser = remote("oshawott.browser", {
-	version: 9,
+	version: 10,
 	params: {},
 	hostAddress: () => BrokerHost(),
 	methods: {
@@ -119,5 +119,7 @@ export const Browser = remote("oshawott.browser", {
 		answerDialog: method(obj({ tabId: int(), accept: bool(), text: opt(str()) })),
 		/** Lets go of every tab now; `forget` also forgets that the user stopped native input. */
 		releaseNative: method(obj({ forget: opt(bool()) })),
+		/** Shows `text` on the toolbar button (empty clears it): how many chats wait for the user while the panel is closed. */
+		badge: method(obj({ text: str({ max: 4 }) })),
 	},
 });

@@ -290,7 +290,7 @@ export async function testPanel(source: Source, origin?: string) {
 		await until(() => !document.querySelector("#files"));
 	}
 
-	// Editing a committed user message branches the conversation; the original chat stays untouched.
+	// An edit keeps the conversation title and opens a different version.
 	const parentTitle = document.querySelector<HTMLElement>("#title")?.textContent ?? "";
 	const chatsBefore = source.chats.value.length;
 	const userRows = await until(() => {
@@ -302,14 +302,15 @@ export async function testPanel(source: Source, origin?: string) {
 	editArea.value = "Edited in a branch by the panel smoke";
 	editArea.dispatchEvent(new Event("input", { bubbles: true }));
 	click(".user-edit-send");
-	const branchTitle = t("chat.branchTitle", parentTitle);
-	await until(() => document.querySelector<HTMLElement>("#title")?.textContent === branchTitle && source.chats.value.length === chatsBefore + 1, 20_000);
+	const edited = await until(() => source.chats.value.length === chatsBefore + 1
+		&& source.chats.value.find((chat) => chat.fork && chat.shown && chat.title === parentTitle), 20_000);
 	const branchTexts = await until(() => {
 		const texts = [...document.querySelectorAll<HTMLElement>(".msg.user .user-text")].map((item) => item.textContent);
 		return texts.length === 1 && texts[0] === "Edited in a branch by the panel smoke" ? texts : undefined;
 	}, 20_000);
-	step("editing a user message continues in a new branch chat and keeps the original",
-		source.chats.value.some((chat) => chat.title === parentTitle) && source.chats.value.some((chat) => chat.title === branchTitle) && branchTexts !== undefined,
+	step("editing a user message opens a new version and keeps the original",
+		document.querySelector("#title")?.textContent === parentTitle && branchTexts !== undefined
+			&& source.chats.value.some((chat) => chat.id === edited.fork?.parent && chat.group === edited.group && !chat.shown),
 		JSON.stringify(source.chats.value.map((chat) => chat.title)));
 
 	const fixture = h("div");

@@ -136,8 +136,8 @@ export const MessageQueue = defineComponent({
 			<section class="queue" id="queue" aria-label={t("queue.title")} hidden={!controller.store.queue.value.length}>
 				{controller.store.queue.value.length > 0 && <>
 					<div class="queue-head"><strong>{t("queue.count", controller.store.queue.value.length)}</strong>
-						{failed.value && <button class="btn small queue-continue" type="button" disabled={pending.value}
-							onClick={() => void perform(async () => { await controller.session.opened.continueQueued(controllerContext); })}>
+						{failed.value && <button class="btn small queue-continue" type="button" disabled={pending.value || !controller.store.ready.value}
+							onClick={() => void perform(() => controller.retry())}>
 							<Icon name="refresh" size={13} />{t("queue.continue")}</button>}</div>
 					<div class="queue-list">{controller.store.queue.value.map(row)}</div>
 				</>}

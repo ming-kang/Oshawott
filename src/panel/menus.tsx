@@ -2,7 +2,7 @@ import { computed, defineComponent, nextTick, onMounted, ref, shallowRef, watch,
 import type { ChatSummary, ModelRef, ThinkingLevel } from "../contracts/chat.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { t } from "./i18n/index.ts";
-import { compactTokens, configuredProviders, sameModel } from "./models.ts";
+import { compactTokens, sameModel } from "./models.ts";
 import type { PanelController } from "./controller.ts";
 import { Icon, useConfirmation } from "./components.tsx";
 import { toast, toastError, useAction } from "./ui.ts";
@@ -18,7 +18,7 @@ export const ModelMenu = defineComponent({
 		const active = ref(0);
 		const groups = computed(() => {
 			let index = 0;
-			return configuredProviders(props.controller.store.providers.value)
+			return props.controller.store.connected.value
 				.map((provider) => ({
 					provider,
 					models: provider.models
@@ -102,7 +102,7 @@ export const ThinkingMenu = defineComponent({
 			(list.value?.querySelector<HTMLButtonElement>('[aria-selected="true"]') ?? list.value?.querySelector<HTMLButtonElement>("button"))?.focus();
 		});
 		const pick = async (level: ThinkingLevel) => {
-			const model = props.controller.store.model.value;
+			const model = props.controller.store.configuration.value?.model;
 			if (!model) return;
 			await props.controller.session.configure({ model, thinkingLevel: level });
 			props.controller.overlays.closeIf("thinking");

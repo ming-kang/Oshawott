@@ -1,4 +1,26 @@
-import type { ChatSummary } from "../contracts/chat.ts";
+import type { ChatStatus, ChatSummary } from "../contracts/chat.ts";
+
+/** What a conversation shows when any of its versions is in it. */
+const ATTENTION: readonly ChatStatus[] = ["approval", "running"];
+
+/**
+ * One row per conversation: the version its group shows, as recent as its latest version, and asking for attention
+ * or running when any version does.
+ */
+export function listedChats(chats: readonly ChatSummary[]): ChatSummary[] {
+	const groups = new Map<number, ChatSummary[]>();
+	for (const chat of chats) {
+		const members = groups.get(chat.group);
+		if (members) members.push(chat);
+		else groups.set(chat.group, [chat]);
+	}
+	return [...groups.values()].map((members) => {
+		const shown = members.find((chat) => chat.shown) ?? members[0]!;
+		if (members.length === 1) return shown;
+		const status = ATTENTION.find((status) => members.some((chat) => chat.status === status)) ?? shown.status;
+		return { ...shown, status, updatedAt: Math.max(...members.map((chat) => chat.updatedAt)) };
+	});
+}
 
 export type ChatGroupKey = "today" | "yesterday" | "week" | "earlier";
 type ChatGroup = { key: ChatGroupKey; chats: ChatSummary[] };

@@ -98,9 +98,9 @@ test("custom providers probe candidates selectively, keep only chosen models and
 		assert.deepEqual(await f.engine.harness.snapshot(AgentDoc, id as never, context), {
 			model: { provider: profile.id, modelId: "manual" }, thinkingLevel: "high", instructions: DEFAULT_INSTRUCTIONS,
 		});
-		await assert.rejects(f.workspace.saveProvider({ profile: { ...profile, models: [chosenVision] } }, context), /still used/, "removing a model still in use is rejected");
-		assert.deepEqual(f.workspace.providers.value.find((provider) => provider.id === profile.id)?.models.map((model) => model.id), ["manual", "vision"]);
-		await assert.rejects(f.workspace.deleteProvider({ provider: profile.id }, context), /still used/);
+		const usage = await f.workspace.providerUsage({ provider: profile.id }, context);
+		assert.equal(usage.defaultModel, "manual");
+		assert.deepEqual(usage.chats.map((chat) => [chat.id, chat.modelId]), [[id, "manual"]]);
 
 		const chat = await f.chat(id);
 		const imageSubmission = await chat.send({
@@ -111,12 +111,20 @@ test("custom providers probe candidates selectively, keep only chosen models and
 		}, context);
 		assert.ok(imageSubmission > 0, "a custom visual model accepts the existing native image attachment pipeline");
 		await chat.abort(context);
-		await chat.configure({ model: { provider: "faux", modelId: "faux-b" }, thinkingLevel: "off" }, context);
 		chat.release();
-		await f.workspace.setDefaultConfiguration({ model: { provider: "faux", modelId: "faux-b" }, thinkingLevel: "off" }, context);
-		await f.workspace.deleteProvider({ provider: profile.id }, context);
+
+		// Dropping a model in use clears the default but never moves the chat to another provider behind the user's back.
+		await f.workspace.saveProvider({ profile: { ...profile, models: [chosenVision] } }, context);
+		await until(() => f.workspace.defaultModel.value === null, "the cleared default");
+		assert.deepEqual((await f.engine.harness.snapshot(AgentDoc, id as never, context))?.model, { provider: profile.id, modelId: "manual" });
+
+		// Deleting with a replacement moves the chats to it, keeping what thinking the new model allows.
+		await assert.rejects(f.workspace.deleteProvider({ provider: profile.id, replacement: { provider: profile.id, modelId: "vision" } }, context), /another provider/);
+		await f.workspace.deleteProvider({ provider: profile.id, replacement: { provider: "faux", modelId: "faux-a" } }, context);
 		assert.equal(f.workspace.providers.value.some((provider) => provider.id === profile.id), false);
 		assert.equal(await f.credentials.read(profile.id), undefined);
+		const moved = await f.engine.harness.snapshot(AgentDoc, id as never, context);
+		assert.deepEqual([moved?.model, moved?.thinkingLevel], [{ provider: "faux", modelId: "faux-a" }, "high"]);
 	} finally {
 		await f.close();
 	}
@@ -159,7 +167,7 @@ test("thinking levels and models are durable per conversation and reach the next
 	}
 });
 
-test("chat configuration updates defaults and rejects image-incompatible changes atomically", async () => {
+test("chat configuration preserves defaults and rejects image-incompatible changes atomically", async () => {
 	const f = await fixture();
 	try {
 		const vision = f.faux.getModel("faux-a")!;
@@ -181,19 +189,20 @@ test("chat configuration updates defaults and rejects image-incompatible changes
 			{ id: "pixel", name: "pixel.png", mimeType: "image/png", data: PNG },
 		] }, context);
 
+		await f.workspace.setDefaultConfiguration({ model: textRef, thinkingLevel: "off" }, context);
 		await chat.configure({ model: visionRef, thinkingLevel: "low" }, context);
 		let workspace = await f.engine.harness.snapshot(WorkspaceDoc, context);
 		let agent = await f.engine.harness.snapshot(AgentDoc, id as never, context);
-		assert.deepEqual(workspace?.defaultModel, visionRef);
-		assert.equal(workspace?.defaultThinkingLevel, "low");
+		assert.deepEqual(workspace?.defaultModel, textRef);
+		assert.equal(workspace?.defaultThinkingLevel, "off");
 		assert.deepEqual(agent?.model, visionRef);
 		assert.equal(agent?.thinkingLevel, "low");
 
 		await assert.rejects(chat.configure({ model: textRef, thinkingLevel: "off" }, context), /cannot process images/);
 		workspace = await f.engine.harness.snapshot(WorkspaceDoc, context);
 		agent = await f.engine.harness.snapshot(AgentDoc, id as never, context);
-		assert.deepEqual(workspace?.defaultModel, visionRef, "a rejected chat change leaves the default model untouched");
-		assert.equal(workspace?.defaultThinkingLevel, "low", "a rejected chat change leaves the default thinking level untouched");
+		assert.deepEqual(workspace?.defaultModel, textRef, "a rejected chat change leaves the default model untouched");
+		assert.equal(workspace?.defaultThinkingLevel, "off", "a rejected chat change leaves the default thinking level untouched");
 		assert.deepEqual(agent?.model, visionRef);
 		assert.equal(agent?.thinkingLevel, "low");
 		await chat.abort(context);

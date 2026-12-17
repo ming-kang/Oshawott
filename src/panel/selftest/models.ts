@@ -4,7 +4,7 @@ import { t } from "../i18n/index.ts";
 import { click, control, input, until } from "./dom.ts";
 
 type Step = { name: string; ok: boolean; detail?: string };
-type Source = Pick<Reference<typeof Workspace>, "providers" | "defaultModel" | "setDefaultConfiguration">;
+type Source = Pick<Reference<typeof Workspace>, "providers" | "defaultModel" | "setDefaultConfiguration" | "removeCredential">;
 const context = BACKGROUND_CONTEXT;
 export async function pickBuiltin(id: string) {
 	const option = await until(() => control<HTMLElement>(`#builtin-provider-list [data-provider="${id}"]`));
@@ -124,12 +124,23 @@ export async function testModelManagement(source: Source, origin: string): Promi
 		}, 30_000);
 		step("custom OpenAI-compatible chat receives the selected thinking level", answer?.includes("model=local-reasoning") === true, answer?.slice(-160));
 
-		click("#model");
+		phase = "recovering a chat after its provider loses credentials";
+		input("#prompt", "Keep this draft");
+		await source.removeCredential({ provider: customId }, context);
+		await until(() => source.defaultModel.value === null && control("#model-warning .model-recovery button"));
+		step("a disconnected chat names its unavailable model and blocks sending", Boolean(control("#model-warning")?.textContent?.includes("local-reasoning"))
+			&& control<HTMLButtonElement>("#send")?.disabled === true);
+		click("#model-warning .model-recovery button");
 		await until(() => control("#model-menu input"));
 		input("#model-menu input", "demo");
 		await until(() => control('#model-menu .menu-item[data-provider="demo"]'));
 		click('#model-menu .menu-item[data-provider="demo"]');
-		await until(() => source.defaultModel.value?.provider === "demo");
+		const demo = source.providers.value.find((provider) => provider.id === "demo")!.models[0]!;
+		await until(() => document.querySelector("#model .model-name")?.textContent === demo.name);
+		step("choosing a replacement restores sending without changing the new-chat default", source.defaultModel.value === null
+			&& !control("#model-warning") && control<HTMLButtonElement>("#send")?.disabled === false && control<HTMLTextAreaElement>("#prompt")?.value === "Keep this draft");
+		input("#prompt", "");
+		await source.setDefaultConfiguration({ model: { provider: "demo", modelId: demo.id }, thinkingLevel: "off" }, context);
 		click("#settings-toggle");
 		await until(() => control(`.provider[data-provider="${customId}"] .provider-head`));
 		click(`.provider[data-provider="${customId}"] .provider-head`);

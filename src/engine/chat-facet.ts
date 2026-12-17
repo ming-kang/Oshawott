@@ -10,7 +10,7 @@ import {
 	requireContentVision, rollbackAttachments, safeAttachmentPath, storeAttachments,
 } from "./attachments.ts";
 import { admitInput } from "./admission.ts";
-import { ApprovalsDoc, decideApproval } from "./approvals.ts";
+import { ApprovalsDoc, decideApproval, forgetAllowedSites } from "./approvals.ts";
 import { TargetDoc, WorkspaceDoc } from "./docs.ts";
 import { type FacetServices, forbidden, gone } from "./facet-services.ts";
 import { ChatFiles, resolvePath, WORKSPACE } from "./files.ts";
@@ -93,6 +93,7 @@ export function serveChat(host: FacetHost<Principal>, services: FacetServices) {
 						}, requestId);
 						if (!admission.admitted) return admission.submissionId;
 						admitted = true;
+						await forgetAllowedSites(tx, target.id);
 						if (tabId !== undefined) {
 							// A new user message re-binds the tab: the next tool call binds its current origin.
 							retarget(await tx.doc(TargetDoc, target.id), tabId, undefined);
@@ -202,10 +203,6 @@ export function serveChat(host: FacetHost<Principal>, services: FacetServices) {
 						if (item.mode !== "write") requireContentVision(services.models, configuration.model, item.content);
 					}
 					await configureAgent(tx, target.id, configuration);
-					// One visible choice updates the conversation and the next chat's default atomically.
-					const workspace = await tx.doc(WorkspaceDoc);
-					workspace.defaultModel = configuration.model;
-					workspace.defaultThinkingLevel = configuration.thinkingLevel;
 				}, ctx);
 				return null;
 			})),

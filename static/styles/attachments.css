@@ -77,7 +77,15 @@
 	font: var(--font-ui-secondary);
 }
 
+.model-recovery {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-1);
+	margin-top: var(--space-1);
+}
+
 .composer-notice > span {
+	overflow-wrap: anywhere;
 	flex: 1;
 	min-width: 0;
 }

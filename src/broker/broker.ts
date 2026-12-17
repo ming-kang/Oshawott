@@ -440,6 +440,11 @@ export async function startBroker(context: Context): Promise<Host<Principal>> {
 								await native.release({ forget });
 								return null;
 							},
+							badge: async ({ text }) => {
+								await ext.action.setBadgeBackgroundColor({ color: "#d97706" });
+								await ext.action.setBadgeText({ text });
+								return null;
+							},
 						};
 					});
 				}),

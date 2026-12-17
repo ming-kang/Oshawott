@@ -64,7 +64,9 @@ export const Composer = defineComponent({
 			const hasContent = composer.hasContent.value;
 			const ref = store.model.value;
 			const ready = store.ready.value;
-			const modelLabel = !ready ? t("model.connect") : ref ? modelName(store.providers.value, ref) : t("model.choose");
+			const loading = !store.loaded.value || store.status.value === "loading";
+			const modelLabel = loading ? t("connecting") : ref ? modelName(store.providers.value, ref)
+				: store.hasModels.value ? t("model.choose") : store.connected.value.length ? t("model.empty") : t("model.connect");
 			const thinkingLabel = t(`thinking.level.${store.thinking.value}`);
 			const sendTitle = stop.value ? t("composer.stop") : busy ? t("composer.sendBusy", deliveryLabel.value) : `${t("composer.send")} (Enter)`;
 			return (
@@ -85,7 +87,18 @@ export const Composer = defineComponent({
 						void composer.attachments.addFiles([...event.dataTransfer.files]);
 					}}>
 					<div class="context-row" id="context">{context()}</div>
-					{visionBlocked.value && (
+					{ref && !store.configuration.value && (
+						<div class="composer-notice" id="model-warning" role="alert">
+							<Icon name="alert" size={15} />
+							<span>{t("model.unavailable", `${ref.provider} / ${ref.modelId}`)}
+								<span class="model-recovery">
+									{store.hasModels.value && <button class="btn small" type="button" onClick={() => controller.openModelMenu()}>{t("model.choose")}</button>}
+									<button class="btn small" type="button" onClick={() => controller.openSettings()}>{t("model.manage")}</button>
+								</span>
+							</span>
+						</div>
+					)}
+					{ready && visionBlocked.value && (
 						<div class="composer-notice" id="vision-warning" role="alert">
 							<Icon name="alert" size={15} /><span>{t("composer.vision", ref ? modelName(store.providers.value, ref) : t("model.choose"))}</span>
 							<button class="btn small" type="button" onClick={() => controller.openModelMenu()}>{t("failure.chooseModel")}</button>
@@ -110,7 +123,7 @@ export const Composer = defineComponent({
 						}} />
 					<div class="composer-bar">
 						<button class="model-btn" id="model" type="button" aria-haspopup="listbox" data-attention={String(!ready)}
-							disabled={store.configuring.value} ref={composer.modelButton} onClick={() => controller.openModelMenu()}>
+							disabled={loading || store.configuring.value} ref={composer.modelButton} onClick={() => controller.openModelMenu()}>
 							<Icon name={ready ? "spark" : "key"} size={14} /><span class="model-name">{modelLabel}</span><Icon name="chevron" size={12} />
 						</button>
 						<button class="model-btn thinking-btn" id="thinking" type="button" aria-haspopup="listbox" data-level={store.thinking.value}
@@ -123,7 +136,7 @@ export const Composer = defineComponent({
 						<button class="send-btn stop-btn" id="stop" type="button" title={t("composer.stop")} aria-label={t("composer.stop")} hidden={!busy || !hasContent}
 							ref={composer.stopButton} onClick={() => controller.requestStop(composer.stopButton.value!)}><Icon name="stop" size={16} /></button>
 						<button class="send-btn" id="send" type="button" data-mode={stop.value ? "stop" : "send"}
-							disabled={store.sending.value || (!stop.value && !hasContent)} title={sendTitle}
+							disabled={store.sending.value || (!stop.value && (!hasContent || !ready))} title={sendTitle}
 							aria-label={stop.value ? t("composer.stop") : busy ? deliveryLabel.value : t("composer.send")}
 							ref={composer.sendButton} onClick={() => stop.value ? controller.requestStop(composer.sendButton.value!) : void controller.send()}>
 							<Icon name={stop.value ? "stop" : "send"} size={16} />

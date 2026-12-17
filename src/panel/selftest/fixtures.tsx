@@ -37,7 +37,8 @@ export class TranscriptFixture {
 		this.controller = {
 			store,
 			scroller: shallowRef(),
-			session: { opened: { readFile: ({ path }: { path: string }) => actions.readFile(path), continueQueued: actions.retry } },
+			session: { opened: { readFile: ({ path }: { path: string }) => actions.readFile(path) } },
+			retry: actions.retry,
 			openSettings: actions.openSettings, openModelMenu: actions.chooseModel,
 			send: (text?: string) => text === undefined ? Promise.resolve() : actions.suggest(text),
 		} as unknown as PanelController;
@@ -78,10 +79,11 @@ export class QueueFixture {
 		update(id: number, change: Record<string, unknown>): Promise<unknown>; cancel(id: number): Promise<unknown>; continue(): Promise<unknown>;
 	}) {
 		const controller = {
-			store: { queue: this.#queue, live: this.#live, transcript: this.#view } satisfies StoreFake,
+			retry: actions.continue,
+			store: { ready: shallowRef(true), queue: this.#queue, live: this.#live, transcript: this.#view } satisfies StoreFake,
 			session: { opened: {
 				updateQueued: ({ id, ...change }: { id: number }) => actions.update(id, change),
-				cancelQueued: ({ id }: { id: number }) => actions.cancel(id), continueQueued: actions.continue,
+				cancelQueued: ({ id }: { id: number }) => actions.cancel(id),
 			} },
 		} as unknown as PanelController;
 		this.#app = createApp({ render: () => h(MessageQueue, { controller }) });

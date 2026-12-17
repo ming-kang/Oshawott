@@ -19,13 +19,17 @@ async function finishDelete(harness: Harness, files: FileBackend, intent: FileDe
 	}, context);
 }
 
-export async function deleteChatFiles(harness: Harness, files: FileBackend, id: number, context: Context) {
-	const intent = await harness.commit(async (tx) => {
+/** Removes the chats from the list and deletes their files, in one commit for the list. */
+export async function deleteChatFiles(harness: Harness, files: FileBackend, ids: readonly number[], context: Context) {
+	const removed = new Set(ids);
+	const intents = await harness.commit(async (tx) => {
 		const workspace = await tx.doc(WorkspaceDoc);
-		workspace.chats = workspace.chats.filter((chat) => chat.id !== id);
-		return intendChatDelete(tx, id);
+		workspace.chats = workspace.chats.filter((chat) => !removed.has(chat.id));
+		const recorded: FileDelete[] = [];
+		for (const id of removed) recorded.push(await intendChatDelete(tx, id));
+		return recorded;
 	}, context);
-	await finishDelete(harness, files, intent, context);
+	for (const intent of intents) await finishDelete(harness, files, intent, context);
 }
 
 async function intendChatDelete(tx: Tx, chat: number): Promise<FileDelete> {

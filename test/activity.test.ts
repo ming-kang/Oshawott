@@ -5,6 +5,7 @@ import {
 	type TaskGraph, type WatchCall,
 } from "@earendil-works/pi-durable";
 import { type ActivitySnapshot, ConversationActivity } from "../src/engine/activity.ts";
+import { ApprovalsDoc } from "../src/engine/approvals.ts";
 import type { WorkspaceChat } from "../src/engine/docs.ts";
 import { BACKGROUND_CONTEXT, type Context } from "../src/lib/chord.ts";
 import { until } from "./support/wait.ts";
@@ -12,10 +13,12 @@ import { until } from "./support/wait.ts";
 /** A Workspace chat id is its conversation id, as the Workspace creates both from one counter. */
 const chat = (id: number): WorkspaceChat => ({ id, title: `Chat ${id}`, createdAt: 0, updatedAt: 0, titleSource: "manual" });
 const busy: LiveState = { run: { taskId: 1 as TaskId, inputs: [], turns: 1 } };
-const docKey = (token: typeof LiveDoc | typeof InboxDoc, id: number) => `${token === LiveDoc ? "live" : "inbox"}:${id}`;
+type Token = typeof LiveDoc | typeof InboxDoc | typeof ApprovalsDoc;
+const docKey = (token: Token, id: number) => `${token === LiveDoc ? "live" : token === InboxDoc ? "inbox" : "approvals"}:${id}`;
 
 /**
- * The Harness surface ConversationActivity uses, offline: the task graph and each conversation's `pi.live` and `pi.inbox`.
+ * The Harness surface ConversationActivity uses, offline: the task graph and each conversation's `pi.live`, `pi.inbox`
+ * and approvals.
  * It records every observation it hands out, so a test can see whether a failed attach leaked one, and it rejects
  * attaches on demand, so a test can fail one.
  */
@@ -35,7 +38,7 @@ class FakeDocs {
 		return { value: this.#graph, detach: () => {} };
 	}
 
-	observeDoc(token: typeof LiveDoc | typeof InboxDoc, conversationId: number, observer: Observer<unknown>, _context: Context): Promise<Observation<unknown> | undefined> {
+	observeDoc(token: Token, conversationId: number, observer: Observer<unknown>, _context: Context): Promise<Observation<unknown> | undefined> {
 		const key = docKey(token, conversationId);
 		this.#attempts.set(key, (this.#attempts.get(key) ?? 0) + 1);
 		const failure = this.#failures.get(key);

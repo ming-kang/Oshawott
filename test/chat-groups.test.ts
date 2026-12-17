@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChatSummary } from "../src/contracts/chat.ts";
-import { groupChats } from "../src/panel/chat-groups.ts";
+import { groupChats, listedChats } from "../src/panel/chat-groups.ts";
 
 const at = (...parts: [number, number, number, number?, number?]) => new Date(...parts).getTime();
-const chat = (id: number, title: string, updatedAt: number): ChatSummary => ({ id, title, createdAt: updatedAt, updatedAt, status: "idle" });
+const chat = (id: number, title: string, updatedAt: number): ChatSummary => ({ id, title, createdAt: updatedAt, updatedAt, status: "idle", group: id, shown: true, fork: null });
 
 test("chats are grouped by local calendar day, newest first", () => {
 	const now = at(2026, 10, 15, 0, 5);
@@ -26,4 +26,11 @@ test("a query matches titles as shown and drops the groups it empties", () => {
 	const found = (query: string) => groupChats(chats, now, { query, untitled: "Untitled" }).map((group) => [group.key, group.chats.map((item) => item.id)]);
 	assert.deepEqual(found("  tide "), [["today", [1]]]);
 	assert.deepEqual(found("untitled"), [["yesterday", [3]]]);
+});
+
+test("a conversation is listed once, as its shown version, with its versions' latest activity and attention", () => {
+	const version = (id: number, updatedAt: number, status: ChatSummary["status"], shown: boolean): ChatSummary =>
+		({ ...chat(id, "Tides", updatedAt), group: 1, status, shown });
+	const listed = listedChats([version(1, 30, "approval", false), version(2, 10, "failed", true), chat(3, "Invoices", 20)]);
+	assert.deepEqual(listed.map((item) => [item.id, item.updatedAt, item.status]), [[2, 30, "approval"], [3, 20, "idle"]]);
 });

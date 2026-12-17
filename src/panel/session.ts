@@ -134,8 +134,7 @@ export class ChatSession {
 		const id = this.id;
 		const task = (async () => {
 			try {
-				// Chat.configure updates both the chat and the default in one Engine transaction. A loading chat still
-				// has an id, so hold it for this call rather than silently changing only the default.
+				// A loading chat still has an id; never treat it as a new-chat default change.
 				if (id !== undefined) await this.with(id, (target) => target.configure(configuration, BACKGROUND_CONTEXT));
 				else await source?.setDefaultConfiguration(configuration, BACKGROUND_CONTEXT);
 			} catch (error) {
