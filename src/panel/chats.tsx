@@ -1,4 +1,4 @@
-import { computed, defineComponent, nextTick, onBeforeUnmount, shallowRef, watch, type PropType } from "vue";
+import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, shallowRef, watch, type PropType } from "vue";
 import type { ChatStatus, ChatSummary } from "../contracts/chat.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { ATTENTION, groupChats, listedChats, type ChatGroupKey } from "./chat-groups.ts";
@@ -24,7 +24,7 @@ function armMidnightTick() {
 
 
 const context = BACKGROUND_CONTEXT;
-/** Below this many chats the whole list is in view and a filter is only clutter. */
+/** Keep short lists compact until the user requests search. */
 const SEARCH_THRESHOLD = 6;
 let dayFormat: Intl.DateTimeFormat | undefined;
 let timeFormat: Intl.DateTimeFormat | undefined;
@@ -77,6 +77,72 @@ export const ChatsButton = defineComponent({
 	},
 });
 
+const RenameForm = defineComponent({
+	props: {
+		controller: { type: Object as PropType<PanelController>, required: true },
+		summary: { type: Object as PropType<ChatSummary>, required: true },
+		onClose: { type: Function as PropType<() => void>, required: true },
+	},
+	setup(props) {
+		const draft = shallowRef(props.summary.title);
+		const composing = shallowRef(false);
+		const { pending, run } = useAction();
+		const input = shallowRef<HTMLInputElement>();
+		onMounted(() => { input.value?.focus(); input.value?.select(); });
+		const save = async () => {
+			if (composing.value || pending.value) return;
+			await run(async () => {
+				const { id, title } = props.summary;
+				if (draft.value.trim() !== title) {
+					await props.controller.requireWorkspace().renameChat({ id, title: draft.value }, context);
+					toast(t("chat.renamed"));
+				}
+				props.onClose();
+			});
+			await nextTick();
+			input.value?.focus();
+		};
+		return () => (
+			<form class="rename-form" tabindex={-1} aria-label={t("chat.rename")} onKeydown={(event) => {
+				if (event.key !== "Escape") return;
+				event.stopPropagation();
+				if (pending.value || event.isComposing || event.keyCode === 229 || composing.value) return;
+				event.preventDefault();
+				props.onClose();
+			}} onSubmit={(event) => { event.preventDefault(); void save(); }}>
+				<input class="input rename-input" type="text" value={draft.value} maxlength={500} ref={input} readonly={pending.value}
+					aria-label={`${t("chat.rename")}: ${props.summary.title || t("chat.untitled")}`}
+					onInput={(event) => { draft.value = (event.target as HTMLInputElement).value; }}
+					onCompositionstart={() => { composing.value = true; }} onCompositionend={() => { composing.value = false; }} />
+				<button class="icon-btn small" type="submit" data-action="save" title={t("chat.renameSave")} aria-label={t("chat.renameSave")} disabled={pending.value}><Icon name="check" size={14} /></button>
+				<button class="icon-btn small" type="button" data-action="cancel" title={t("chat.renameCancel")} aria-label={t("chat.renameCancel")}
+					disabled={pending.value} onClick={props.onClose}><Icon name="x" size={14} /></button>
+			</form>
+		);
+	},
+});
+
+export const ChatTitle = defineComponent({
+	props: { controller: { type: Object as PropType<PanelController>, required: true } },
+	setup({ controller }) {
+		const { store } = controller;
+		const editing = shallowRef(false);
+		const button = shallowRef<HTMLButtonElement>();
+		const close = () => {
+			editing.value = false;
+			void nextTick(() => button.value?.focus());
+		};
+		return () => {
+			const chat = store.chats.value.find((item) => item.id === store.id.value);
+			const title = store.title.value || t("chat.untitled");
+			if (chat && editing.value) return <RenameForm controller={controller} summary={chat} onClose={close} />;
+			const label = `${t("chat.rename")}: ${title}`;
+			return <h1 class="title" id="title">{chat ? <button type="button" ref={button} title={label} aria-label={label}
+				onClick={() => { editing.value = true; }}>{title}</button> : title}</h1>;
+		};
+	},
+});
+
 const ChatRow = defineComponent({
 	props: {
 		controller: { type: Object as PropType<PanelController>, required: true },
@@ -88,10 +154,6 @@ const ChatRow = defineComponent({
 	},
 	setup(props) {
 		const renaming = shallowRef(false);
-		const draft = shallowRef("");
-		const composing = shallowRef(false);
-		const { pending, run } = useAction();
-		const input = shallowRef<HTMLInputElement>();
 		const row = shallowRef<HTMLElement>();
 		const more = shallowRef<HTMLButtonElement>();
 		const title = computed(() => props.summary.title || t("chat.untitled"));
@@ -107,14 +169,6 @@ const ChatRow = defineComponent({
 			return { head: text.slice(0, index), match: text.slice(index, index + needle.length), tail: text.slice(index + needle.length) };
 		});
 		const focusAction = (action: string) => void nextTick(() => row.value?.querySelector<HTMLElement>(`[data-action="${action}"]`)?.focus({ preventScroll: true }));
-		watch(renaming, async (active) => {
-			if (!active) return;
-			draft.value = props.summary.title;
-			await nextTick();
-			input.value?.focus();
-			input.value?.select();
-		});
-
 		const openMenu = (focus = "") => {
 			const overlays = props.controller.overlays;
 			const active = overlays.current.value;
@@ -123,20 +177,11 @@ const ChatRow = defineComponent({
 			if (!focus && active?.id === "chat-actions" && active.anchor === anchor) return overlays.close();
 			overlays.open({
 				id: "chat-actions", kind: "popover", anchor, align: "end", stack: true, component: ChatActionsMenu,
-				props: { controller: props.controller, summary: props.summary, onRename: () => { renaming.value = true; }, focus },
-			});
-		};
-		const save = async () => {
-			if (composing.value) return;
-			await run(async () => {
-				const source = props.controller.requireWorkspace();
-				if (draft.value.trim() !== props.summary.title) await source.renameChat({ id: props.summary.id, title: draft.value }, context);
-				renaming.value = false;
-				focusAction("select");
+				props: { controller: props.controller, summary: props.summary, onRename: startRename, focus },
 			});
 		};
 		const startRename = () => { renaming.value = true; };
-		const cancelRename = () => { renaming.value = false; focusAction("select"); };
+		const closeRename = () => { renaming.value = false; focusAction("select"); };
 		return () => {
 			const status = statusLabel(props.summary.status);
 			const date = new Date(props.summary.updatedAt);
@@ -151,22 +196,10 @@ const ChatRow = defineComponent({
 					<div class={{ "chat-item": true, editing: renaming.value }} data-id={props.summary.id} ref={row}
 						data-current={props.current ? "true" : undefined} data-expanded={menuOpen.value ? "" : undefined}>
 						{renaming.value ? (
-							<form class="rename-form" tabindex={-1} aria-label={t("chat.rename")} onSubmit={(event) => { event.preventDefault(); void save(); }}>
-								<input class="input rename-input" type="text" value={draft.value} maxlength={500} ref={input} disabled={pending.value}
-									aria-label={`${t("chat.rename")}: ${title.value}`}
-									onInput={(event) => { draft.value = (event.target as HTMLInputElement).value; }}
-									onCompositionstart={() => { composing.value = true; }} onCompositionend={() => { composing.value = false; }}
-									onKeydown={(event) => {
-										if (event.isComposing || event.keyCode === 229 || composing.value) { if (event.key === "Escape") event.stopPropagation(); return; }
-										if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancelRename(); }
-									}} />
-								<button class="icon-btn small" type="submit" data-action="save" title={t("chat.renameSave")} aria-label={t("chat.renameSave")} disabled={pending.value}><Icon name="check" size={14} /></button>
-								<button class="icon-btn small" type="button" data-action="cancel" title={t("chat.renameCancel")} aria-label={t("chat.renameCancel")}
-									disabled={pending.value} onClick={cancelRename}><Icon name="x" size={14} /></button>
-							</form>
+							<RenameForm controller={props.controller} summary={props.summary} onClose={closeRename} />
 						) : (
 							<div class="chat-row" onContextmenu={(event) => { event.preventDefault(); openMenu(); }}>
-								<button class="chat-select" type="button" data-action="select"
+								<button class="chat-select" title={title.value} type="button" data-action="select"
 									aria-label={`${title.value}${status ? `, ${status}` : ""}, ${t("chat.lastActive")} ${when}`}
 									aria-current={props.current ? "true" : undefined}
 									onClick={() => props.approval === undefined ? props.controller.selectChat(props.summary.id) : props.controller.selectVersion(props.approval)}
@@ -211,8 +244,9 @@ export const ChatDrawer = defineComponent({
 			return targets;
 		});
 		const query = shallowRef("");
-		const searchable = computed(() => chats.value.length >= SEARCH_THRESHOLD);
-		watch(searchable, (shown) => { if (!shown) query.value = ""; });
+		const searchable = shallowRef(chats.value.length >= SEARCH_THRESHOLD);
+		watch(chats, (items) => { if (items.length >= SEARCH_THRESHOLD) searchable.value = true; });
+
 		// One keyed list for every group, so a row that changes group moves instead of being rebuilt.
 		armMidnightTick();
 		const entries = computed(() => groupChats(chats.value, (midnightTick.value, Date.now()), { query: query.value, untitled: t("chat.untitled") })
@@ -234,38 +268,41 @@ export const ChatDrawer = defineComponent({
 			const current = rows.find((item) => Number(item.dataset.id) === id);
 			const target = current ?? rows[Math.min(Math.max(index, 0), rows.length - 1)];
 			const control = action ? target?.querySelector<HTMLElement>(`[data-action="${action}"]`) : undefined;
-			(control ?? target?.querySelector<HTMLElement>(".chat-select") ?? drawer.value?.querySelector<HTMLElement>(".panel-head button"))?.focus({ preventScroll: true });
+			(control ?? target?.querySelector<HTMLElement>(".chat-select") ?? search.value ?? drawer.value?.querySelector<HTMLElement>(".panel-head button"))?.focus({ preventScroll: true });
 		}, { flush: "pre" });
 		return () => (
 			<aside class="drawer" id="chat-drawer" role="dialog" aria-modal="true" aria-label={t("chat.list")} ref={drawer}
 				onKeydown={(event) => {
 					const editable = event.target instanceof HTMLElement && Boolean(event.target.closest("input, textarea, select, [contenteditable='true']"));
-					if (editable || !searchable.value) return;
+					if (editable || event.isComposing) return;
 					const find = event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey
 						|| event.key.toLowerCase() === "f" && (event.ctrlKey || event.metaKey);
 					if (!find) return;
 					event.preventDefault();
-					search.value?.focus();
-					search.value?.select();
+					searchable.value = true;
+					void nextTick(() => { search.value?.focus(); search.value?.select(); });
 				}}>
 				<div class="panel-head"><Logo size={22} /><span class="panel-title">{t("chat.list")}</span>
 					<button class="btn small ghost" type="button" onClick={() => props.controller.selectChat(undefined)}><Icon name="plus" size={14} />{t("chat.new")}</button></div>
 				{searchable.value && (
-					<label class="chat-search"><Icon name="search" size={14} />
+					<div class="chat-search"><Icon name="search" size={14} />
 						<input type="search" id="chat-search" placeholder={t("chat.search")} aria-label={t("chat.search")} autocomplete="off" spellcheck="false"
 							value={query.value} ref={search} onInput={(event) => { query.value = (event.target as HTMLInputElement).value; }}
 							onKeydown={(event) => {
-								if (event.key !== "Escape" || !query.value) return;
+								if (event.isComposing || event.keyCode === 229 || event.key !== "Escape" || !query.value) return;
 								event.preventDefault();
 								event.stopPropagation();
 								query.value = "";
-							}} /></label>
+							}} />
+						{query.value && <button type="button" class="icon-btn small" title={t("chat.clearSearch")} aria-label={t("chat.clearSearch")}
+							onClick={() => { query.value = ""; search.value?.focus(); }}><Icon name="x" size={14} /></button>}
+					</div>
 				)}
 				<div class="chat-list">
 					{entries.value.length ? <div role="list">{entries.value.map(({ summary, group, first }) => (
 						<ChatRow controller={props.controller} summary={summary} current={summary.group === currentGroup.value} approval={approvals.value.get(summary.group)}
 							group={group} first={first} query={query.value} key={summary.group} />
-					))}</div> : <div class="list-empty" role="status">{t(chats.value.length ? "chat.noMatch" : "chat.none")}</div>}
+					))}</div> : <div class="list-empty" role="status">{t(query.value.trim() ? "chat.noMatch" : "chat.none")}</div>}
 				</div>
 			</aside>
 		);

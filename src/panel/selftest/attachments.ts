@@ -1,3 +1,4 @@
+import { t } from "../i18n/index.ts";
 import { click, until } from "./dom.ts";
 
 type AttachmentTestStep = { name: string; ok: boolean; detail?: string };
@@ -16,10 +17,14 @@ export async function testAttachmentComposer(): Promise<AttachmentTestStep[]> {
 		const text = new File(["attachment body\n第二行"], "notes.txt", { type: "text/plain" });
 		const transfer = new DataTransfer();
 		transfer.items.add(text);
+		transfer.items.add(new File([new Uint8Array([0xff])], "broken.txt", { type: "text/plain" }));
 		const input = document.querySelector<HTMLInputElement>("#attachment-input")!;
 		input.files = transfer.files;
 		input.dispatchEvent(new Event("change", { bubbles: true }));
-		await until(() => chips().length === 1 || undefined);
+		const failure = await until(() => document.querySelector("#attachment-tray .attachment-error .attachment-size"));
+		step("attachment errors use the panel language and preserve the file name", chips().length === 1
+			&& failure.textContent === t("problem.encoding", "broken.txt"), failure.textContent ?? "");
+		click("#attachment-tray .attachment-error button");
 
 		const imageTransfer = new DataTransfer();
 		imageTransfer.items.add(new File([bytes(PNG)], "pixel.png", { type: "image/png" }));
@@ -42,6 +47,7 @@ export async function testAttachmentComposer(): Promise<AttachmentTestStep[]> {
 		await sleep(300);
 		click("#new-chat");
 		await until(() => document.querySelector<HTMLButtonElement>("#files-toggle")?.hidden && !prompt.value && chips().length === 0 || undefined);
+		step("a new chat has no rename action", !document.querySelector("#title button"));
 		click("#chats-toggle");
 		await until(() => document.querySelector(".chat-item .chat-select"));
 		click(".chat-item .chat-select");

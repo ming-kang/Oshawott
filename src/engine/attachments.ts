@@ -7,6 +7,7 @@ import {
 } from "../lib/attachments.ts";
 import { toBase64 } from "../lib/base64.ts";
 import { ChordError } from "../lib/chord.ts";
+import { problem } from "../lib/problems.ts";
 import type { FileBackend } from "./files.ts";
 import { resolvePath, WORKSPACE, workspaceBytes } from "./files.ts";
 
@@ -29,12 +30,7 @@ export async function storeAttachments(
 	scope: string, credit: readonly string[] = [],
 ): Promise<PreparedAttachment[]> {
 	if (!inputs.length) return [];
-	let validated: ReturnType<typeof validateAttachmentBatch>;
-	try {
-		validated = validateAttachmentBatch(inputs);
-	} catch (error) {
-		return invalid(error);
-	}
+	const validated = validateAttachmentBatch(inputs);
 	try {
 		return await files.transact(chat, "readwrite", async (tx) => {
 			const directory = await tx.get(ATTACHMENTS_DIR);
@@ -67,7 +63,7 @@ export async function storeAttachments(
 					if (!identical) throw new Error(`${input.name}: this attachment ID was already used with different bytes.`);
 				}
 				used += input.data.length - (previous?.size ?? 0);
-				if (used > MAX_CHAT_FILE_BYTES) throw new Error("This chat's 100 MiB file quota is exhausted. Delete files or start a new chat.");
+				if (used > MAX_CHAT_FILE_BYTES) throw problem("problem.quota");
 				prepared.push({ ...metadata, path, id: input.id, data: input.data, created: previous === undefined });
 			}
 			tx.put(ATTACHMENTS_DIR, { kind: "directory", size: 0, mtimeMs: now() });
@@ -112,13 +108,13 @@ export function inputForUpdate(
 	const current = userInput(input.entry, input.content);
 	for (const path of removed) {
 		safeAttachmentPath(path);
-		if (!current.attachments.some((item) => item.path === path)) invalid(`Attachment ${path} does not belong to this queued message.`);
+		if (!current.attachments.some((item) => item.path === path)) throw problem("problem.queueAttachment", path);
 	}
 	const addedPaths = new Set(added.map((item) => item.path));
 	const refs = [...current.attachments.filter((item) => !removed.has(item.path) && !addedPaths.has(item.path)), ...added];
-	if (refs.length > MAX_ATTACHMENTS) invalid(`A message can have at most ${MAX_ATTACHMENTS} attachments.`);
+	if (refs.length > MAX_ATTACHMENTS) throw problem("problem.count", MAX_ATTACHMENTS);
 	if (refs.reduce((sum, item) => sum + item.size, 0) > MAX_MESSAGE_ATTACHMENT_BYTES) {
-		invalid("Attachments in one message are limited to 24 MiB in total.");
+		throw problem("problem.messageSize");
 	}
 	// Image blocks follow the entry's image attachments in order; any beyond them (image-only input without an entry) stay.
 	const oldImages = typeof input.content === "string" ? [] : input.content.filter((block): block is ImageContent => block.type === "image");
@@ -127,21 +123,21 @@ export function inputForUpdate(
 	const addedByPath = new Map(added.map((item) => [item.path, imageOf(item)] as const));
 	const images = refs.filter(isImageAttachment).map((item) => {
 		const image = addedByPath.get(item.path) ?? byPath.get(item.path);
-		if (!image) invalid(`The image content for ${item.path} is unavailable.`);
+		if (!image) throw problem("problem.queueImage", item.path);
 		return image;
 	});
 	images.push(...oldImages.slice(currentImages.length));
 	const nextText = text ?? current.text;
-	if (!nextText.trim() && !refs.length && !images.length) invalid("The message cannot be empty.");
+	if (!nextText.trim() && !refs.length && !images.length) throw problem("problem.empty");
 	return { content: composeUserContent(nextText, refs, images), entry: userEntry(nextText, refs) };
 }
 
-export function requireContentVision(models: MutableModels, ref: ModelRef | null | undefined, content: UserInput) {
+export function requireContentVision(models: MutableModels, ref: ModelRef | null | undefined, content: UserInput, queued = false) {
 	if (typeof content === "string" || !content.some((block) => block.type === "image")) return;
-	if (!ref) invalid("This message contains an image. Choose a vision-capable model first.");
+	if (!ref) throw problem("problem.needVision");
 	const model = models.getModel(ref.provider, ref.modelId);
-	if (!model) invalid(`The selected model ${ref.modelId} is unavailable. Choose a vision-capable model before sending.`);
-	if (!model.input.includes("image")) invalid(`${model.name ?? model.id} cannot process images. Choose a vision-capable model before sending.`);
+	if (!model) throw problem("problem.visionUnavailable", ref.modelId);
+	if (!model.input.includes("image")) throw problem(queued ? "problem.queuedVision" : "problem.vision", model.name ?? model.id);
 }
 
 export const attachmentPaths = (input: QueuedInput) => userInput(input.entry, input.content).attachments.map((item) => item.path);

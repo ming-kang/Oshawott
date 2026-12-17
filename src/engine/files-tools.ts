@@ -98,7 +98,9 @@ function decodeBody(contentType: string, body: Uint8Array): string | undefined {
 	}
 }
 
-export async function readBody(response: Response, limit: number): Promise<Uint8Array> {
+export async function readBody(
+	response: Response, limit: number, tooLarge = () => new Error(`The response is larger than ${limit / 1024 / 1024} MiB.`),
+): Promise<Uint8Array> {
 	if (!response.body) return new Uint8Array();
 	const reader = response.body.getReader();
 	const chunks: Uint8Array[] = [];
@@ -109,7 +111,7 @@ export async function readBody(response: Response, limit: number): Promise<Uint8
 		size += value.length;
 		if (size > limit) {
 			await reader.cancel().catch(() => undefined);
-			throw new Error(`The response is larger than ${limit / 1024 / 1024} MiB.`);
+			throw tooLarge();
 		}
 		chunks.push(value);
 	}

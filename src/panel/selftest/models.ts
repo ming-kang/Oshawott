@@ -29,6 +29,9 @@ export async function testModelManagement(source: Source, origin: string): Promi
 		const api = control<HTMLSelectElement>("#provider-api")!;
 		api.value = "openai-completions";
 		api.dispatchEvent(new Event("change", { bubbles: true }));
+		click("#provider-refresh");
+		const failure = await until(() => control('#provider-fetch-status[data-error="true"]'));
+		step("provider probe failures localize the HTTP status across the engine link", failure.textContent === t("problem.http", 401), failure.textContent ?? "");
 		input("#provider-key", "local-key");
 		click("#provider-refresh");
 		phase = "probing and selecting custom provider models";

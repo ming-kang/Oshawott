@@ -1,6 +1,6 @@
 import { defineComponent, nextTick, onBeforeUnmount, onMounted, shallowRef, watch, type PropType } from "vue";
 import { ApprovalBar } from "./approvals.tsx";
-import { ChatsButton } from "./chats.tsx";
+import { ChatsButton, ChatTitle } from "./chats.tsx";
 import { Composer } from "./composer.tsx";
 import type { PanelController } from "./controller.ts";
 import { Icon } from "./components.tsx";
@@ -126,7 +126,7 @@ export const PanelApp = defineComponent({
 			<>
 				<header class="topbar">
 					<ChatsButton controller={controller} />
-					<h1 class="title" id="title" title={store.title.value || t("chat.untitled")}>{store.title.value || t("chat.untitled")}</h1>
+					<ChatTitle controller={controller} key={store.id.value} />
 					<button class="icon-btn" id="new-chat" type="button" title={t("chat.new")} aria-label={t("chat.new")} hidden={store.status.value === "new"}
 						onClick={() => { void controller.selectChat(undefined); }}><Icon name="compose" size={18} /></button>
 					<button class="icon-btn" id="files-toggle" type="button" title={t("files.title")} aria-label={t("files.title")} hidden={store.status.value === "new"}

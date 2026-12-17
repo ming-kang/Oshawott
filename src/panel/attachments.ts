@@ -4,6 +4,7 @@ import {
 	type AttachmentInput,
 } from "../lib/attachments.ts";
 import { blobPart } from "../lib/bytes.ts";
+import { errorMessage } from "./ui.ts";
 import { t } from "./i18n/index.ts";
 
 type PendingAttachment = AttachmentInput & { previewUrl?: string };
@@ -27,10 +28,10 @@ async function resizeImage(data: Uint8Array, mimeType: string): Promise<Uint8Arr
 		canvas.width = Math.max(1, Math.round(bitmap.width * scale));
 		canvas.height = Math.max(1, Math.round(bitmap.height * scale));
 		const context = canvas.getContext("2d");
-		if (!context) throw new Error("This browser cannot resize images.");
+		if (!context) throw new Error(t("attachments.resize"));
 		context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
 		const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, mimeType, 0.92));
-		if (!blob) throw new Error("This browser could not re-encode the image.");
+		if (!blob) throw new Error(t("attachments.encode"));
 		return new Uint8Array(await blob.arrayBuffer());
 	} finally {
 		bitmap.close();
@@ -57,7 +58,7 @@ export class AttachmentPicker {
 		for (const file of files) {
 			if (generation !== this.#generation) return;
 			if (this.items.length >= MAX_ATTACHMENTS) {
-				this.#errors.value = [...this.errors, { id: crypto.randomUUID(), name: file.name, message: t("attachments.tooMany") }];
+				this.#errors.value = [...this.errors, { id: crypto.randomUUID(), name: file.name, message: t("problem.count", MAX_ATTACHMENTS) }];
 				break;
 			}
 			try {
@@ -71,10 +72,10 @@ export class AttachmentPicker {
 						if (generation !== this.#generation) return;
 					}
 				}
-				if (this.items.length >= MAX_ATTACHMENTS) throw new Error(t("attachments.tooMany"));
+				if (this.items.length >= MAX_ATTACHMENTS) throw new Error(t("problem.count", MAX_ATTACHMENTS));
 				const metadata = validateAttachment({ name: file.name || "clipboard", mimeType: file.type, data });
 				const used = this.items.reduce((sum, item) => sum + item.data.length, 0);
-				if (used + data.length > MAX_MESSAGE_ATTACHMENT_BYTES) throw new Error(t("attachments.messageQuota"));
+				if (used + data.length > MAX_MESSAGE_ATTACHMENT_BYTES) throw new Error(t("problem.messageSize"));
 				const item: PendingAttachment = {
 					id: crypto.randomUUID(), name: metadata.name, mimeType: metadata.mimeType, data,
 					...(metadata.mimeType.startsWith("image/") ? { previewUrl: URL.createObjectURL(new Blob([blobPart(data)], { type: metadata.mimeType })) } : {}),
@@ -84,7 +85,7 @@ export class AttachmentPicker {
 			} catch (error) {
 				if (generation !== this.#generation) return;
 				this.#errors.value = [...this.errors, {
-					id: crypto.randomUUID(), name: file.name || "attachment", message: error instanceof Error ? error.message : String(error),
+					id: crypto.randomUUID(), name: file.name || "attachment", message: errorMessage(error),
 				}];
 			}
 		}

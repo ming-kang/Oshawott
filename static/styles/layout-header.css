@@ -29,6 +29,32 @@ body[data-scrolled] .topbar {
 	font-weight: var(--weight-emphasis);
 }
 
+.title button {
+	display: block;
+	max-width: 100%;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: inherit;
+	outline-offset: -2px;
+}
+
+.title button:hover {
+	color: var(--accent);
+}
+
+.topbar .rename-form {
+	flex: 1;
+	min-width: 0;
+}
+
+.topbar:has(.rename-form) > .icon-btn {
+	display: none;
+}
+
 .main {
 	position: relative;
 	min-width: 0;

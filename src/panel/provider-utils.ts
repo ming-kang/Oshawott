@@ -38,9 +38,9 @@ export function providerNotice(provider: ProviderSummary) {
 	const error = provider.discoveryError;
 	if (error) {
 		const status = /^Model discovery failed with HTTP (\d{3})/.exec(error);
-		if (status) return t("settings.discoveryHttp", status[1]!);
-		if (error.startsWith("Model discovery could not reach")) return t("settings.discoveryNetwork");
-		if (error === "The provider returned an invalid model list.") return t("settings.discoveryInvalid");
+		if (status) return t("problem.http", status[1]!);
+		if (error.startsWith("Model discovery could not reach")) return t("problem.network");
+		if (error === "The provider returned an invalid model list.") return t("problem.list");
 		if (error === "The model discovery response is too large.") return t("settings.discoveryTooLarge");
 		if (error.startsWith("Model discovery failed.")) return t("settings.discoveryFailed");
 		return error;

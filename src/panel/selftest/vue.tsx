@@ -215,7 +215,10 @@ export async function testVueComponents(fixture: HTMLElement, step: Step, escape
 		] } } };
 		await queue.update(queuedView);
 		step("inbox projection renders both delivery modes", queue.count === 2 && queue.element.querySelectorAll(".queue-item").length === 2 && !queue.element.querySelector(".queue-continue"));
-		queue.element.querySelector<HTMLButtonElement>('[data-submission-id="11"] [data-action="mode"]')!.click();
+		const toggle = queue.element.querySelector<HTMLButtonElement>('[data-submission-id="11"] [data-action="mode"]')!;
+		step("queue mode names its next action without implying a menu", !toggle.querySelector("svg")
+			&& !!toggle.getAttribute("aria-label")?.includes(t("queue.switchFollowUp")));
+		toggle.click();
 		await until(() => changes.length === 1);
 		const changedMode: ConversationView = { ...queuedView, docs: { ...queuedView.docs, "pi.inbox": { items: [
 			{ id: 11 as SubmissionId, mode: "followUp", content: "Queued steer" }, { id: 12 as SubmissionId, mode: "followUp", content: "Queued follow-up" },

@@ -1,5 +1,7 @@
 import { shallowRef } from "vue";
 import { blobPart } from "../lib/bytes.ts";
+import { ChordError } from "../lib/chord.ts";
+import { problems } from "../lib/problems.ts";
 import { t } from "./i18n/index.ts";
 
 type Child = Node | string | number | null | undefined | false;
@@ -124,7 +126,17 @@ export function toast(text: string, tone: "info" | "error" = "info") {
 	node.addEventListener("click", leave);
 }
 
-export const errorMessage = (error: unknown) => String((error as Error)?.message ?? error);
+export function errorMessage(error: unknown): string {
+	const details = error instanceof ChordError ? error.details : undefined;
+	if (details && typeof details === "object" && "problem" in details && "args" in details) {
+		const { problem, args } = details;
+		if (typeof problem === "string" && Object.hasOwn(problems, problem) && Array.isArray(args)
+			&& args.every((arg) => typeof arg === "string" || typeof arg === "number")) {
+			return t(problem as keyof typeof problems, ...args);
+		}
+	}
+	return String((error as Error)?.message ?? error);
+}
 
 export function toastError(error: unknown) {
 	toast(errorMessage(error), "error");

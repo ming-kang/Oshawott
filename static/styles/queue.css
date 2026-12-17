@@ -45,7 +45,6 @@
 .queue-mode {
 	display: inline-flex;
 	align-items: center;
-	gap: 2px;
 	min-height: 26px;
 	padding: 0 var(--space-1);
 	border: 0;
@@ -60,6 +59,14 @@
 .queue-item[data-mode="followUp"] .queue-mode {
 	background: var(--surface-2);
 	color: var(--text-2);
+}
+
+.queue-mode[aria-disabled="true"] {
+	cursor: default;
+}
+
+.queue-mode[aria-disabled="false"]:hover {
+	text-decoration: underline;
 }
 
 .queue-text {

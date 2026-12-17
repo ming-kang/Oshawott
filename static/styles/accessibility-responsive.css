@@ -5,7 +5,6 @@
 }
 
 @media (hover: none) {
-	.msg-actions,
 	.math-actions {
 		opacity: 1;
 	}

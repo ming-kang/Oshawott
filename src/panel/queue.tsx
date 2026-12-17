@@ -128,16 +128,17 @@ export const MessageQueue = defineComponent({
 		const row = (item: QueueItem) => {
 			const draft = editing.value?.item.id === item.id ? editing.value : undefined;
 			const other: BusyMode = item.mode === "steer" ? "followUp" : "steer";
+			const action = t(other === "steer" ? "queue.switchSteer" : "queue.switchFollowUp");
 			return (
 				<article class="queue-item" data-submission-id={item.id} data-mode={item.mode} data-editing={draft ? "true" : undefined} key={item.id}>
 					{draft ? editor(item, draft) : (
 						<>
-							<button class="queue-mode" type="button" data-action="mode" disabled={pending.value}
-								title={t(other === "steer" ? "queue.switchSteer" : "queue.switchFollowUp")}
+							<button class="queue-mode" type="button" data-action="mode" aria-disabled={pending.value}
+								title={action} aria-label={`${modeLabel(item.mode)} · ${action}`}
 								onClick={() => void perform(async () => {
 									const result = await controller.session.opened.updateQueued({ id: item.id, whenBusy: other }, controllerContext);
 									if (result !== "updated") toast(t("queue.unavailable"), "error");
-								})}>{modeLabel(item.mode)}<Icon name="chevron" size={11} /></button>
+								})}>{modeLabel(item.mode)}</button>
 							<div class="queue-copy"><div class="queue-text">{inputOf(item).text}</div>
 								<div class="queue-attachments">{inputOf(item).attachments.map((attachment) => (
 									<span class="queue-attachment"><Icon name={attachment.mimeType.startsWith("image/") ? "eye" : "file"} size={11} />{attachment.name}</span>

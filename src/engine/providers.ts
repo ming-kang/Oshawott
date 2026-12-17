@@ -10,7 +10,8 @@ import type {
 	ChatConfiguration, ModelApi, ProbeModelsResult, ProviderProfile, ProviderRemoval, ProviderSummary, ProviderUsage, ThinkingLevel,
 } from "../contracts/chat.ts";
 import { PROVIDER_USAGE_CHANGED } from "../contracts/chat.ts";
-import { ChordError, type Context, PluginError } from "../lib/chord.ts";
+import { type Context, PluginError } from "../lib/chord.ts";
+import { problem } from "../lib/problems.ts";
 import { KeyedSerial, Serial } from "../lib/serial.ts";
 import { requireContentVision } from "./attachments.ts";
 import { ProvidersDoc, WorkspaceDoc } from "./docs.ts";
@@ -59,13 +60,9 @@ function safeDiscoveryError(error: unknown): string {
 	return "Model discovery failed. Check the provider configuration and try again.";
 }
 
-function invalid(message: string): never {
-	throw new ChordError({ code: "invalid", reason: "args", message });
-}
-
 function apiKey(key: string): string {
 	const trimmed = key.trim();
-	if (!trimmed) invalid("The API key cannot be empty.");
+	if (!trimmed) throw problem("problem.key");
 	return trimmed;
 }
 
@@ -110,9 +107,9 @@ export class Providers {
 	/** A model the catalog has and a thinking level it supports; an absent level keeps `previous` as far as the model allows. */
 	configuration(input: ChatConfiguration, previous: ThinkingLevel = "off"): Required<ChatConfiguration> {
 		const model = this.#services.models.getModel(input.model.provider, input.model.modelId);
-		if (!model) invalid(`The selected model ${input.model.modelId} is unavailable. Choose another model.`);
+		if (!model) throw problem("problem.model", input.model.modelId);
 		const thinkingLevel = input.thinkingLevel ?? clampThinkingLevel(model, previous);
-		if (!getSupportedThinkingLevels(model).includes(thinkingLevel)) invalid(`${model.name} does not support the ${thinkingLevel} thinking level.`);
+		if (!getSupportedThinkingLevels(model).includes(thinkingLevel)) throw problem("problem.thinking", model.name, thinkingLevel);
 		return { model: { ...input.model }, thinkingLevel };
 	}
 
@@ -121,7 +118,7 @@ export class Providers {
 		const configuration = this.configuration(input, agent.thinkingLevel ?? "off");
 		const inbox = await tx.doc(InboxDoc, id);
 		for (const item of inbox.items) {
-			if (item.mode !== "write") requireContentVision(this.#services.models, configuration.model, item.content);
+			if (item.mode !== "write") requireContentVision(this.#services.models, configuration.model, item.content, true);
 		}
 		await configureAgent(tx, id, configuration);
 	}
@@ -158,7 +155,7 @@ export class Providers {
 	setApiKey(provider: string, key: string) {
 		const { models, credentials, logins } = this.#services;
 		return this.serialize(async () => {
-			if (!models.getProvider(provider)) invalid(`Unknown provider ${provider}.`);
+			if (!models.getProvider(provider)) throw problem("problem.provider", provider);
 			logins.cancelProvider(provider);
 			await credentials.modify(provider, async () => ({ type: "api_key", key: apiKey(key) }));
 			await this.#discover(provider);
@@ -208,7 +205,7 @@ export class Providers {
 		const { harness, models, credentials, modelsStore, onError } = this.#services;
 		return this.serialize(async () => {
 			const profile = normalizeProfile(input);
-			if (!this.#profiles.has(profile.id) && models.getProvider(profile.id)) invalid(`Provider ID ${profile.id} is already in use.`);
+			if (!this.#profiles.has(profile.id) && models.getProvider(profile.id)) throw problem("problem.providerId", profile.id);
 			const provider = customProvider(profile);
 			const available = new Set(profile.models.map((model) => model.id));
 			const previousKey = key === undefined ? undefined : await credentials.read(profile.id);
@@ -247,12 +244,12 @@ export class Providers {
 	#disconnect({ provider: id, replacement, expected }: ProviderRemoval, deleteProfile: boolean, ctx: Context) {
 		const { harness, models, credentials, modelsStore, logins, onError } = this.#services;
 		return this.serialize(async () => {
-			if (deleteProfile && !this.#profiles.has(id)) throw new Error(`Unknown custom provider ${id}.`);
+			if (deleteProfile && !this.#profiles.has(id)) throw problem("problem.customProvider", id);
 			if (replacement) {
 				if (!expected) usageChanged();
-				if (replacement.provider === id) invalid("Choose a model from another provider.");
+				if (replacement.provider === id) throw problem("problem.otherProvider");
 				const available = await models.getAvailable(replacement.provider);
-				if (!available.some((model) => model.id === replacement.modelId)) invalid("The replacement model is unavailable.");
+				if (!available.some((model) => model.id === replacement.modelId)) throw problem("problem.replacement");
 			}
 			const previous = await credentials.read(id);
 			let loggingOut = false;
@@ -348,7 +345,7 @@ export class Providers {
 	#discover(id: string, force = true): Promise<void> {
 		const { models } = this.#services;
 		return this.#lines.run(id, async () => {
-			if (!models.getProvider(id)) throw new Error(`Unknown provider ${id}.`);
+			if (!models.getProvider(id)) throw problem("problem.provider", id);
 			if (this.#profiles.has(id)) {
 				await this.#publish();
 				return;

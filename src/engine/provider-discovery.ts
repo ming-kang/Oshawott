@@ -1,5 +1,6 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, THINKING_LEVELS, type ModelApi, type ModelConfig, type ProbeModelsResult, type ProviderProfile, type ThinkingLevel } from "../contracts/chat.ts";
+import { problem } from "../lib/problems.ts";
 import { readBody } from "./files-tools.ts";
 
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -10,20 +11,20 @@ const MAX_ANTHROPIC_PAGES = 5;
 
 export function normalizeBaseUrl(value: string): string {
 	const url = new URL(value.trim());
-	if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("The provider URL must use HTTP or HTTPS.");
-	if (url.username || url.password) throw new Error("The provider URL cannot contain credentials.");
-	if (url.search || url.hash) throw new Error("The provider URL cannot contain a query or fragment.");
+	if (url.protocol !== "http:" && url.protocol !== "https:") throw problem("problem.protocol");
+	if (url.username || url.password) throw problem("problem.credentials");
+	if (url.search || url.hash) throw problem("problem.query");
 	return url.href.replace(/\/+$/, "");
 }
 
 export function normalizeProfile(profile: ProviderProfile): ProviderProfile {
 	const id = profile.id.trim();
 	const name = profile.name.trim();
-	if (!id) throw new Error("The provider ID cannot be empty.");
-	if (!name) throw new Error("The provider name cannot be empty.");
+	if (!id) throw problem("problem.emptyProvider");
+	if (!name) throw problem("problem.emptyName");
 	const models = profile.models.map((model) => {
 		const modelId = model.id.trim();
-		if (!modelId) throw new Error("A model ID cannot be empty.");
+		if (!modelId) throw problem("problem.emptyModel");
 		const levels = THINKING_LEVELS.filter((level) => model.thinkingLevels.includes(level));
 		return {
 			...model,
@@ -34,10 +35,10 @@ export function normalizeProfile(profile: ProviderProfile): ProviderProfile {
 			thinkingLevels: levels.length ? levels : ["off" as const],
 		};
 	});
-	if (new Set(models.map((model) => model.id)).size !== models.length) throw new Error("Model IDs must be unique within a provider.");
+	if (new Set(models.map((model) => model.id)).size !== models.length) throw problem("problem.duplicate");
 	for (const model of models) {
-		if (!Number.isSafeInteger(model.contextWindow) || model.contextWindow < 1) throw new Error(`Invalid context window for ${model.id}.`);
-		if (!Number.isSafeInteger(model.maxTokens) || model.maxTokens < 1) throw new Error(`Invalid output limit for ${model.id}.`);
+		if (!Number.isSafeInteger(model.contextWindow) || model.contextWindow < 1) throw problem("problem.context", model.id);
+		if (!Number.isSafeInteger(model.maxTokens) || model.maxTokens < 1) throw problem("problem.output", model.id);
 	}
 	return { id, name, baseUrl: normalizeBaseUrl(profile.baseUrl), api: profile.api, models };
 }
@@ -228,15 +229,15 @@ export async function probeProviderModels(
 			});
 		} catch (error) {
 			if (options.signal?.aborted) throw error;
-			throw new Error("Model discovery could not reach the provider. Check the URL and extension permission.");
+			throw problem("problem.network");
 		}
 		if (!response.ok) return { ok: false, status: response.status };
-		const bytes = await readBody(response, MAX_DISCOVERY_RESPONSE);
+		const bytes = await readBody(response, MAX_DISCOVERY_RESPONSE, () => problem("problem.discoverySize", MAX_DISCOVERY_RESPONSE / 1024 / 1024));
 		const text = new TextDecoder().decode(bytes);
 		try {
 			return { ok: true, body: JSON.parse(text) };
 		} catch {
-			throw new Error("The provider returned an invalid model list.");
+			throw problem("problem.list");
 		}
 	};
 
@@ -252,15 +253,15 @@ export async function probeProviderModels(
 				headers = retry.headers;
 				page = retried;
 			} else {
-				throw new Error(`Model discovery failed with HTTP ${retried.status}.`);
+				throw problem("problem.http", retried.status);
 			}
 		} else {
-			throw new Error(`Model discovery failed with HTTP ${page.status}.`);
+			throw problem("problem.http", page.status);
 		}
 	}
 
 	const collected = parseCatalogRows(page.body);
-	if (!collected) throw new Error("The provider returned an invalid model list.");
+	if (!collected) throw problem("problem.list");
 
 	let body = page.body;
 	for (

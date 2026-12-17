@@ -9,7 +9,7 @@ import { LoginCard } from "./login-card.tsx";
 import { DiscoveredModel, Field, ModelEditor } from "./provider-models.tsx";
 import { changedModels, editImpact, removalOptions } from "./provider-usage.tsx";
 import { baseUrlPlaceholder, connectionNote, defaultModel, modelCapabilitiesText, providerNotice, providerRank, useFirstConnection, validEndpointUrl } from "./provider-utils.ts";
-import { toast, toastError, useAction } from "./ui.ts";
+import { errorMessage, toast, toastError, useAction } from "./ui.ts";
 
 type ProviderKind = "builtin" | "custom";
 type FetchState = { kind: "idle" } | { kind: "loading" } | { kind: "error"; message: string } | { kind: "results"; models: ModelConfig[]; truncated: boolean };
@@ -47,7 +47,7 @@ export const ProviderEditorSheet = defineComponent({
 			checked.value = reason;
 			toast(message, "error");
 			void nextTick(() => {
-				const field = sheet.value?.querySelector<HTMLElement>('[aria-invalid="true"]');
+				const field = sheet.value?.querySelector<HTMLElement>('[aria-invalid="true"], input[type=number]:invalid');
 				field?.closest("details")?.setAttribute("open", "");
 				field?.focus();
 			});
@@ -108,7 +108,7 @@ export const ProviderEditorSheet = defineComponent({
 		const endpoint = computed(() => connectionNote(draft.api, draft.baseUrl));
 		const keyFieldHidden = computed(() => kind.value === "builtin" && (!currentSummary.value || currentSummary.value.apiKey === false));
 		const keyMissing = computed(() => !key.value.trim() && !currentSummary.value?.configured);
-		const endpointInvalid = computed(() => checked.value === "fetch" ? !validEndpointUrl(draft.baseUrl.trim()) : checked.value === "save" && !draft.baseUrl.trim());
+		const endpointInvalid = computed(() => !!checked.value && !validEndpointUrl(draft.baseUrl));
 		const filteredFetch = computed(() => {
 			if (fetchState.value.kind !== "results") return [];
 			const existing = new Set(draft.models.map((model) => model.id.trim()).filter(Boolean));
@@ -173,7 +173,7 @@ export const ProviderEditorSheet = defineComponent({
 					await nextTick();
 					document.querySelector<HTMLInputElement>("#provider-fetch-search")?.focus({ preventScroll: true });
 				} catch (error) {
-					if (fetchState.value.kind === "loading") fetchState.value = { kind: "error", message: error instanceof Error ? error.message : String(error) };
+					if (fetchState.value.kind === "loading") fetchState.value = { kind: "error", message: errorMessage(error) };
 					else toastError(error);
 				}
 			});
@@ -187,6 +187,11 @@ export const ProviderEditorSheet = defineComponent({
 				})),
 			};
 			if (!profile.name || !profile.baseUrl || profile.models.some((model) => !model.id)) return refuse("save", t("settings.completeFields"));
+			if (!validEndpointUrl(profile.baseUrl)) return refuse("save", t("settings.endpointInvalid"));
+			for (const model of profile.models) {
+				if (!Number.isSafeInteger(model.contextWindow) || model.contextWindow < 1) return refuse("save", t("problem.context", model.id));
+				if (!Number.isSafeInteger(model.maxTokens) || model.maxTokens < 1) return refuse("save", t("problem.output", model.id));
+			}
 			if (keyMissing.value) return refuse("save", t("settings.keyRequired"));
 			checked.value = undefined;
 			const input = { profile, ...(key.value.trim() ? { key: key.value.trim() } : {}) };

@@ -100,7 +100,7 @@ export const Composer = defineComponent({
 					)}
 					{ready && visionBlocked.value && (
 						<div class="composer-notice" id="vision-warning" role="alert">
-							<Icon name="alert" size={15} /><span>{t("composer.vision", ref ? modelName(store.providers.value, ref) : t("model.choose"))}</span>
+							<Icon name="alert" size={15} /><span>{t("problem.vision", ref ? modelName(store.providers.value, ref) : t("model.choose"))}</span>
 							<button class="btn small" type="button" onClick={() => controller.openModelMenu()}>{t("failure.chooseModel")}</button>
 						</div>
 					)}

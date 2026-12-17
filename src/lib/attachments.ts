@@ -1,4 +1,5 @@
 import type { ImageContent, UserMessage } from "@earendil-works/pi-ai";
+import { problem } from "./problems.ts";
 
 export const ATTACHMENTS_DIR = "/workspace/attachments";
 export const MAX_ATTACHMENTS = 8;
@@ -228,42 +229,42 @@ export function validateAttachment(input: Pick<AttachmentInput, "name" | "mimeTy
 	const extension = extensionOf(name);
 	const imageExtension = IMAGE_EXTENSIONS[extension];
 	if (sniffed || declared.startsWith("image/") || imageExtension) {
-		if (!sniffed) throw new Error(`${name}: the image is not a valid PNG, JPEG, WebP or GIF.`);
+		if (!sniffed) throw problem("problem.invalidImage", name);
 		if (declared && declared !== sniffed && declared !== "application/octet-stream") {
-			throw new Error(`${name}: declared type ${declared} does not match ${sniffed}.`);
+			throw problem("problem.declaredType", name, declared, sniffed);
 		}
-		if (imageExtension && imageExtension !== sniffed) throw new Error(`${name}: its extension does not match ${sniffed}.`);
-		if (!completeImage(input.data, sniffed)) throw new Error(`${name}: the ${sniffed} file is truncated or incomplete.`);
+		if (imageExtension && imageExtension !== sniffed) throw problem("problem.extension", name, sniffed);
+		if (!completeImage(input.data, sniffed)) throw problem("problem.incomplete", name, sniffed);
 		if (input.data.length > MAX_IMAGE_ATTACHMENT_BYTES) {
-			throw new Error(`${name}: images are limited to 3.375 MiB each so their inline form stays below 4.5 MiB.`);
+			throw problem("problem.imageSize", name);
 		}
 		const dimensions = imageDimensions(input.data, sniffed);
-		if (!dimensions || dimensions.width < 1 || dimensions.height < 1) throw new Error(`${name}: its image dimensions cannot be read.`);
+		if (!dimensions || dimensions.width < 1 || dimensions.height < 1) throw problem("problem.dimensions", name);
 		if (dimensions.width > MAX_IMAGE_DIMENSION || dimensions.height > MAX_IMAGE_DIMENSION) {
-			throw new Error(`${name}: images are limited to ${MAX_IMAGE_DIMENSION}×${MAX_IMAGE_DIMENSION} pixels.`);
+			throw problem("problem.pixels", name, MAX_IMAGE_DIMENSION);
 		}
 		return { name, mimeType: sniffed, size: input.data.length, ...dimensions };
 	}
 	const generic = !declared || declared === "application/octet-stream";
 	const declaredText = declared.startsWith("text/") || TEXT_MIME_TYPES.has(declared);
-	if (!generic && !declaredText) throw new Error(`${name}: unsupported MIME type ${declared}.`);
+	if (!generic && !declaredText) throw problem("problem.mime", name, declared);
 	if (!declaredText && !TEXT_EXTENSIONS.has(extension)) {
-		throw new Error(`${name}: unsupported file type. Choose UTF-8 text, code, JSON, CSV, Markdown or a supported image.`);
+		throw problem("problem.fileType", name);
 	}
-	if (input.data.length > MAX_TEXT_ATTACHMENT_BYTES) throw new Error(`${name}: text attachments are limited to 5 MiB each.`);
+	if (input.data.length > MAX_TEXT_ATTACHMENT_BYTES) throw problem("problem.textSize", name);
 	let decoded: string;
 	try {
 		decoded = new TextDecoder("utf-8", { fatal: true }).decode(input.data);
 	} catch {
-		throw new Error(`${name}: text attachments must be valid UTF-8.`);
+		throw problem("problem.encoding", name);
 	}
 	return { name, mimeType: declaredText ? declared : "text/plain", size: input.data.length, lines: decoded.length ? decoded.split("\n").length : 0 };
 }
 
 export function validateAttachmentBatch(inputs: readonly Pick<AttachmentInput, "name" | "mimeType" | "data">[]) {
-	if (inputs.length > MAX_ATTACHMENTS) throw new Error(`A message can have at most ${MAX_ATTACHMENTS} attachments.`);
+	if (inputs.length > MAX_ATTACHMENTS) throw problem("problem.count", MAX_ATTACHMENTS);
 	const bytes = inputs.reduce((sum, input) => sum + input.data.length, 0);
-	if (bytes > MAX_MESSAGE_ATTACHMENT_BYTES) throw new Error("Attachments in one message are limited to 24 MiB in total.");
+	if (bytes > MAX_MESSAGE_ATTACHMENT_BYTES) throw problem("problem.messageSize");
 	return inputs.map(validateAttachment);
 }
 

@@ -182,6 +182,14 @@ export async function testPanel(source: Source, origin?: string) {
 	click("#chats-toggle");
 	await until(() => document.querySelector("#chat-drawer")?.contains(document.activeElement));
 	step("chat rows are buttons inside a focus-managed dialog", document.querySelector("#chat-drawer")?.getAttribute("role") === "dialog" && document.querySelector(".chat-select") instanceof HTMLButtonElement && document.querySelector("#chat-drawer")?.contains(document.activeElement) === true);
+	document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true }));
+	await until(() => document.activeElement?.id === "chat-search");
+	setInput("#chat-search", "missing-" + crypto.randomUUID());
+	await until(() => document.querySelector("#chat-drawer .list-empty[role=status]"));
+	click(".chat-search button");
+	await until(() => document.querySelector(".chat-select"));
+	step("clearing an empty title search restores rows and keeps focus", document.activeElement?.id === "chat-search"
+		&& !document.querySelector(".chat-search button"));
 	const chatSelect = document.querySelector<HTMLElement>(".chat-select")!;
 	const chatRow = chatSelect.closest<HTMLElement>(".chat-item")!;
 	// The drawer slides in and the actions rise: measure the resting layout. A running chat's pulse never finishes.
@@ -364,6 +372,23 @@ export async function testPanel(source: Source, origin?: string) {
 		document.querySelector("#title")?.textContent === parentTitle && editedTexts !== undefined
 			&& source.chats.value.some((chat) => chat.id === edited.fork?.parent && chat.group === edited.group && !chat.shown),
 		JSON.stringify(source.chats.value.map((chat) => chat.title)));
+
+	click("#title button");
+	const titleInput = await until(() => document.querySelector<HTMLInputElement>(".topbar .rename-input"));
+	setInput(".topbar .rename-input", "Discard title");
+	titleInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+	await until(() => document.activeElement?.matches("#title button"));
+	step("Escape cancels a header rename and restores focus", document.activeElement?.textContent === parentTitle);
+	click("#title button");
+	await until(() => document.activeElement?.matches(".topbar .rename-input"));
+	const sharedTitle = "Shared title " + "long".repeat(80);
+	setInput(".topbar .rename-input", sharedTitle);
+	click('.topbar [data-action="save"]');
+	await until(() => document.activeElement?.matches("#title button") && document.activeElement.textContent === sharedTitle);
+	step("header rename updates both versions without expanding the bar", source.chats.value.filter((chat) => chat.group === edited.group && chat.title === sharedTitle).length === 2
+		&& document.querySelector(".topbar")!.scrollWidth <= innerWidth);
+	await source.renameChat({ id: edited.id, title: parentTitle }, BACKGROUND_CONTEXT);
+	await until(() => document.querySelector("#title")?.textContent === parentTitle);
 
 	setInput("#prompt", "Draft for the edit");
 	const previous = document.querySelector<HTMLButtonElement>('[data-action="previous-version"]')!;

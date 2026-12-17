@@ -5,6 +5,7 @@ import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { Chat } from "../contracts/chat.ts";
 import type { Principal } from "../contracts/hosts.ts";
 import { ChordError, type Context, type FacetHost } from "../lib/chord.ts";
+import { problem } from "../lib/problems.ts";
 import {
 	attachmentPaths, inputForSend, inputForUpdate, type QueuedInput,
 	requireContentVision, rollbackAttachments, safeAttachmentPath, storeAttachments,
@@ -77,7 +78,7 @@ export function serveChat(host: FacetHost<Principal>, services: FacetServices) {
 			target: self.derive([target], ([value]) => value.tabId),
 			approvals: self.derive([approvals], ([value]) => value.items.map(({ taskId: _taskId, ...item }) => item)),
 			send: locked(async ({ text, requestId, tabId, whenBusy, attachments = [] }, ctx) => {
-				if (!text.trim() && !attachments.length) throw new ChordError({ code: "invalid", reason: "args", message: "The message cannot be empty." });
+				if (!text.trim() && !attachments.length) throw problem("problem.empty");
 				const target = await conversation(ctx);
 				// Durable's request index makes a retried send land once; a known request stores nothing again.
 				const known = await harness.commit((tx) => tx.submissionByRequest(target.id, requestId), ctx);
@@ -131,7 +132,7 @@ export function serveChat(host: FacetHost<Principal>, services: FacetServices) {
 						if (text !== undefined || prepared.length || removed.size) {
 							const next = inputForUpdate(item as QueuedInput, text, prepared, removed);
 							const agent = await tx.doc(AgentDoc, target.id);
-							requireContentVision(services.models, agent.model, next.content);
+							requireContentVision(services.models, agent.model, next.content, true);
 							item.content = next.content as typeof item.content;
 							if (next.entry) item.entry = next.entry as typeof item.entry;
 							else delete item.entry;
@@ -162,7 +163,7 @@ export function serveChat(host: FacetHost<Principal>, services: FacetServices) {
 					harness.snapshot(InboxDoc, conversationId, ctx), harness.snapshot(AgentDoc, conversationId, ctx),
 				]);
 				for (const item of inbox?.items ?? []) {
-					if (item.mode !== "write") requireContentVision(services.models, agent?.model, item.content);
+					if (item.mode !== "write") requireContentVision(services.models, agent?.model, item.content, true);
 				}
 				const submission = await target.submit({ type: "continue" }, ctx);
 				return submission.id;
