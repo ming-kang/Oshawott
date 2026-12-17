@@ -128,7 +128,7 @@ export const ThinkingMenu = defineComponent({
 export const ChatActionsMenu = defineComponent({
 	props: {
 		controller: { type: Object as PropType<PanelController>, required: true },
-		summary: { type: Object as PropType<ChatSummary>, required: true }, current: Boolean,
+		summary: { type: Object as PropType<ChatSummary>, required: true },
 		onRename: { type: Function as PropType<() => void>, required: true },
 		/** `data-action` to focus on open; used by the Delete key so it lands on remove without running it. */
 		focus: { type: String, default: "" },
@@ -153,7 +153,6 @@ export const ChatActionsMenu = defineComponent({
 				} else {
 					const source = props.controller.requireWorkspace();
 					await source.deleteChat({ id: props.summary.id }, context);
-					if (props.current) props.controller.selectChat(undefined);
 				}
 				props.controller.overlays.close();
 			});

@@ -1,7 +1,7 @@
 import { computed, defineComponent, nextTick, shallowRef, watch, type PropType } from "vue";
 import type { ChatStatus, ChatSummary } from "../contracts/chat.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
-import { groupChats, type ChatGroupKey } from "./chat-groups.ts";
+import { groupChats, listedChats, type ChatGroupKey } from "./chat-groups.ts";
 import { Icon, Logo } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { language, t } from "./i18n/index.ts";
@@ -33,7 +33,7 @@ const statusLabel = (status: ChatStatus) => status === "idle" ? "" : t(`chat.sta
 const ChatRow = defineComponent({
 	props: {
 		controller: { type: Object as PropType<PanelController>, required: true },
-		summary: { type: Object as PropType<ChatSummary>, required: true }, current: Boolean,
+		summary: { type: Object as PropType<ChatSummary>, required: true }, current: Boolean, approval: Number,
 		/** Today's rows show a time, older ones a date; `first` rows carry their group's heading. */
 		group: { type: String as PropType<ChatGroupKey>, required: true }, first: Boolean,
 		/** The active search text; the matching slice of the title is highlighted. */
@@ -76,7 +76,7 @@ const ChatRow = defineComponent({
 			if (!focus && active?.id === "chat-actions" && active.anchor === anchor) return overlays.close();
 			overlays.open({
 				id: "chat-actions", kind: "popover", anchor, align: "end", stack: true, component: ChatActionsMenu,
-				props: { controller: props.controller, summary: props.summary, current: props.current, onRename: () => { renaming.value = true; }, focus },
+				props: { controller: props.controller, summary: props.summary, onRename: () => { renaming.value = true; }, focus },
 			});
 		};
 		const save = async () => {
@@ -129,6 +129,9 @@ const ChatRow = defineComponent({
 									{status && <span class="chat-status-dot" data-status={props.summary.status} title={status} />}
 									<span class="chat-title">{parts.match ? <>{parts.head}<mark>{parts.match}</mark>{parts.tail}</> : parts.head}</span>
 								</button>
+								{props.approval !== undefined && <button type="button" class="btn small ghost chat-approval" data-action="approval"
+									aria-label={`${t("chat.openApproval")}: ${title.value}`} title={t("chat.openApproval")}
+									onClick={() => props.controller.selectVersion(props.approval!)}>{t("chat.review")}</button>}
 								<span class="chat-trail">
 									<time datetime={date.toISOString()} title={`${t("chat.lastActive")}: ${date.toLocaleString(language())}`}>{when}</time>
 									<button class="icon-btn small chat-more" type="button" data-action="more" title={t("chat.more")} aria-label={`${t("chat.more")}: ${title.value}`}
@@ -146,7 +149,11 @@ const ChatRow = defineComponent({
 export const ChatDrawer = defineComponent({
 	props: { controller: { type: Object as PropType<PanelController>, required: true } },
 	setup(props) {
-		const chats = props.controller.store.chats;
+		const { store } = props.controller;
+		const chats = computed(() => listedChats(store.chats.value));
+		const currentGroup = computed(() => store.chats.value.find((chat) => chat.id === store.id.value)?.group);
+		const approvals = computed(() => new Map(store.chats.value.filter((chat) => chat.status === "approval" && !chat.shown)
+			.map((chat) => [chat.group, chat.id])));
 		const query = shallowRef("");
 		const searchable = computed(() => chats.value.length >= SEARCH_THRESHOLD);
 		watch(searchable, (shown) => { if (!shown) query.value = ""; });
@@ -200,8 +207,8 @@ export const ChatDrawer = defineComponent({
 				)}
 				<div class="chat-list">
 					{entries.value.length ? <div role="list">{entries.value.map(({ summary, group, first }) => (
-						<ChatRow controller={props.controller} summary={summary} current={summary.id === props.controller.store.id.value}
-							group={group} first={first} query={query.value} key={summary.id} />
+						<ChatRow controller={props.controller} summary={summary} current={summary.group === currentGroup.value} approval={approvals.value.get(summary.group)}
+							group={group} first={first} query={query.value} key={summary.group} />
 					))}</div> : <div class="list-empty" role="status">{t(chats.value.length ? "chat.noMatch" : "chat.none")}</div>}
 				</div>
 			</aside>

@@ -2,7 +2,7 @@ import type { ChatSummary } from "../contracts/chat.ts";
 
 type Slot = { chat: number; entry: number };
 /** A user message's versions, oldest first: the chat to open for each, and the one showing. */
-export type VersionSwitch = { index: number; chats: readonly number[] };
+export type VersionSwitch = { slot: Slot; index: number; chats: readonly number[] };
 
 const sameSlot = (a: Slot, b: Slot) => a.chat === b.chat && a.entry === b.entry;
 
@@ -70,7 +70,7 @@ export function versionSwitches(chats: readonly ChatSummary[], current: number |
 			for (const member of members) if (versionOf(member) === version && member.updatedAt > best.updatedAt) best = member;
 			return best.id;
 		});
-		switches.set(entry, { index, chats: targets });
+		switches.set(entry, { slot, index, chats: targets });
 	}
 	return switches;
 }

@@ -1,7 +1,7 @@
 import type { Workspace } from "../../contracts/chat.ts";
 import { BACKGROUND_CONTEXT, type Reference } from "../../lib/chord.ts";
 import { t } from "../i18n/index.ts";
-import { click, until } from "./dom.ts";
+import { click, input as setInput, until } from "./dom.ts";
 import { testAccountLogin } from "./login.ts";
 import { pickBuiltin, testModelManagement } from "./models.ts";
 import { testVueComponents } from "./vue.tsx";
@@ -297,21 +297,46 @@ export async function testPanel(source: Source, origin?: string) {
 		const rows = [...document.querySelectorAll<HTMLElement>(".msg.user")];
 		return rows.some((row) => row.querySelector('[data-action="edit"]')) ? rows : undefined;
 	});
+	const original = userRows[0]!.querySelector(".user-text")?.textContent;
 	userRows[0]!.querySelector<HTMLElement>('[data-action="edit"]')!.click();
 	const editArea = await until(() => document.querySelector<HTMLTextAreaElement>(".user-edit-text"));
-	editArea.value = "Edited in a branch by the panel smoke";
+	editArea.value = "Edited by the panel smoke";
 	editArea.dispatchEvent(new Event("input", { bubbles: true }));
 	click(".user-edit-send");
 	const edited = await until(() => source.chats.value.length === chatsBefore + 1
 		&& source.chats.value.find((chat) => chat.fork && chat.shown && chat.title === parentTitle), 20_000);
-	const branchTexts = await until(() => {
+	const editedTexts = await until(() => {
 		const texts = [...document.querySelectorAll<HTMLElement>(".msg.user .user-text")].map((item) => item.textContent);
-		return texts.length === 1 && texts[0] === "Edited in a branch by the panel smoke" ? texts : undefined;
+		return texts.length === 1 && texts[0] === "Edited by the panel smoke" ? texts : undefined;
 	}, 20_000);
 	step("editing a user message opens a new version and keeps the original",
-		document.querySelector("#title")?.textContent === parentTitle && branchTexts !== undefined
+		document.querySelector("#title")?.textContent === parentTitle && editedTexts !== undefined
 			&& source.chats.value.some((chat) => chat.id === edited.fork?.parent && chat.group === edited.group && !chat.shown),
 		JSON.stringify(source.chats.value.map((chat) => chat.title)));
+
+	setInput("#prompt", "Draft for the edit");
+	const previous = document.querySelector<HTMLButtonElement>('[data-action="previous-version"]')!;
+	previous.focus();
+	previous.click();
+	await until(() => source.chats.value.some((chat) => chat.id === edited.fork?.parent && chat.shown)
+		&& document.querySelector(".version-switch")?.textContent === "1/2");
+	step("previous version restores the original message and its own composer",
+		document.querySelector(".msg.user .user-text")?.textContent === original && prompt.value === originalPrompt
+			&& !!document.querySelector('[data-action="previous-version"]:disabled')
+			&& document.activeElement === document.querySelector('[data-action="next-version"]'));
+	click('[data-action="next-version"]');
+	await until(() => source.chats.value.some((chat) => chat.id === edited.id && chat.shown)
+		&& document.querySelector(".version-switch")?.textContent === "2/2");
+	step("next version restores the edit and its draft", prompt.value === "Draft for the edit"
+		&& !!document.querySelector('[data-action="next-version"]:disabled'));
+	setInput("#prompt", "");
+	click("#chats-toggle");
+	await until(() => document.querySelector(`.chat-item[data-id="${edited.id}"][data-current]`));
+	step("both versions share one drawer row with the original title",
+		[...document.querySelectorAll(".chat-title")].filter((item) => item.textContent === parentTitle).length === 1
+			&& !document.querySelector(`.chat-item[data-id="${edited.fork?.parent}"]`));
+	escape();
+	await until(() => !document.querySelector("#chat-drawer"));
 
 	const fixture = h("div");
 	document.body.append(fixture);

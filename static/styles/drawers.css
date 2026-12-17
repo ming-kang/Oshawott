@@ -202,6 +202,12 @@
 	animation: chat-pulse 1.4s ease-in-out infinite;
 }
 
+.chat-row .chat-approval {
+	flex: none;
+	color: var(--warn);
+}
+
+.chat-status-dot[data-status="approval"],
 .chat-status-dot[data-status="waiting"] {
 	background: var(--warn);
 }

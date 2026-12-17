@@ -130,6 +130,7 @@ export class DraftSession {
 
 	async #restore(id: number | undefined, load: number) {
 		const revision = this.#source.revision;
+		await this.#writes;
 		const draft = await (await this.#store).load(id).catch(() => undefined);
 		if (load !== this.#load || this.#chatId() !== id) return;
 		if (revision !== this.#source.revision) {

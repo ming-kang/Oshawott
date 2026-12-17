@@ -12,7 +12,8 @@ import { describeError, type ErrorDescription } from "./errors.ts";
 import { t } from "./i18n/index.ts";
 import { ToolCard } from "./tool-card.ts";
 import { toolLook } from "./tool-views.ts";
-import { hasVisibleAnswer, transcriptItems, transcriptRows, type ErrorNoticeSpec, type TranscriptItem } from "./transcript-model.ts";
+import { hasVisibleAnswer, transcriptItems, transcriptRows, transcriptVersions, type ErrorNoticeSpec, type TranscriptItem } from "./transcript-model.ts";
+import type { VersionSwitch } from "./versions.ts";
 import { download, h, type IconName, toastError, useAction } from "./ui.ts";
 
 const FAILURE_LABELS = {
@@ -138,7 +139,10 @@ const UserAttachment = defineComponent({
 });
 
 const UserRow = defineComponent({
-	props: { controller: { type: Object as PropType<PanelController>, required: true }, entry: { type: Object as PropType<EntryRecord>, required: true } },
+	props: {
+		controller: { type: Object as PropType<PanelController>, required: true }, entry: { type: Object as PropType<EntryRecord>, required: true },
+		versions: { type: Object as PropType<VersionSwitch> },
+	},
 	setup(props) {
 		const editing = shallowRef(false);
 		const draft = shallowRef("");
@@ -171,6 +175,26 @@ const UserRow = defineComponent({
 			let imageIndex = 0;
 			const referenced = attachments.map((attachment) => ({ attachment, native: isImageAttachment(attachment) ? images[imageIndex++] : undefined }));
 			const disabled = pending.value || props.controller.store.forking.value;
+			const versions = props.versions;
+			const slot = versions && `${versions.slot.chat}:${versions.slot.entry}`;
+			const arrow = (offset: -1 | 1) => {
+				const target = versions?.chats[versions.index + offset];
+				const label = t(offset < 0 ? "msg.previousVersion" : "msg.nextVersion");
+				const action = offset < 0 ? "previous-version" : "next-version";
+				return <button class="icon-btn small" type="button" data-action={action}
+					title={label} aria-label={label} disabled={target === undefined || props.controller.store.reconnecting.value}
+					onClick={async (event) => {
+						if (target === undefined) return;
+						const focused = document.activeElement === event.currentTarget;
+						const { controller } = props;
+						await controller.selectVersion(target);
+						await nextTick();
+						if (!focused || document.activeElement !== document.body || controller.store.id.value !== target) return;
+						const group = controller.scroller.value?.querySelector(`[data-slot="${slot}"]`);
+						const same = group?.querySelector<HTMLButtonElement>(`[data-action="${action}"]:enabled`);
+						(same ?? group?.querySelector<HTMLButtonElement>("button:enabled"))?.focus();
+					}}><Icon name="chevron" size={16} /></button>;
+			};
 			return (
 				<div class={{ "msg user": true, editing: editing.value }}>
 					{editing.value ? (
@@ -193,7 +217,6 @@ const UserRow = defineComponent({
 								))}
 								<span class="user-edit-note">{t("msg.attachmentsKept")}</span>
 							</div>}
-							<div class="user-edit-hint">{t("msg.branchHint")}</div>
 							<div class="user-edit-actions">
 								<button class="btn small ghost user-edit-cancel" type="button" disabled={disabled}
 									onClick={() => { editing.value = false; }}>{t("settings.cancel")}</button>
@@ -210,7 +233,10 @@ const UserRow = defineComponent({
 								))}</div>}
 								{images.slice(attachments.filter(isImageAttachment).length).map((image) => <img class="user-image" src={`data:${image.mimeType};base64,${image.data}`} alt={t("attachments.title")} />)}
 							</div>
-							<div class="msg-actions">
+							<div class={{ "msg-actions": true, versioned: !!versions }}>
+								{versions && <span class="version-switch" data-slot={slot} role="group" aria-label={t("msg.version", versions.index + 1, versions.chats.length)}>
+									{arrow(-1)}<span aria-hidden="true">{versions.index + 1}/{versions.chats.length}</span>{arrow(1)}
+								</span>}
 								<CopyButton text={text} />
 								<button class="icon-btn small" data-action="edit" type="button" title={t("msg.edit")} aria-label={t("msg.edit")}
 									disabled={props.controller.store.forking.value}
@@ -312,12 +338,13 @@ const HistoryButton = defineComponent({
 		const { pending, run } = useAction();
 		const load = () => run(async () => {
 			const scroller = props.controller.scroller.value;
+			const key = props.controller.store.conversationKey.value;
 			const height = scroller?.scrollHeight ?? 0;
 			const top = scroller?.scrollTop ?? 0;
 			if (props.item.kind === "gap") await props.controller.store.fillGap(props.item.gap);
 			else await props.controller.store.loadEarlier();
 			await nextTick();
-			if (scroller) scroller.scrollTop = top + scroller.scrollHeight - height;
+			if (scroller && props.controller.store.conversationKey.value === key) scroller.scrollTop = top + scroller.scrollHeight - height;
 		});
 		return () => <button class="btn small transcript-history" type="button" disabled={pending.value} onClick={() => void load()}>
 			{pending.value && <span class="spinner" />}<Icon name="refresh" size={13} />{t("transcript.loadEarlier")}</button>;
@@ -373,6 +400,8 @@ export const Transcript = defineComponent({
 		const items = shallowRef<readonly TranscriptItem[]>([]);
 		const cards = shallowReactive(new Map<string, ToolCard>());
 		const runStates = shallowReactive(new Map<string, boolean>());
+		const committed = computed(() => store.transcript.value?.items ?? []);
+		const versions = computed(() => transcriptVersions(committed.value, store.chats.value, store.id.value));
 		const model = computed(() => transcriptRows(items.value, store.live.value));
 		watch(store.transcript, (view) => { items.value = view ? transcriptItems(view, items.value) : []; }, { immediate: true });
 		const syncCards = () => {
@@ -391,7 +420,7 @@ export const Transcript = defineComponent({
 			if (item.kind === "earlier" || item.kind === "gap") return <HistoryButton controller={props.controller} item={item} key={item.key} />;
 			if (item.kind === "live") return <AssistantRow controller={props.controller} item={item} cards={cards} syncCards={syncCards} key={item.key} />;
 			const entry = item.entry;
-			if (entry.kind === "pi.user" || entry.kind === USER_ENTRY) return <UserRow controller={props.controller} entry={entry} key={item.key} />;
+			if (entry.kind === "pi.user" || entry.kind === USER_ENTRY) return <UserRow controller={props.controller} entry={entry} versions={versions.value.get(entry.id)} key={item.key} />;
 			if (entry.kind === "pi.assistant") return <AssistantRow controller={props.controller} item={item} cards={cards} syncCards={syncCards} notice={notice} forkFrom={forkFrom} disabled={store.forking.value || !store.ready.value} key={item.key} />;
 			if (entry.kind === "pi.tool-result") return <ToolResultRow entry={entry} cards={cards} key={item.key} />;
 			if (entry.kind === "pi.reset" || entry.kind === "pi.compaction") return <div class="divider" key={item.key}><span>{t(entry.kind === "pi.reset" ? "divider.reset" : "divider.compaction")}</span></div>;

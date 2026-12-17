@@ -92,6 +92,14 @@ export function serveWorkspace(host: FacetHost<Principal>, services: FacetServic
 		throw new ChordError({ code: "invalid", reason: "args", message });
 	};
 
+	// Fork and deletion change group membership. Always take the root line first, then the
+	// requested version's line, and read membership again under the lock before mutating it.
+	const changeVersions = async <T>(id: number, ctx: Context, operation: () => Promise<T>) => {
+		const chat = (await harness.snapshot(WorkspaceDoc, ctx))?.chats.find((item) => item.id === id);
+		const group = chat ? groupOf(chat) : id;
+		return services.chatLine.run(group, () => group === id ? operation() : services.chatLine.run(id, operation));
+	};
+
 	const rename = (id: number, title: string, ctx: Context) => services.chatLine.run(id, async () => {
 		const next = title.trim();
 		const existing = await harness.snapshot(WorkspaceDoc, ctx);
@@ -147,7 +155,7 @@ export function serveWorkspace(host: FacetHost<Principal>, services: FacetServic
 				}, ctx);
 				return conversation.id;
 			},
-			deleteChat: ({ id }, ctx) => services.chatLine.run(id, async () => {
+			deleteChat: ({ id }, ctx) => changeVersions(id, ctx, async () => {
 				const chats = (await harness.snapshot(WorkspaceDoc, ctx))?.chats ?? [];
 				const chat = chats.find((item) => item.id === id);
 				const versions = chat ? chats.filter((item) => groupOf(item) === groupOf(chat)).map((item) => item.id) : [id];
@@ -159,7 +167,7 @@ export function serveWorkspace(host: FacetHost<Principal>, services: FacetServic
 				if (!chat) throw gone(id);
 				return rename(groupOf(chat), title, ctx);
 			},
-			forkChat: ({ id, entry, text, requestId }, ctx) => services.chatLine.run(id, async () => {
+			forkChat: ({ id, entry, text, requestId }, ctx) => changeVersions(id, ctx, async () => {
 				const workspace = await harness.snapshot(WorkspaceDoc, ctx);
 				const summary = workspace?.chats.find((chat) => chat.id === id);
 				if (!summary) throw gone(id);

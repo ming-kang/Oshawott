@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { EntryId, EntryRecord, TranscriptItem } from "@earendil-works/pi-durable";
+import { transcriptVersions } from "../src/panel/transcript-model.ts";
 import type { ChatFork, ChatSummary } from "../src/contracts/chat.ts";
 import { versionSwitches } from "../src/panel/versions.ts";
 
@@ -28,4 +30,12 @@ test("each version of a message opens the chat that most recently continued it",
 test("a resent input is not recognised before its fork point is loaded", () => {
 	assert.deepEqual(shown(3, [20], 15), {});
 	assert.deepEqual(shown(1, [1, 4]), shown(1, [1, 4], 1));
+
+	const entry = (id: number, kind: string): TranscriptItem => ({ kind: "entry", entry: { id, kind } as EntryRecord });
+	const before = entry(3, "pi.assistant");
+	const gap: TranscriptItem = { kind: "gap", after: 3 as EntryId, upTo: 12 as EntryId };
+	const laterInput = entry(12, "pi.user");
+	// A gap after the fork point can still hide the resend. A later message has its own versions.
+	assert.deepEqual(transcriptVersions([before, gap, laterInput], chats, 2).get(12)?.chats, [2, 4]);
+	assert.deepEqual([...transcriptVersions([before, entry(10, "pi.user"), laterInput], chats, 2).keys()], [10, 12]);
 });

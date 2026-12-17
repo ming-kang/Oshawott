@@ -1,12 +1,42 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { EntryId, EntryRecord, LiveState, TaskId, TranscriptItem as DurableItem, TranscriptView } from "@earendil-works/pi-durable";
+import type { ChatSummary } from "../contracts/chat.ts";
 import { USER_ENTRY } from "../lib/attachments.ts";
+import { versionSwitches, type VersionSwitch } from "./versions.ts";
 
 export type TranscriptItem =
 	| { key: string; kind: "entry"; entry: EntryRecord }
 	| { key: string; kind: "live"; message: AssistantMessage; taskId: TaskId; attempt: number }
 	| { key: string; kind: "earlier" }
 	| { key: string; kind: "gap"; gap: Extract<DurableItem, { kind: "gap" }> };
+
+const isUser = (entry: EntryRecord) => entry.kind === "pi.user" || entry.kind === USER_ENTRY;
+
+/** A gap may hide the resent input. Only match fork points within a contiguous loaded range. */
+export function transcriptVersions(items: readonly DurableItem[], chats: readonly ChatSummary[], current: number | undefined) {
+	const result = new Map<number, VersionSwitch>();
+	let users: number[] = [];
+	let partial = false;
+	let from: number | undefined;
+	const flush = () => {
+		if (users.length) {
+			for (const [entry, versions] of versionSwitches(chats, current, users, from)) result.set(entry, versions);
+		}
+		users = [];
+		from = undefined;
+	};
+	for (const item of items) {
+		if (item.kind === "earlier" || item.kind === "gap") {
+			flush();
+			partial = true;
+		} else {
+			if (partial) from ??= item.entry.id;
+			if (isUser(item.entry)) users.push(item.entry.id);
+		}
+	}
+	flush();
+	return result;
+}
 
 /** Scheduler-salvaged partial entries can lack byTaskId. Only adopt an unmistakable continuation. */
 function continuesResponse(before: AssistantMessage, after: AssistantMessage): boolean {
@@ -155,8 +185,9 @@ export function transcriptRows(items: readonly TranscriptItem[], live: LiveState
 	for (const [index, item] of items.entries()) {
 		const row: PresentedItem = { item };
 		presentation.set(item, row);
+		if (item.kind === "gap") lastUser = undefined;
 		if (item.kind === "entry") {
-			if (item.entry.kind === "pi.user" || item.entry.kind === USER_ENTRY) lastUser = item.entry.id;
+			if (isUser(item.entry)) lastUser = item.entry.id;
 			else if (item.entry.kind === "pi.assistant") row.forkFrom = lastUser;
 		}
 		const raw = errorRaw(item);

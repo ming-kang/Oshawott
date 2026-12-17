@@ -52,6 +52,7 @@
 }
 
 .msg:hover .msg-actions,
+.msg-actions.versioned,
 .msg-actions:focus-within {
 	opacity: 1;
 }
@@ -60,7 +61,22 @@
 	color: var(--text-3);
 }
 
-/* Editing a message branches the chat, so the editor replaces the bubble instead of styling like it. */
+.version-switch {
+	display: inline-flex;
+	align-items: center;
+	color: var(--text-2);
+	font: var(--font-ui-tertiary);
+	font-variant-numeric: tabular-nums;
+}
+
+.version-switch [data-action="previous-version"] .icon {
+	transform: rotate(90deg);
+}
+
+.version-switch [data-action="next-version"] .icon {
+	transform: rotate(-90deg);
+}
+
 .user-edit {
 	align-self: stretch;
 	display: flex;
@@ -95,8 +111,7 @@
 	gap: 4px;
 }
 
-.user-edit-note,
-.user-edit-hint {
+.user-edit-note {
 	color: var(--text-3);
 	font: var(--font-ui-tertiary);
 }

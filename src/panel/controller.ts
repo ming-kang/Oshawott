@@ -5,6 +5,7 @@ import type { AttachmentInput } from "../lib/attachments.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { ext } from "../platform/webext.ts";
 import type { TargetTab } from "./tab.ts";
+import { listedChats } from "./chat-groups.ts";
 import { ChatDrawer } from "./chats.tsx";
 import { ComposerState } from "./composer-state.ts";
 import { engineConnector, type PanelHost } from "./connection.ts";
@@ -19,7 +20,7 @@ import { PanelStore } from "./store.ts";
 import { TabTracker } from "./tab.ts";
 import { availableModel, supportedThinkingLevels, supportsVision } from "./models.ts";
 import { t } from "./i18n/index.ts";
-import { toast, toastError } from "./ui.ts";
+import { toastError } from "./ui.ts";
 
 const context = BACKGROUND_CONTEXT;
 type Origin = { id: number | undefined; revision: number; load: number };
@@ -94,7 +95,7 @@ export class PanelController {
 		});
 		await this.drafts.opened();
 		this.session.markLoaded();
-		const newest = [...this.store.chats.value].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+		const newest = listedChats(this.store.chats.value).sort((a, b) => b.updatedAt - a.updatedAt)[0];
 		await this.open(newest?.id, { keepOverlays: true });
 		if (!this.overlays.current.value) this.composer.focus();
 		return held;
@@ -180,16 +181,16 @@ export class PanelController {
 		await this.session.chat?.continueQueued(context);
 	}
 
-	/** Edits or resends the input at `entry` by branching the current chat; the original chat is left untouched. */
+	/** Edits or resends the input at `entry` as a new version of the current chat. */
 	async fork(entry: EntryId, text?: string): Promise<number | undefined> {
 		const workspace = this.session.workspace;
 		const parent = this.session.id;
 		if (!workspace || parent === undefined || this.store.forking.value || !this.store.ready.value || this.session.configuring) return undefined;
+		const load = this.drafts.generation;
 		this.store.forking.value = true;
 		try {
 			const id = await workspace.forkChat({ id: parent, entry, requestId: crypto.randomUUID(), ...(text === undefined ? {} : { text }) }, context);
-			this.selectChat(id);
-			toast(t("chat.branched"));
+			if (load === this.drafts.generation) this.selectChat(id);
 			return id;
 		} catch (error) {
 			toastError(error);
@@ -204,10 +205,16 @@ export class PanelController {
 		this.overlays.open({ id: "chats", kind: "drawer", anchor, component: ChatDrawer, props: { controller: this } });
 	}
 
+	selectVersion(id: number) {
+		void this.requireWorkspace().showVersion({ id }, context).catch(toastError);
+		return this.selectChat(id);
+	}
+
 	selectChat(id: number | undefined) {
 		this.overlays.close();
-		void this.open(id);
+		const opened = this.open(id).catch(toastError);
 		if (id === undefined) this.composer.focus();
+		return opened;
 	}
 
 	openFiles(anchor = this.filesButton.value) {
