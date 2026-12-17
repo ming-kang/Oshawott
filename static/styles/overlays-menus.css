@@ -88,6 +88,7 @@
 }
 
 .menu-group {
+	overflow-wrap: anywhere;
 	padding: var(--space-1) var(--space-2) var(--space-1);
 	color: var(--text-3);
 	font: var(--font-ui-secondary);
@@ -147,6 +148,15 @@
 	width: max-content;
 	min-inline-size: 128px;
 	max-width: calc(100vw - 24px);
+}
+
+#manage-providers {
+	flex: none;
+	margin: 0 6px 6px;
+}
+
+.thinking-menu .setting-hint {
+	max-width: 22ch;
 }
 
 .thinking-menu .menu-group {

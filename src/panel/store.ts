@@ -17,7 +17,7 @@ export type QueueItem = Extract<InboxItem, { mode: BusyMode }>;
 export class PanelStore {
 	readonly #session: ChatSession;
 	readonly #transcript = shallowRef<TranscriptView | null>(null);
-	readonly #defaultModel = shallowRef<WorkspaceRef["defaultModel"]["value"]>(null);
+	readonly defaultModel = shallowRef<WorkspaceRef["defaultModel"]["value"]>(null);
 	readonly #defaultThinking = shallowRef<WorkspaceRef["defaultThinkingLevel"]["value"]>("off");
 	readonly #agent: ComputedRef<AgentState | undefined>;
 	#history: ConversationTranscript | undefined;
@@ -29,6 +29,7 @@ export class PanelStore {
 	readonly chats = shallowRef<readonly ChatSummary[]>([]);
 	readonly providers = shallowRef<readonly ProviderSummary[]>([]);
 	readonly connected = computed(() => configuredProviders(this.providers.value));
+	readonly needsSetup = computed(() => this.loaded.value && !this.reconnecting.value && this.status.value === "new" && !this.connected.value.length);
 	readonly hasModels = computed(() => this.connected.value.some((provider) => provider.models.length > 0));
 	readonly logins = shallowRef<readonly LoginView[]>([]);
 	readonly id: ComputedRef<number | undefined>;
@@ -60,7 +61,7 @@ export class PanelStore {
 		this.model = computed((previous) => {
 			if (!this.loaded.value) return undefined;
 			const next = this.id.value === undefined
-				? shownModel(this.providers.value, this.#defaultModel.value ?? undefined)
+				? shownModel(this.providers.value, this.defaultModel.value ?? undefined)
 				: this.#agent.value?.model;
 			return sameModel(previous, next) ? previous : next;
 		});
@@ -90,7 +91,7 @@ export class PanelStore {
 
 	/** Whether the Workspace default already equals `configuration`. */
 	matchesDefault(configuration: ChatConfiguration) {
-		return sameModel(this.#defaultModel.value ?? undefined, configuration.model) && this.#defaultThinking.value === configuration.thinkingLevel;
+		return sameModel(this.defaultModel.value ?? undefined, configuration.model) && this.#defaultThinking.value === configuration.thinkingLevel;
 	}
 
 	async attachWorkspace(workspace: WorkspaceRef, chatsChanged: (previous: readonly ChatSummary[], next: readonly ChatSummary[]) => Promise<void>) {
@@ -106,7 +107,7 @@ export class PanelStore {
 		await Promise.all([
 			bind(workspace.providers, this.providers),
 			bind(workspace.logins, this.logins),
-			bind(workspace.defaultModel, this.#defaultModel),
+			bind(workspace.defaultModel, this.defaultModel),
 			bind(workspace.defaultThinkingLevel, this.#defaultThinking),
 			bind(workspace.busyMode, this.busyMode),
 			bind(workspace.instructions, this.instructions),

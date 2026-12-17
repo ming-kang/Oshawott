@@ -133,7 +133,9 @@ export class PanelController {
 		const raw = given ?? this.composer.text;
 		const text = raw.trim();
 		const files = this.composer.pending();
-		if ((!text && !files.length) || this.store.sending.value || !this.session.workspace || !this.store.ready.value) return;
+		if ((!text && !files.length) || this.store.sending.value || !this.session.workspace) return;
+		if (this.store.needsSetup.value) return this.openProviderEditor();
+		if (!this.store.ready.value) return;
 		const load = this.drafts.generation;
 		if (!this.#siteAccessGranted) {
 			void ext.permissions.request({ origins: ["<all_urls>"] }).then((granted) => {
@@ -238,12 +240,16 @@ export class PanelController {
 		this.overlays.open({ id: "provider", kind: "sheet", anchor, component: ProviderEditorSheet, props: { controller: this, provider } });
 	}
 
-	openModelMenu() {
+	openModelMenu(defaultAnchor?: HTMLElement) {
 		if (this.session.configuring) return;
-		const anchor = this.composer.modelButton.value;
+		const anchor = defaultAnchor ?? this.composer.modelButton.value;
 		if (this.overlays.current.value?.id === "model") return this.overlays.close();
-		if (!anchor || !this.session.workspace || !this.store.hasModels.value) return this.openSettings();
-		this.overlays.open({ id: "model", kind: "popover", anchor, component: ModelMenu, props: { controller: this } });
+		if (!anchor || !this.session.workspace) return;
+		if (!this.store.connected.value.length) return this.openProviderEditor();
+		this.overlays.open({
+			id: "model", kind: "popover", anchor, component: ModelMenu, stack: !!defaultAnchor,
+			props: { controller: this, forDefault: !!defaultAnchor },
+		});
 	}
 
 	openThinkingMenu() {

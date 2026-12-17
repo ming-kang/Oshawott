@@ -8,7 +8,7 @@ import { t } from "./i18n/index.ts";
 import { LoginCard } from "./login-card.tsx";
 import { DiscoveredModel, Field, ModelEditor } from "./provider-models.tsx";
 import { changedModels, editImpact, removalOptions } from "./provider-usage.tsx";
-import { baseUrlPlaceholder, connectionNote, defaultModel, modelCapabilitiesText, providerRank, validEndpointUrl } from "./provider-utils.ts";
+import { baseUrlPlaceholder, connectionNote, defaultModel, modelCapabilitiesText, providerNotice, providerRank, useFirstConnection, validEndpointUrl } from "./provider-utils.ts";
 import { toast, toastError, useAction } from "./ui.ts";
 
 type ProviderKind = "builtin" | "custom";
@@ -57,12 +57,15 @@ export const ProviderEditorSheet = defineComponent({
 			models: existing?.models.map((model) => ({ ...model, thinkingLevels: [...model.thinkingLevels] })) ?? [],
 		});
 		const draft = reactive(initial());
-		const baseline = JSON.stringify(draft);
+		let baseline = JSON.stringify(draft);
 		const dirty = () => !!key.value || JSON.stringify(draft) !== baseline;
 		const release = controller.overlays.protectSheet(dirty, () => saving.pending.value);
-		const finish = () => {
+		const connection = useFirstConnection(controller);
+		const finish = (saved?: string) => {
 			key.value = "";
-			if (release()) controller.openSettings();
+			baseline = JSON.stringify(draft);
+			if (saved && connection.first) connection.saved(saved);
+			else if (release()) controller.openSettings();
 		};
 		const usage = shallowRef<ProviderUsage | null>(); // undefined while loading, null on failure
 		const readUsage = async (provider: string, expected?: ProviderUsage) => {
@@ -87,6 +90,10 @@ export const ProviderEditorSheet = defineComponent({
 		};
 		const summary = (providerId = id) => controller.store.providers.value.find((provider) => provider.id === providerId);
 		const currentSummary = computed(() => kind.value === "builtin" ? summary(builtinId.value) : summary());
+		const signedIn = () => {
+			kindLocked.value = true;
+			if (!dirty()) connection.saved(builtinId.value);
+		};
 		const loginSession = computed(() => currentSummary.value && controller.store.logins.value.find((login) => login.provider === currentSummary.value!.id));
 		const offered = computed(() => {
 			const pinned = kindLocked.value || loginSession.value !== undefined;
@@ -187,7 +194,7 @@ export const ProviderEditorSheet = defineComponent({
 			const saved = () => {
 				kindLocked.value = true;
 				toast(t("settings.providerSaved"));
-				finish();
+				finish(profile.id);
 			};
 			const provider = summary();
 			const changes = provider && changedModels(provider, profile);
@@ -223,13 +230,16 @@ export const ProviderEditorSheet = defineComponent({
 			await saving.run(async () => {
 				await controller.requireWorkspace().setApiKey({ provider: provider.id, key: key.value.trim() }, context);
 				toast(t("settings.providerSaved"));
-				finish();
+				finish(provider.id);
 			});
 		};
 		const discover = async () => {
 			const provider = currentSummary.value;
 			if (!provider || busy.value || kind.value !== "builtin") return;
-			await refreshing.run(() => controller.requireWorkspace().refreshProvider({ provider: provider.id }, context));
+			await refreshing.run(async () => {
+				await controller.requireWorkspace().refreshProvider({ provider: provider.id }, context);
+				connection.refreshed(provider);
+			});
 		};
 		const remove = (event: MouseEvent) => {
 			const provider = currentSummary.value;
@@ -322,7 +332,7 @@ export const ProviderEditorSheet = defineComponent({
 							onCompositionstart={() => { composing.value = true; }}
 							onCompositionend={() => { composing.value = false; }}
 							onKeydown={(event) => { if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229 && !composing.value) { event.preventDefault(); void save(event); } }} /></Field>}
-						{kind.value === "builtin" && <LoginCard controller={controller} provider={currentSummary.value} onSignOut={remove} onSignedIn={() => { kindLocked.value = true; }} />}
+						{kind.value === "builtin" && <LoginCard controller={controller} provider={currentSummary.value} onSignOut={remove} onSignedIn={signedIn} />}
 					</div></section>
 					{kind.value === "builtin" && currentSummary.value?.configured && <section class="section" id="provider-discovery">
 						<div class="section-heading"><h3>{t("settings.discoveredModels")}</h3><button class="btn small" id="builtin-provider-refresh" type="button"
@@ -330,7 +340,7 @@ export const ProviderEditorSheet = defineComponent({
 							{refreshing.pending.value && <span class="spinner" />}{t(currentSummary.value.refreshing ? "settings.discovering" : "settings.getModels")}</button></div>
 						<div class="provider-models" id="provider-discovered-models">{currentSummary.value.models.length ? currentSummary.value.models.map((model) => <DiscoveredModel model={model} key={model.id} />) : <div class="list-empty">{t("settings.noDiscoveredModels")}</div>}</div>
 						{(currentSummary.value.refreshing || currentSummary.value.discoveryError) && <p class="provider-status" id="provider-discovery-status" role="status" data-error={String(!currentSummary.value.refreshing && Boolean(currentSummary.value.discoveryError))}>
-							{currentSummary.value.refreshing ? t("settings.discovering") : currentSummary.value.discoveryError}</p>}
+							{providerNotice(currentSummary.value)}</p>}
 					</section>}
 					{kind.value === "custom" && <section class="section" id="provider-custom-models">
 						<div class="section-heading"><h3>{t("settings.models")}</h3><div class="section-heading-actions">

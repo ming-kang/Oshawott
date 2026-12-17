@@ -68,7 +68,7 @@ export const Composer = defineComponent({
 			const modelLabel = loading ? t("connecting") : ref ? modelName(store.providers.value, ref)
 				: store.hasModels.value ? t("model.choose") : store.connected.value.length ? t("model.empty") : t("model.connect");
 			const thinkingLabel = t(`thinking.level.${store.thinking.value}`);
-			const sendTitle = stop.value ? t("composer.stop") : busy ? t("composer.sendBusy", deliveryLabel.value) : `${t("composer.send")} (Enter)`;
+			const sendTitle = store.needsSetup.value ? t("settings.addProvider") : stop.value ? t("composer.stop") : busy ? t("composer.sendBusy", deliveryLabel.value) : `${t("composer.send")} (Enter)`;
 			return (
 				<div class="composer" id="composer" data-drop-label={t("attachments.drop")} ref={root}
 					onDragover={(event) => {
@@ -122,7 +122,7 @@ export const Composer = defineComponent({
 							void composer.attachments.addFiles(files);
 						}} />
 					<div class="composer-bar">
-						<button class="model-btn" id="model" type="button" aria-haspopup="listbox" data-attention={String(!ready)}
+						<button class="model-btn" id="model" type="button" aria-haspopup={store.connected.value.length ? "listbox" : "dialog"} data-attention={String(!ready)}
 							disabled={loading || store.configuring.value} ref={composer.modelButton} onClick={() => controller.openModelMenu()}>
 							<Icon name={ready ? "spark" : "key"} size={14} /><span class="model-name">{modelLabel}</span><Icon name="chevron" size={12} />
 						</button>
@@ -136,8 +136,8 @@ export const Composer = defineComponent({
 						<button class="send-btn stop-btn" id="stop" type="button" title={t("composer.stop")} aria-label={t("composer.stop")} hidden={!busy || !hasContent}
 							ref={composer.stopButton} onClick={() => controller.requestStop(composer.stopButton.value!)}><Icon name="stop" size={16} /></button>
 						<button class="send-btn" id="send" type="button" data-mode={stop.value ? "stop" : "send"}
-							disabled={store.sending.value || (!stop.value && (!hasContent || !ready))} title={sendTitle}
-							aria-label={stop.value ? t("composer.stop") : busy ? deliveryLabel.value : t("composer.send")}
+							disabled={store.sending.value || (!stop.value && (!hasContent || (!ready && !store.needsSetup.value)))} title={sendTitle}
+							aria-label={store.needsSetup.value ? sendTitle : stop.value ? t("composer.stop") : busy ? deliveryLabel.value : t("composer.send")}
 							ref={composer.sendButton} onClick={() => stop.value ? controller.requestStop(composer.sendButton.value!) : void controller.send()}>
 							<Icon name={stop.value ? "stop" : "send"} size={16} />
 						</button>

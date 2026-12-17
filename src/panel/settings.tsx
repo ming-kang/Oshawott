@@ -1,10 +1,12 @@
 import { computed, defineComponent, shallowRef, watch, type PropType } from "vue";
-import { type BusyMode, type Preference } from "../contracts/chat.ts";
+import { type BusyMode, type Preference, type ProviderSummary } from "../contracts/chat.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { ext } from "../platform/webext.ts";
 import { Icon, Logo, Segmented } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { saveLanguage, savedLanguagePreference, t, type LanguagePreference } from "./i18n/index.ts";
+import { availableModel, modelName } from "./models.ts";
+import { providerNotice, useFirstConnection } from "./provider-utils.ts";
 import { toast, useAction } from "./ui.ts";
 
 type Theme = "system" | "light" | "dark";
@@ -26,6 +28,41 @@ export const SettingsSheet = defineComponent({
 	setup(props) {
 		const { controller } = props;
 		const theme = shallowRef<Theme>(savedTheme());
+		const refresh = useAction();
+		const connection = useFirstConnection(controller);
+		const defaultLabel = computed(() => {
+			const model = controller.store.defaultModel.value;
+			if (!model) return t("settings.defaultUnset");
+			const providers = controller.store.providers.value;
+			const provider = providers.find((item) => item.id === model.provider);
+			const label = `${provider?.name ?? model.provider} / ${modelName(providers, model)}`;
+			return availableModel(providers, model) ? label : t("settings.defaultUnavailable", label);
+		});
+		const providerRow = (provider: ProviderSummary) => {
+			const status = provider.configured ? t("settings.configured") : t("settings.notConfigured");
+			const count = t("settings.modelCount", provider.models.length);
+			const notice = providerNotice(provider);
+			const edit = () => controller.openProviderEditor(provider.id);
+			const retry = () => refresh.run(async () => {
+				await controller.requireWorkspace().refreshProvider({ provider: provider.id }, context);
+				connection.refreshed(provider);
+			});
+			return (
+				<div class="provider" data-provider={provider.id} key={provider.id}>
+					<button class="provider-head" type="button" aria-haspopup="dialog" aria-label={`${provider.name}: ${status}, ${count}`} onClick={edit}>
+						<span class="provider-name">{provider.name}<small class="setting-hint">{count}</small></span>
+						{!provider.configured ? <span class="pill">{status}</span> : !notice && <span class="status-dot" data-on="true" aria-hidden="true" />}
+						<Icon name="chevron" size={14} />
+					</button>
+					{notice && <div class="provider-notice">
+						<span role="status" class="provider-status" data-error={String(!provider.refreshing && !!provider.discoveryError)}>{notice}</span>
+						{!provider.refreshing && (provider.kind === "builtin" ? (
+							<button type="button" class="btn small" disabled={refresh.pending.value} onClick={retry}>{t("failure.retry")}</button>
+						) : <button type="button" class="btn small" onClick={edit}>{t("settings.editProvider")}</button>)}
+					</div>}
+				</div>
+			);
+		};
 		const { pending: deliveryPending, run: runDelivery } = useAction();
 		const { pending: preferencePending, run: runPreference } = useAction();
 		const { pending: instructionsPending, run: runInstructions } = useAction();
@@ -94,34 +131,35 @@ export const SettingsSheet = defineComponent({
 					</div>
 					<div class="sheet-body">
 						<section class="section">
+							<h3 id="default-model-label">{t("settings.defaultModel")}</h3>
+							<div class="card"><button class="provider-head" type="button" id="default-model"
+								aria-labelledby="default-model-label default-model-value" disabled={!controller.workspace || controller.store.configuring.value}
+								aria-haspopup={controller.store.connected.value.length ? "listbox" : "dialog"}
+								onClick={(event) => controller.openModelMenu(event.currentTarget as HTMLElement)}>
+								<span id="default-model-value">{defaultLabel.value}</span><Icon name="chevron" size={14} />
+							</button></div>
+						</section>
+						<section class="section">
 							<div class="section-heading"><h3>{t("settings.providers")}</h3>
 								<button class="btn small" id="add-provider" type="button" onClick={() => controller.openProviderEditor()}><Icon name="plus" size={14} />{t("settings.addProvider")}</button></div>
 							<div class="card providers" id="providers">
-								{providers.length ? providers.map((provider) => {
-									const status = provider.configured ? t("settings.configured") : t("settings.notConfigured");
-									return (
-										<div class="provider" data-provider={provider.id} key={provider.id}>
-											<button class="provider-head" type="button" aria-haspopup="dialog" aria-label={`${provider.name}: ${status}`}
-												onClick={() => controller.openProviderEditor(provider.id)}>
-												<span class="provider-name">{provider.name}</span>
-												{provider.configured ? <span class="status-dot" data-on="true" aria-hidden="true" /> : <span class="pill">{status}</span>}
-												<Icon name="chevron" size={14} />
-											</button>
-										</div>
-									);
-								}) : <div class="list-empty" id="providers-empty">{t("settings.noProviders")}</div>}
+								{providers.length ? providers.map(providerRow) : <div class="list-empty" id="providers-empty">{t("settings.noProviders")}</div>}
 							</div>
 						</section>
-						<section class="section"><h3>{t("settings.safety")}</h3><div class="card">{preference("confirmActions", t("settings.confirmActions"))}
+						<section class="section"><h3>{t("settings.safety")}</h3><div class="card">{preference("confirmActions", t("settings.confirmActions"), t("settings.confirmActionsHint"))}
 							{/* Native input is Chromium's debugger, which Firefox does not give extensions. */}
 							{ext.debugger ? preference("nativeInput", t("settings.nativeInput"), t("settings.nativeInputHint")) : null}</div></section>
 						<section class="section"><h3>{t("settings.conversation")}</h3><div class="card">
-							{preference("autoTitle", t("settings.autoTitle"))}{preference("autoCompaction", t("settings.autoCompaction"))}{preference("autoRetry", t("settings.autoRetry"))}
+							{preference("autoTitle", t("settings.autoTitle"))}
+							{preference("autoCompaction", t("settings.autoCompaction"), t("settings.autoCompactionHint"))}
+							{preference("autoRetry", t("settings.autoRetry"), t("settings.autoRetryHint"))}
 						</div></section>
 						<section class="section"><h3>{t("settings.messaging")}</h3>
 							<Segmented id="settings-delivery" label={t("settings.messaging")} selected={controller.store.busyMode.value}
 								disabled={deliveryPending.value} options={[{ value: "steer", label: t("queue.steer") }, { value: "followUp", label: t("queue.followUp") }]}
-								onChoose={(mode) => void chooseDelivery(mode)} /></section>
+								onChoose={(mode) => void chooseDelivery(mode)} />
+							<small class="setting-hint">{t("settings.messagingHint")}</small>
+						</section>
 						<section class="section"><h3>{t("settings.appearance")}</h3>
 							<Segmented label={t("settings.appearance")} selected={theme.value} options={(["system", "light", "dark"] as const).map((value) => ({ value, label: t(`settings.theme.${value}`) }))}
 								onChoose={(value) => { applyTheme(value); theme.value = value; }} /></section>

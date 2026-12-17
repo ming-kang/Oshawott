@@ -4,7 +4,11 @@ import { type ConversationView, type EntryId, type EntryRecord, type LiveState, 
 import { StopConfirmMenu } from "../menus.tsx";
 import { Overlays } from "../overlay.ts";
 import { OverlayHost } from "../overlay-host.tsx";
-import type { PanelController } from "../controller.ts";
+import type { ProviderSummary } from "../../contracts/chat.ts";
+import { PanelController } from "../controller.ts";
+import { createPanelHost } from "../connection.ts";
+import type { WorkspaceRef } from "../session.ts";
+import { Composer } from "../composer.tsx";
 import { t } from "../i18n/index.ts";
 import { h } from "../ui.ts";
 import { openedText, until } from "./dom.ts";
@@ -12,6 +16,55 @@ import { QueueFixture, TranscriptFixture } from "./fixtures.tsx";
 
 type Step = (name: string, ok: boolean, detail?: string) => void;
 const actions = { suggest: () => {}, openSettings: () => {}, chooseModel: () => {}, readFile: async () => new Uint8Array(), retry: async () => undefined };
+
+// The dev workspace always has Demo. Mount an empty panel and deliver its first catalog after the save.
+export async function testFirstConnection(fixture: HTMLElement, step: Step, demo: ProviderSummary) {
+	const controller = new PanelController(createPanelHost());
+	const { store, session, composer, overlays } = controller;
+	const provider = { ...demo, configured: false, auth: null, apiKey: true, models: [] };
+	store.providers.value = [provider];
+	let saved = false;
+	const workspace: Partial<WorkspaceRef> = {
+		setApiKey: async () => { saved = true; return null; },
+		refreshProvider: async () => { store.providers.value = [demo]; return null; },
+	};
+	session.attachWorkspace(workspace as WorkspaceRef);
+	session.markLoaded();
+	const host = h("div");
+	fixture.append(host);
+	const app = createApp({ render: () => <><button ref={controller.settingsButton} /><Composer controller={controller} /><OverlayHost overlays={overlays} /></> });
+	app.mount(host);
+	try {
+		composer.editText("First draft");
+		await composer.attachments.addFiles([new File(["draft"], "draft.txt", { type: "text/plain" })]);
+		await nextTick();
+		composer.sendButton.value!.click();
+		(await until(() => host.querySelector<HTMLButtonElement>('[data-provider="demo"]'))).click();
+		const key = await until(() => host.querySelector<HTMLInputElement>("#provider-key"));
+		key.value = "test";
+		key.dispatchEvent(new Event("input"));
+		host.querySelector<HTMLButtonElement>("#provider-save")!.click();
+		await until(() => saved);
+		store.providers.value = [demo];
+		await until(() => !overlays.current.value && document.activeElement === composer.prompt.value);
+		step("first send connects a provider and returns to the intact unsent draft", !overlays.current.value && composer.prompt.value?.value === "First draft"
+			&& host.querySelector(".attachment-name")?.textContent === "draft.txt" && !composer.sendButton.value!.disabled);
+		store.providers.value = [{ ...demo, models: [], discoveryError: "Discovery failed" }];
+		await nextTick();
+		composer.modelButton.value!.click();
+		await nextTick();
+		step("a configured provider without models explains the failure and keeps sending blocked", composer.sendButton.value!.disabled
+			&& !!host.querySelector("#model-menu")?.textContent.includes("Discovery failed") && !!host.querySelector("#manage-providers"));
+		host.querySelector<HTMLButtonElement>("#manage-providers")!.click();
+		const retry = await until(() => host.querySelector<HTMLButtonElement>(".provider-notice button"));
+		retry.click();
+		await until(() => !overlays.current.value && document.activeElement === composer.prompt.value);
+		step("retrying discovery returns to the draft once models are available", !overlays.current.value && !composer.sendButton.value!.disabled);
+	} finally {
+		app.unmount();
+		host.remove();
+	}
+}
 
 export async function testVueComponents(fixture: HTMLElement, step: Step, escape: () => void) {
 	const overlays = new Overlays();

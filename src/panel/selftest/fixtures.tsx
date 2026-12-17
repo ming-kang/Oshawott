@@ -31,7 +31,7 @@ export class TranscriptFixture {
 
 	constructor(actions: TranscriptFixtureActions) {
 		const store = {
-			transcript: this.#transcript, status: this.#status, loaded: this.#loaded, ready: this.#ready,
+			transcript: this.#transcript, status: this.#status, loaded: this.#loaded, ready: this.#ready, needsSetup: shallowRef(true),
 			live: this.#live, busy: this.#busy, forking: shallowRef(false), chats: shallowRef([]), id: shallowRef(),
 			loadEarlier: async () => undefined, fillGap: async () => undefined,
 		} satisfies StoreFake;

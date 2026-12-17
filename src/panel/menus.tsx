@@ -4,28 +4,33 @@ import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { t } from "./i18n/index.ts";
 import { compactTokens, sameModel } from "./models.ts";
 import type { PanelController } from "./controller.ts";
+import { providerNotice } from "./provider-utils.ts";
 import { Icon } from "./components.tsx";
 import { toast, toastError } from "./ui.ts";
 
 const context = BACKGROUND_CONTEXT;
 
 export const ModelMenu = defineComponent({
-	props: { controller: { type: Object as PropType<PanelController>, required: true } },
+	props: { controller: { type: Object as PropType<PanelController>, required: true }, forDefault: Boolean },
 	setup(props) {
+		const { controller } = props;
+		const selected = computed(() => props.forDefault ? controller.store.defaultModel.value ?? undefined : controller.store.model.value);
+		const manage = shallowRef<HTMLButtonElement>();
 		const query = ref("");
 		const search = shallowRef<HTMLInputElement>();
 		const list = shallowRef<HTMLElement>();
 		const active = ref(0);
 		const groups = computed(() => {
 			let index = 0;
-			return props.controller.store.connected.value
+			const term = query.value.trim().toLowerCase();
+			return controller.store.connected.value
 				.map((provider) => ({
 					provider,
 					models: provider.models
-						.filter((model) => !query.value.trim() || `${model.name} ${model.id}`.toLowerCase().includes(query.value.trim().toLowerCase()))
+						.filter((model) => !term || `${provider.name} ${model.name} ${model.id}`.toLowerCase().includes(term))
 						.map((model) => ({ model, index: index++ })),
 				}))
-				.filter((group) => group.models.length);
+				.filter(({ provider, models }) => models.length || (!provider.models.length && provider.name.toLowerCase().includes(term)));
 		});
 		const options = computed(() => groups.value.flatMap((group) => group.models.map(({ model, index }) => ({
 			index, ref: { provider: group.provider.id, modelId: model.id },
@@ -36,14 +41,15 @@ export const ModelMenu = defineComponent({
 			void nextTick(() => list.value?.querySelector(`#model-option-${active.value}`)?.scrollIntoView({ block: "nearest" }));
 		};
 		watch(options, (items) => {
-			const selected = props.controller.store.model.value;
-			const index = items.findIndex((item) => sameModel(selected, item.ref));
+			const index = items.findIndex((item) => sameModel(selected.value, item.ref));
 			activate(index >= 0 ? index : 0);
 		}, { immediate: true });
 		onMounted(() => search.value?.focus());
 		const pick = async (model: ModelRef) => {
-			await props.controller.session.configure({ model, thinkingLevel: props.controller.store.thinkingFor(model) });
-			props.controller.overlays.closeIf("model");
+			const menu = controller.overlays.current.value;
+			if (props.forDefault) await controller.requireWorkspace().setDefaultConfiguration({ model }, context);
+			else await controller.session.configure({ model, thinkingLevel: controller.store.thinkingFor(model) });
+			if (menu === controller.overlays.current.value) controller.overlays.closeIf("model");
 		};
 		return () => (
 			<div class="popover" id="model-menu">
@@ -53,7 +59,10 @@ export const ModelMenu = defineComponent({
 					value={query.value} ref={search}
 					onInput={(event) => { query.value = (event.target as HTMLInputElement).value; }}
 					onKeydown={(event) => {
-						if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+						if (event.key === "Tab" && !event.shiftKey && manage.value) {
+							event.preventDefault();
+							manage.value.focus();
+						} else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 							event.preventDefault();
 							activate(active.value + (event.key === "ArrowDown" ? 1 : -1));
 						} else if (event.key === "Home" || event.key === "End") {
@@ -68,10 +77,12 @@ export const ModelMenu = defineComponent({
 				<div class="menu-list" id="model-options" role="listbox" aria-label={t("model.choose")} ref={list}>
 					{groups.value.length ? groups.value.map(({ provider, models }) => (
 						<>
-							<div class="menu-group">{provider.name}</div>
+							<div class="menu-group">{provider.name}
+								{!models.length && <small class="setting-hint">{providerNotice(provider)}</small>}
+							</div>
 							{models.map(({ model, index }) => {
 								const ref = { provider: provider.id, modelId: model.id };
-								const chosen = sameModel(props.controller.store.model.value, ref);
+								const chosen = sameModel(selected.value, ref);
 								return (
 									<button class={{ "menu-item": true, active: active.value === index }} id={`model-option-${index}`} type="button" role="option"
 										tabindex={-1} aria-selected={chosen} data-provider={provider.id} data-model={model.id}
@@ -86,6 +97,10 @@ export const ModelMenu = defineComponent({
 						</>
 					)) : <div class="list-empty" role="status">{t("model.none")}</div>}
 				</div>
+				{!props.forDefault && <button type="button" class="btn ghost" id="manage-providers" ref={manage}
+					onKeydown={(event) => {
+						if (event.key === "Tab" && event.shiftKey) { event.preventDefault(); search.value?.focus(); }
+					}} onClick={() => controller.openSettings()}>{t("model.manage")}</button>}
 			</div>
 		);
 	},
@@ -109,7 +124,7 @@ export const ThinkingMenu = defineComponent({
 		};
 		return () => (
 			<div class="popover thinking-menu" id="thinking-menu">
-				<div class="menu-group" id="thinking-menu-title">{t("thinking.menuTitle")}</div>
+				<div class="menu-group" id="thinking-menu-title">{t("thinking.menuTitle")}<small class="setting-hint">{t("thinking.hint")}</small></div>
 				<div class="menu-list" role="listbox" aria-labelledby="thinking-menu-title" ref={list}>
 					{props.levels.map((level) => (
 						<button class="menu-item" type="button" role="option" aria-selected={level === props.controller.store.thinking.value}

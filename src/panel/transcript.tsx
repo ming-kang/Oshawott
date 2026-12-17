@@ -394,8 +394,17 @@ const EmptyState = defineComponent({
 			<div class="empty"><div class="empty-logo"><Mascot /></div><h1>{t("empty.title")}</h1>
 				{props.controller.store.ready.value ? <div class="suggestions">{suggestions.map(([name, text]) => (
 					<button class="suggestion" type="button" onClick={() => void props.controller.send(text)}><span class="suggestion-icon"><Icon name={name} size={16} /></span><span>{text}</span></button>
-				))}</div> : props.controller.store.status.value === "open" ? null : <div class="setup"><div class="setup-icon"><Icon name="key" size={18} /></div><strong>{t("empty.setupTitle")}</strong>
-					<button class="btn primary" type="button" onClick={() => props.controller.openSettings()}>{t("empty.setupAction")}</button></div>}
+				))}</div> : props.controller.store.status.value !== "new" ? null : (
+					<div class="setup"><div class="setup-icon"><Icon name="key" size={18} /></div>
+						{props.controller.store.needsSetup.value ? <>
+							<strong>{t("empty.setupTitle")}</strong>
+							<button class="btn primary" type="button" onClick={() => props.controller.openProviderEditor()}>{t("settings.addProvider")}</button>
+						</> : <>
+							<strong>{t("model.empty")}</strong>
+							<button class="btn primary" type="button" onClick={() => props.controller.openSettings()}>{t("model.manage")}</button>
+						</>}
+					</div>
+				)}
 			</div>
 		);
 	},

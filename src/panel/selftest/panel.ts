@@ -4,7 +4,7 @@ import { t } from "../i18n/index.ts";
 import { click, input as setInput, until } from "./dom.ts";
 import { testAccountLogin } from "./login.ts";
 import { pickBuiltin, testModelManagement } from "./models.ts";
-import { testVueComponents } from "./vue.tsx";
+import { testFirstConnection, testVueComponents } from "./vue.tsx";
 import { h } from "../ui.ts";
 
 type Step = { name: string; ok: boolean; detail?: string };
@@ -78,8 +78,10 @@ export async function testPanel(source: Source, origin?: string) {
 	input.value = "panel-smoke-key";
 	input.dispatchEvent(new Event("input", { bubbles: true }));
 	click("#provider-save");
-	await until(() => source.providers.value.find((provider) => provider.id === "anthropic")?.configured === true
-		&& Boolean(document.querySelector('.provider[data-provider="anthropic"] [data-on]')));
+	await until(() => {
+		const provider = source.providers.value.find((item) => item.id === "anthropic");
+		return provider?.configured && document.querySelector('.provider[data-provider="anthropic"] .provider-name')?.textContent.includes(t("settings.modelCount", provider.models.length));
+	});
 	step("saving a built-in provider adds a configured text row", !document.querySelector('.provider[data-provider="anthropic"] .provider-mark'));
 	click('.provider[data-provider="anthropic"] .provider-head');
 	await until(() => document.querySelector("#provider-delete"));
@@ -403,6 +405,7 @@ export async function testPanel(source: Source, origin?: string) {
 	document.body.append(fixture);
 	try {
 		await testVueComponents(fixture, step, escape);
+		await testFirstConnection(fixture, step, source.providers.value.find((item) => item.id === "demo")!);
 	} finally {
 		fixture.remove();
 	}

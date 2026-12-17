@@ -124,6 +124,21 @@ export async function testModelManagement(source: Source, origin: string): Promi
 		}, 30_000);
 		step("custom OpenAI-compatible chat receives the selected thinking level", answer?.includes("model=local-reasoning") === true, answer?.slice(-160));
 
+		phase = "changing the default independently of the open chat";
+		const chatLabel = control("#model .model-name")?.textContent;
+		click("#model");
+		(await until(() => control("#manage-providers"))).click();
+		(await until(() => control("#default-model"))).click();
+		(await until(() => control('#model-menu [data-provider="demo"]'))).click();
+		await until(() => source.defaultModel.value?.provider === "demo" && control("#default-model")?.textContent.includes("Demo"));
+		step("the settings picker only changes the default, not the chat or its effort", control("#model .model-name")?.textContent === chatLabel
+			&& control("#thinking")?.dataset.level === "high" && !control("#model-menu"));
+		click("#default-model");
+		(await until(() => control('#model-menu [data-model="local-reasoning"]'))).click();
+		await until(() => source.defaultModel.value?.provider === customId && !control("#model-menu"));
+		click("#settings-back");
+		await until(() => !control("#settings"));
+
 		phase = "reviewing a draft removal of a model in use across versions";
 		click('.msg.user [data-action="edit"]');
 		await until(() => control(".user-edit-text"));
@@ -151,6 +166,11 @@ export async function testModelManagement(source: Source, origin: string): Promi
 			&& !replacement.querySelector(`[data-provider="${customId}"]`) && !!control(".confirm-dialog")?.textContent.includes(t("settings.keepHistory")));
 		click(".confirm-action");
 		await until(() => !source.providers.value.some((provider) => provider.id === customId) && control("#settings-back"));
+		await until(() => source.defaultModel.value === null && control("#default-model-value")?.textContent === t("settings.defaultUnset"));
+		click("#default-model");
+		await until(() => control("#model-menu [role=option]"));
+		step("a cleared default does not mark the available fallback as selected", !control('#model-menu [aria-selected="true"]'));
+		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 		click("#settings-back");
 		await until(() => source.defaultModel.value === null && control("#model-warning .model-recovery button"));
 		step("a disconnected chat names its unavailable model and blocks sending", Boolean(control("#model-warning")?.textContent?.includes("local-reasoning"))
