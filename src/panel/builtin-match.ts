@@ -15,7 +15,7 @@ type BuiltinFieldKey = "name" | "contextWindow" | "maxTokens" | "vision" | "thin
 export interface BuiltinFieldChange {
 	readonly field: BuiltinFieldKey;
 	readonly same: boolean;
-	readonly checked: boolean;
+	checked: boolean;
 	readonly currentText: string;
 	readonly referenceText: string;
 	apply(target: ModelConfig): void;

@@ -146,7 +146,8 @@ export const OverlayHost = defineComponent<{ overlays: Overlays }>((props) => {
 			observer.observe(active.anchor);
 			if (active.boundary) observer.observe(active.boundary);
 		} else if (root && !active.resumed) {
-			const target = focusable(root)[0] ?? root;
+			const items = focusable(root);
+			const target = items.find((item) => item.autofocus) ?? items[0] ?? root;
 			target.focus({ preventScroll: true });
 		}
 	}, { flush: "post" });

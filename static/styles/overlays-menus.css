@@ -155,10 +155,6 @@
 	margin: 0 6px 6px;
 }
 
-.thinking-menu .setting-hint {
-	max-width: 22ch;
-}
-
 .thinking-menu .menu-group {
 	padding: var(--space-2) var(--space-3) 0;
 }

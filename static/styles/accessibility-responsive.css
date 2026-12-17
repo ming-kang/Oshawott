@@ -76,12 +76,9 @@
 		padding: 4px 8px 10px;
 	}
 
-	/* Generic only: composer.css caps both real model buttons (#model,
-	   .model-btn.thinking-btn) with higher specificity, so this tightening never
-	   reached them. Layer order alone would reverse that, so keep the rule
-	   subordinate to the component caps with :where(). */
-	:where(.model-btn) {
-		max-width: calc(100% - 84px);
+	.thinking-btn[data-level="off"] .model-name,
+	.thinking-btn .icon:last-child {
+		display: none;
 	}
 
 	.sheet-body {
@@ -89,29 +86,12 @@
 		padding-left: 12px;
 	}
 
-	.provider-editor-form {
-		padding: 12px;
+	.setting-row .segmented {
+		flex: 1 1 100%;
 	}
 
-	.file-row {
-		gap: 8px;
-		padding: 12px 10px;
-	}
-}
-
-@media (max-height: 640px) {
-	.empty {
-		justify-content: flex-start;
-		padding-top: 30px;
-	}
-
-	.empty-logo {
-		margin-bottom: 4px;
-	}
-
-	.suggestions,
-	.setup {
-		margin-top: 14px;
+	div.setting-row {
+		padding-block: var(--space-2);
 	}
 }
 
@@ -154,16 +134,13 @@
 	}
 
 	.icon-btn[aria-expanded="true"],
+	.suggestion:hover,
 	.menu-item.active,
 	.menu-item:hover,
 	.segmented button[aria-checked="true"],
 	.chat-item[data-current="true"] {
 		outline: var(--border-width) solid CanvasText;
 		outline-offset: calc(-1 * var(--border-width));
-	}
-
-	.suggestion:hover {
-		border-color: CanvasText;
 	}
 }
 

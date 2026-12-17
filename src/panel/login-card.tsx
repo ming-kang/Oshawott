@@ -71,19 +71,18 @@ export const LoginCard = defineComponent({
 			const current = session.value;
 			return (
 				<div class="login-card" id="provider-login">
-					{current?.status === "pending" ? <><span class="login-title">{t("login.title")}</span>{pending(current)}</> : (
+					{current?.status === "pending" ? pending(current) : (
 						<>
 							{current?.status === "failed" && <p class="login-error" id="login-error" role="alert">{current.error === "http" ? t("login.error.http", current.httpStatus ?? "") : t(`login.error.${current.error ?? "unknown"}`)}</p>}
 							{provider.auth === "oauth" ? (
-								<>
-									<div class="login-row"><span class="login-title">{t("login.title")}</span><span class="pill" data-on="true">{t("login.signedIn")}</span></div>
+								<div class="login-row">
+									<span class="pill" data-on="true">{t("login.signedIn")}</span>
 									<button class="btn" id="login-out" type="button" disabled={busy.value} aria-haspopup="dialog" onClick={props.onSignOut}>{t("login.signOut")}</button>
-								</>
+								</div>
 							) : (
-								<>
-									<span class="login-title">{t("login.title")}</span>
-									<button class="btn" id="login-start" type="button" disabled={busy.value} onClick={() => start(provider)}><Icon name="key" size={14} />{provider.oauth.label}</button>
-								</>
+								<button class="btn" id="login-start" type="button" disabled={busy.value} onClick={() => start(provider)}>
+									<Icon name="key" size={14} />{t("login.start", provider.oauth.label.replace(/^Sign in with /, ""))}
+								</button>
 							)}
 						</>
 					)}

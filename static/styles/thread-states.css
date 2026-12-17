@@ -254,11 +254,11 @@
 	bottom: var(--space-2);
 	left: 50%;
 	z-index: 3;
-	display: flex;
-	align-items: center;
-	gap: var(--space-1);
-	height: 30px;
-	padding: 0 var(--space-3);
+	display: grid;
+	place-items: center;
+	width: 32px;
+	height: 32px;
+	padding: 0;
 	border: var(--border-width) solid var(--line);
 	border-radius: var(--radius-pill);
 	background: var(--surface);
@@ -271,6 +271,7 @@
 
 @media (hover: hover) {
 	.jump:hover {
+		background: var(--fill-ghost-hover);
 		color: var(--text);
 	}
 }
@@ -281,95 +282,39 @@
 	flex-direction: column;
 	align-items: center;
 	justify-content: center;
-	gap: var(--space-2);
-	min-height: 100%;
-	padding: var(--space-6) var(--space-1) var(--space-3);
-	text-align: center;
-}
-
-.empty-logo {
-	display: grid;
-	place-items: center;
-	margin-bottom: var(--space-2);
-}
-
-.empty-logo .mascot {
-	width: 56px;
-	height: 56px;
-}
-
-.empty h1 {
-	max-width: 280px;
-	margin: 0;
-	font-size: var(--text-title);
-	font-weight: var(--weight-emphasis);
-	line-height: var(--leading-tight);
-	letter-spacing: -0.015em;
-	text-wrap: balance;
+	gap: var(--space-5);
+	padding: var(--space-4) 0;
 }
 
 .suggestions {
 	display: grid;
-	gap: var(--space-2);
-	width: 100%;
-	max-width: 340px;
-	margin-top: var(--space-4);
+	gap: var(--space-1);
+	max-width: 100%;
 }
 
 .suggestion {
 	display: flex;
 	align-items: center;
-	gap: var(--space-2);
+	gap: var(--space-3);
+	min-height: 40px;
 	padding: var(--space-2) var(--space-3);
-	border: var(--border-width) solid var(--line);
+	border: 0;
 	border-radius: var(--radius-m);
-	background: var(--surface);
-	color: var(--text);
-	font: var(--font-ui);
+	background: var(--fill-ghost);
 	text-align: left;
 	transition: var(--transition-press);
 }
 
+.suggestion .icon {
+	color: var(--text-2);
+}
+
 @media (hover: hover) {
 	.suggestion:hover {
-		border-color: var(--line-strong);
 		background: var(--fill-ghost-hover);
 	}
 }
 
 .suggestion:active {
 	background: var(--fill-ghost-active);
-}
-
-.suggestion-icon {
-	display: grid;
-	place-items: center;
-	flex: none;
-	width: 16px;
-	height: 16px;
-	color: var(--text-3);
-}
-
-.setup {
-	display: flex;
-	flex-direction: column;
-	align-items: center;
-	gap: var(--space-2);
-	width: 100%;
-	max-width: 280px;
-	margin-top: var(--space-4);
-	padding: var(--space-4);
-	border: var(--border-width) solid var(--line);
-	border-radius: var(--radius-m);
-	background: var(--surface);
-}
-
-.setup-icon {
-	display: grid;
-	place-items: center;
-	width: 34px;
-	height: 34px;
-	border-radius: var(--radius-s);
-	background: var(--surface-2);
-	color: var(--text-2);
 }

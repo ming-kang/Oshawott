@@ -146,7 +146,7 @@ export const PanelApp = defineComponent({
 					}}>
 						<Transcript controller={controller} key={store.conversationKey.value} />
 					</div>
-					<button class="jump" type="button" hidden={!jump.value} onClick={() => toBottom(true)}><Icon name="down" size={14} />{t("jump")}</button>
+					<button class="jump" type="button" hidden={!jump.value} title={t("jump")} aria-label={t("jump")} onClick={() => toBottom(true)}><Icon name="down" size={16} /></button>
 				</main>
 				<footer class="composer-wrap" ref={dock}>
 					<ApprovalBar controller={controller} /><MessageQueue controller={controller} /><Composer controller={controller} />

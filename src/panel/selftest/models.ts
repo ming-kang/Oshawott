@@ -1,3 +1,4 @@
+import { nextTick } from "vue";
 import type { ThinkingLevel, Workspace } from "../../contracts/chat.ts";
 import { BACKGROUND_CONTEXT, type Reference } from "../../lib/chord.ts";
 import { t } from "../i18n/index.ts";
@@ -82,6 +83,9 @@ export async function testModelManagement(source: Source, origin: string): Promi
 		step("Use built-in data previews diffs and applies capabilities without changing model ID",
 			Boolean(ctxDiff) && newIdInput.value === "custom-sonnet" && appliedVision && appliedCtx >= 200_000,
 			`id=${newIdInput.value} ctx=${appliedCtx} vision=${appliedVision}`);
+		newModelEditor.querySelector<HTMLButtonElement>(".model-use-builtin")!.click();
+		await nextTick();
+		step("built-in data can reopen in one click after applying a preset", document.activeElement === newModelEditor.querySelector(".builtin-search"));
 		newModelEditor.querySelector<HTMLButtonElement>(".btn.danger")?.click();
 
 		input("#provider-name", "Local edited draft");

@@ -36,18 +36,21 @@ export async function testPanel(source: Source, origin?: string) {
 		return (provider?.kind === "custom" || provider?.configured === true) && !row.querySelector(".provider-mark");
 	}), savedRows.map((row) => row.dataset.provider).join(", "));
 	click("#add-provider");
-	await until(() => document.querySelector("#builtin-provider-search"));
+	await until(() => document.activeElement?.id === "builtin-provider-search");
 	const options = () => [...document.querySelectorAll<HTMLElement>("#builtin-provider-list [data-provider]")].map((option) => option.dataset.provider);
 	const providerSearch = document.querySelector<HTMLInputElement>("#builtin-provider-search")!;
 	step("a built-in provider must be chosen before its key field or Save appear", options().length > 1
 		&& !document.querySelector("#provider-key") && !document.querySelector("#provider-save"));
+	providerSearch.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }));
 	providerSearch.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
 	await until(() => document.querySelector<HTMLElement>("#builtin-provider-list .provider-option.active")?.dataset.provider === options().at(-1));
-	const endProvider = document.querySelector<HTMLElement>("#builtin-provider-list .provider-option.active")?.dataset.provider;
+	const endProvider = document.querySelector<HTMLElement>("#builtin-provider-list .provider-option.active")!;
+	const endVisible = endProvider.getBoundingClientRect().bottom <= endProvider.parentElement!.getBoundingClientRect().bottom + 1;
 	providerSearch.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
 	await until(() => document.querySelector<HTMLElement>("#builtin-provider-list .provider-option.active")?.dataset.provider === options()[0]);
 	const homeProvider = document.querySelector<HTMLElement>("#builtin-provider-list .provider-option.active")?.dataset.provider;
-	step("the provider combobox supports Home and End through the shared navigation", endProvider === options().at(-1) && homeProvider === options()[0]);
+	step("provider search keeps focus through IME Enter and scrolls to End and Home",
+		document.activeElement === providerSearch && endVisible && endProvider.dataset.provider === options().at(-1) && homeProvider === options()[0]);
 	providerSearch.value = "groq";
 	providerSearch.dispatchEvent(new Event("input", { bubbles: true }));
 	await until(() => options().length === 1 && options()[0] === "groq");
@@ -80,7 +83,7 @@ export async function testPanel(source: Source, origin?: string) {
 	click("#provider-save");
 	await until(() => {
 		const provider = source.providers.value.find((item) => item.id === "anthropic");
-		return provider?.configured && document.querySelector('.provider[data-provider="anthropic"] .provider-name')?.textContent.includes(t("settings.modelCount", provider.models.length));
+		return provider?.configured && document.querySelector('.provider[data-provider="anthropic"] .provider-head')?.textContent.includes(t("settings.modelCount", provider.models.length));
 	});
 	step("saving a built-in provider adds a configured text row", !document.querySelector('.provider[data-provider="anthropic"] .provider-mark'));
 	click('.provider[data-provider="anthropic"] .provider-head');
@@ -122,8 +125,8 @@ export async function testPanel(source: Source, origin?: string) {
 	const originalInstructions = source.instructions.value;
 	const instructions = document.querySelector<HTMLTextAreaElement>("#settings-instructions")!;
 	const details = document.querySelector<HTMLDetailsElement>("#settings-instructions-details")!;
-	step("global instructions start collapsed with a one-line preview", !details.open && details.contains(instructions)
-		&& Boolean(document.querySelector("#settings-instructions-preview")?.textContent));
+	step("global instructions start collapsed and open with the saved text", !details.open && details.contains(instructions)
+		&& instructions.value === originalInstructions);
 	details.open = true;
 	instructions.value = "Panel smoke unsaved instructions";
 	instructions.dispatchEvent(new Event("input", { bubbles: true }));

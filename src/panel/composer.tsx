@@ -68,7 +68,7 @@ export const Composer = defineComponent({
 			const modelLabel = loading ? t("connecting") : ref ? modelName(store.providers.value, ref)
 				: store.hasModels.value ? t("model.choose") : store.connected.value.length ? t("model.empty") : t("model.connect");
 			const thinkingLabel = t(`thinking.level.${store.thinking.value}`);
-			const sendTitle = store.needsSetup.value ? t("settings.addProvider") : stop.value ? t("composer.stop") : busy ? t("composer.sendBusy", deliveryLabel.value) : `${t("composer.send")} (Enter)`;
+			const sendTitle = store.needsSetup.value ? t("model.connect") : stop.value ? t("composer.stop") : busy ? t("composer.sendBusy", deliveryLabel.value) : `${t("composer.send")} (Enter)`;
 			return (
 				<div class="composer" id="composer" data-drop-label={t("attachments.drop")} ref={root}
 					onDragover={(event) => {
@@ -122,9 +122,10 @@ export const Composer = defineComponent({
 							void composer.attachments.addFiles(files);
 						}} />
 					<div class="composer-bar">
-						<button class="model-btn" id="model" type="button" aria-haspopup={store.connected.value.length ? "listbox" : "dialog"} data-attention={String(!ready)}
+						<button class="model-btn" id="model" type="button" title={modelLabel} hidden={store.needsSetup.value}
+							aria-haspopup={store.connected.value.length ? "listbox" : "dialog"} data-attention={String(!ready)}
 							disabled={loading || store.configuring.value} ref={composer.modelButton} onClick={() => controller.openModelMenu()}>
-							<Icon name={ready ? "spark" : "key"} size={14} /><span class="model-name">{modelLabel}</span><Icon name="chevron" size={12} />
+							<span class="model-name">{modelLabel}</span><Icon name="chevron" size={12} />
 						</button>
 						<button class="model-btn thinking-btn" id="thinking" type="button" aria-haspopup="listbox" data-level={store.thinking.value}
 							hidden={!ready || !ref || thinkingLevels.value.length < 2}

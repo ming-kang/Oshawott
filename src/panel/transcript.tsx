@@ -389,21 +389,21 @@ const FailureNotice = defineComponent({
 const EmptyState = defineComponent({
 	props: { controller: { type: Object as PropType<PanelController>, required: true } },
 	setup(props) {
+		const { controller } = props;
+		const { store } = controller;
 		const suggestions: [IconName, string][] = [["eye", t("suggest.summarize")], ["list", t("suggest.links")], ["form", t("suggest.form")]];
 		return () => (
-			<div class="empty"><div class="empty-logo"><Mascot /></div><h1>{t("empty.title")}</h1>
-				{props.controller.store.ready.value ? <div class="suggestions">{suggestions.map(([name, text]) => (
-					<button class="suggestion" type="button" onClick={() => void props.controller.send(text)}><span class="suggestion-icon"><Icon name={name} size={16} /></span><span>{text}</span></button>
-				))}</div> : props.controller.store.status.value !== "new" ? null : (
-					<div class="setup"><div class="setup-icon"><Icon name="key" size={18} /></div>
-						{props.controller.store.needsSetup.value ? <>
-							<strong>{t("empty.setupTitle")}</strong>
-							<button class="btn primary" type="button" onClick={() => props.controller.openProviderEditor()}>{t("settings.addProvider")}</button>
-						</> : <>
-							<strong>{t("model.empty")}</strong>
-							<button class="btn primary" type="button" onClick={() => props.controller.openSettings()}>{t("model.manage")}</button>
-						</>}
-					</div>
+			<div class="empty">
+				<Mascot size={48} />
+				{store.ready.value ? <div class="suggestions">{suggestions.map(([name, text]) => (
+					<button class="suggestion" type="button" onClick={() => void controller.send(text)}>
+						<Icon name={name} /><span>{text}</span>
+					</button>
+				))}</div> : store.status.value === "new" && (
+					<button class="btn primary" type="button" aria-haspopup="dialog"
+						onClick={() => store.needsSetup.value ? controller.openProviderEditor() : controller.openSettings()}>
+						{t(store.needsSetup.value ? "model.connect" : "model.manage")}
+					</button>
 				)}
 			</div>
 		);

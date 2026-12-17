@@ -1,4 +1,4 @@
-import { shallowRef } from "vue";
+import { nextTick, shallowRef, watch, type ComputedRef } from "vue";
 import { blobPart } from "../lib/bytes.ts";
 import { ChordError } from "../lib/chord.ts";
 import { problems } from "../lib/problems.ts";
@@ -61,7 +61,6 @@ export const ICONS = {
 	bulb: ["M9 18h6", "M10 21h4", "M12 3a6 6 0 0 0-3.8 10.6c.6.5.8 1.2.8 1.9V16h6v-.5c0-.7.2-1.4.8-1.9A6 6 0 0 0 12 3Z"],
 	down: ["M12 5v14", "m6 13 6 6 6-6"],
 	tool: ["M14.7 6.3a4 4 0 0 0-5.4 5.4L3.5 17.5l3 3 5.8-5.8a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4Z"],
-	spark: ["M12 3.5 13.8 10 20.5 12l-6.7 2-1.8 6.5-1.8-6.5L3.5 12l6.7-2Z"],
 	list: ["M9 6.5h11", "M9 12h11", "M9 17.5h11", "M4.5 6.5h.01", "M4.5 12h.01", "M4.5 17.5h.01"],
 	form: ["r:4,4,16,16,2.5", "M8 9h8", "M8 13h8", "M8 17h4"],
 	file: ["M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z", "M14 3v6h6", "M8 13h8", "M8 17h5"],
@@ -140,6 +139,34 @@ export function errorMessage(error: unknown): string {
 
 export function toastError(error: unknown) {
 	toast(errorMessage(error), "error");
+}
+
+/** The search input keeps focus; the listbox exposes its active option through aria-activedescendant. */
+export function useCombobox<T>(options: ComputedRef<readonly T[]>, pick: (option: T) => void, selected?: (option: T) => boolean) {
+	const list = shallowRef<HTMLElement>();
+	const active = shallowRef(0);
+	const activate = (index: number) => {
+		active.value = Math.max(0, Math.min(index, options.value.length - 1));
+		void nextTick(() => list.value?.querySelector('[role="option"].active')?.scrollIntoView({ block: "nearest" }));
+	};
+	watch(options, (items) => activate(selected ? items.findIndex(selected) : 0), { immediate: true });
+	const navigate = (event: KeyboardEvent) => {
+		if (event.isComposing || event.keyCode === 229) return;
+		switch (event.key) {
+			case "ArrowDown": activate(active.value + 1); break;
+			case "ArrowUp": activate(active.value - 1); break;
+			case "Home": activate(0); break;
+			case "End": activate(options.value.length - 1); break;
+			case "Enter": {
+				const option = options.value[active.value];
+				if (option !== undefined) pick(option);
+				break;
+			}
+			default: return;
+		}
+		event.preventDefault();
+	};
+	return { list, active, navigate };
 }
 
 /** One action at a time: a call made while one is pending is ignored, and a failure is shown as an error toast. */

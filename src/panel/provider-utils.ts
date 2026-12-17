@@ -78,6 +78,6 @@ export function connectionNote(api: ModelApi, rawUrl: string): { text: string; w
 }
 export function modelCapabilitiesText(model: Pick<ModelConfig, "contextWindow" | "maxTokens" | "vision" | "thinkingLevels">, includeMaxTokens = false) {
 	const hasThinking = model.thinkingLevels.some((level) => level !== "off");
-	return [compactTokens(model.contextWindow), includeMaxTokens ? `${compactTokens(model.maxTokens)} out` : "", model.vision ? t("settings.vision") : "", hasThinking ? t("settings.thinking") : ""]
+	return [compactTokens(model.contextWindow), includeMaxTokens ? t("settings.outputLimit", compactTokens(model.maxTokens)) : "", model.vision ? t("settings.vision") : "", hasThinking ? t("settings.thinking") : ""]
 		.filter(Boolean).join(" · ");
 }

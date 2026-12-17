@@ -115,7 +115,7 @@
 
 /* Type scale. Sizes stay whole pixels: 11 for metadata, 12 for supporting text,
    13 for interface copy and controls, 14 for emphasized rows and titles, 16 for
-   the empty-state heading. Composite styles below are the only way text is set. */
+   message headings. Composite styles below are the only way text is set. */
 :root {
 	--text-micro: 11px;
 	--text-minor: 12px;

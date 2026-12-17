@@ -144,6 +144,7 @@ export const FilesSheet = defineComponent({
 		const used = computed(() => files.value.reduce((sum, file) => sum + file.size, 0));
 		const selected = shallowRef(new Set<string>());
 		const picker = shallowRef<HTMLInputElement>();
+		const uploadHint = t("files.uploadHint", formatBytes(MAX_FILE_BYTES));
 		const progress = shallowRef("");
 		const failures = shallowRef<string[]>([]);
 		const uploading = computed(() => !!progress.value);
@@ -228,31 +229,33 @@ export const FilesSheet = defineComponent({
 			<section class="sheet" id="files" role="dialog" aria-modal="true" aria-label={t("files.title")}>
 				<div class="panel-head">
 					<button class="icon-btn" id="files-back" type="button" disabled={uploading.value} title={t("files.back")} aria-label={t("files.back")} onClick={() => props.controller.overlays.close()}><Icon name="back" size={18} /></button>
-					<span class="panel-title">{t("files.title")}</span>
+					<span class="panel-title" title="/workspace">{t("files.title")}</span>
+					<input hidden type="file" multiple ref={picker} id="files-input" onChange={() => void upload()} />
+					<button class="btn small ghost" id="files-upload" type="button" disabled={uploading.value} title={uploadHint}
+						aria-description={uploadHint} onClick={() => picker.value?.click()}>
+						<Icon name="plus" size={15} />{t("files.upload")}
+					</button>
 					<button class="icon-btn" id="files-refresh" type="button" title={t("files.refresh")} aria-label={t("files.refresh")}
 						disabled={loading.value || uploading.value} onClick={() => void refresh()}><Icon name="refresh" size={18} /></button>
 				</div>
 				<div class="sheet-body files-body">
-					<div class="files-location"><Icon name="folder" size={18} /><code>/workspace</code>
-						<div class="files-summary" role="status">{loading.value ? t("files.loading") : error.value ? "" : t("files.count", files.value.length, formatBytes(used.value), formatBytes(MAX_CHAT_FILE_BYTES))}</div></div>
+					{!error.value && <div class="files-toolbar">
+						{files.value.length > 0 && <label>
+							<input id="files-select-all" type="checkbox" checked={allSelected.value} indeterminate={selected.value.size > 0 && !allSelected.value}
+								onChange={toggleAll} />{t("files.all")}
+						</label>}
+						{selected.value.size > 0 && !uploading.value ? (
+							<button type="button" class="btn small danger" id="files-delete-selected" aria-haspopup="dialog"
+								disabled={loading.value} onClick={removeSelected}>{t("files.deleteSelected", selected.value.size)}</button>
+						) : <div class="files-summary" role="status">
+							{progress.value || (loading.value ? t("files.loading") : files.value.length > 0 && t("files.count", files.value.length, formatBytes(used.value), formatBytes(MAX_CHAT_FILE_BYTES)))}
+						</div>}
+					</div>}
 					{!error.value && used.value >= MAX_CHAT_FILE_BYTES * 0.9 && <div class="files-warning" role="status">
 						{t(used.value >= MAX_CHAT_FILE_BYTES ? "files.full" : "files.near")}
 					</div>}
-					<div class="files-toolbar">
-						<input hidden type="file" multiple ref={picker} id="files-input" onChange={() => void upload()} />
-						<button type="button" class="btn small" id="files-upload" disabled={uploading.value} onClick={() => picker.value?.click()}>
-							<Icon name="plus" size={15} />{t("files.upload")}
-						</button>
-						{!error.value && files.value.length > 0 && <button type="button" class="btn small" id="files-select-all"
-							onClick={toggleAll}>
-							{t(allSelected.value ? "files.clear" : "files.all")}
-						</button>}
-						{!error.value && selected.value.size > 0 && <button type="button" class="btn small danger" id="files-delete-selected" aria-haspopup="dialog"
-							disabled={loading.value || uploading.value} onClick={removeSelected}>{t("files.deleteSelected", selected.value.size)}</button>}
-					</div>
-					<div class="files-hint" role="status">{progress.value || t("files.uploadHint", formatBytes(MAX_FILE_BYTES))}</div>
 					{failures.value.length > 0 && <ul class="files-targets files-warning" role="alert">{failures.value.map((message) => <li>{message}</li>)}</ul>}
-					<div class="card file-list" id="file-list" role="list" aria-busy={loading.value}>
+					<div class="file-list" id="file-list" role="list" aria-busy={loading.value}>
 						{error.value ? <div class="files-error" role="alert"><Icon name="alert" size={18} /><span>{error.value}</span></div>
 							: files.value.length ? files.value.map((file) => (
 								<FileRow controller={props.controller} source={source} file={file} refresh={refresh} key={`${file.path}:${file.mtimeMs}:${file.size}`}

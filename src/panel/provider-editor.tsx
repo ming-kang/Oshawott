@@ -9,7 +9,7 @@ import { LoginCard } from "./login-card.tsx";
 import { DiscoveredModel, Field, ModelEditor } from "./provider-models.tsx";
 import { changedModels, editImpact, removalOptions } from "./provider-usage.tsx";
 import { baseUrlPlaceholder, connectionNote, defaultModel, modelCapabilitiesText, providerNotice, providerRank, useFirstConnection, validEndpointUrl } from "./provider-utils.ts";
-import { errorMessage, toast, toastError, useAction } from "./ui.ts";
+import { errorMessage, toast, toastError, useAction, useCombobox } from "./ui.ts";
 
 type ProviderKind = "builtin" | "custom";
 type FetchState = { kind: "idle" } | { kind: "loading" } | { kind: "error"; message: string } | { kind: "results"; models: ModelConfig[]; truncated: boolean };
@@ -34,7 +34,6 @@ export const ProviderEditorSheet = defineComponent({
 		const search = shallowRef("");
 		const searchInput = shallowRef<HTMLInputElement>();
 		const keyInput = shallowRef<HTMLInputElement>();
-		const activeOption = shallowRef(0);
 		const fetchState = shallowRef<FetchState>({ kind: "idle" });
 		const fetchChecked = shallowRef<ReadonlySet<string>>(new Set());
 		const fetchSearch = shallowRef("");
@@ -90,6 +89,7 @@ export const ProviderEditorSheet = defineComponent({
 		};
 		const summary = (providerId = id) => controller.store.providers.value.find((provider) => provider.id === providerId);
 		const currentSummary = computed(() => kind.value === "builtin" ? summary(builtinId.value) : summary());
+		const notice = computed(() => currentSummary.value && providerNotice(currentSummary.value));
 		const signedIn = () => {
 			kindLocked.value = true;
 			if (!dirty()) connection.saved(builtinId.value);
@@ -104,7 +104,6 @@ export const ProviderEditorSheet = defineComponent({
 			.filter((provider) => !search.value.trim() || `${provider.name} ${provider.id}`.toLowerCase().includes(search.value.trim().toLowerCase()))
 			.sort((a, b) => providerRank(a) - providerRank(b) || a.name.localeCompare(b.name)));
 		watch(chosen, (value) => { if (!value) builtinId.value = ""; });
-		watch(pickerProviders, () => { activeOption.value = 0; });
 		const endpoint = computed(() => connectionNote(draft.api, draft.baseUrl));
 		const keyFieldHidden = computed(() => kind.value === "builtin" && (!currentSummary.value || currentSummary.value.apiKey === false));
 		const keyMissing = computed(() => !key.value.trim() && !currentSummary.value?.configured);
@@ -127,6 +126,7 @@ export const ProviderEditorSheet = defineComponent({
 			await nextTick();
 			(keyFieldHidden.value ? document.querySelector<HTMLElement>("#provider-login button") : keyInput.value)?.focus({ preventScroll: true });
 		};
+		const { list, active: activeOption, navigate } = useCombobox(pickerProviders, (provider) => void pick(provider.id));
 		const closeFetch = () => {
 			fetchState.value = { kind: "idle" };
 			fetchChecked.value = new Set();
@@ -171,7 +171,8 @@ export const ProviderEditorSheet = defineComponent({
 					}, context);
 					fetchState.value = { kind: "results", models: result.models, truncated: result.truncated };
 					await nextTick();
-					document.querySelector<HTMLInputElement>("#provider-fetch-search")?.focus({ preventScroll: true });
+					sheet.value?.querySelector("#provider-fetch-panel")?.scrollIntoView({ block: "nearest" });
+					sheet.value?.querySelector<HTMLInputElement>("#provider-fetch-search")?.focus({ preventScroll: true });
 				} catch (error) {
 					if (fetchState.value.kind === "loading") fetchState.value = { kind: "error", message: errorMessage(error) };
 					else toastError(error);
@@ -273,81 +274,81 @@ export const ProviderEditorSheet = defineComponent({
 			});
 		};
 		return () => (
-			<section class="sheet" id="provider-editor" role="dialog" aria-modal="true" aria-label={t("settings.providerEditor")} data-busy={String(busy.value)} ref={sheet}>
+			<section class="sheet" id="provider-editor" role="dialog" aria-modal="true" aria-labelledby="provider-editor-title" data-busy={String(busy.value)} ref={sheet}>
 				<div class="panel-head">
 					<button class="icon-btn" id="provider-back" type="button" title={t("settings.backLabel")} aria-label={t("settings.backLabel")} onClick={() => controller.openSettings()}><Icon name="back" size={18} /></button>
-					<span class="panel-title">{t(kindLocked.value ? "settings.editProvider" : "settings.addProvider")}</span>
+					<span class="panel-title" id="provider-editor-title">{t(kindLocked.value ? "settings.editProvider" : "settings.addProvider")}</span>
+					{!keyFieldHidden.value && <button class="btn primary small" id="provider-save" type="button"
+						disabled={busy.value || (existing?.kind === "custom" && usage.value === undefined)} onClick={save}>
+						{saving.pending.value && <span class="spinner" />}{t("settings.save")}
+					</button>}
 				</div>
 				<div class="sheet-body" inert={saving.pending.value}>
-					{!kindLocked.value && <section class="section" id="provider-type-section"><h3>{t("settings.providerType")}</h3>
-						<Segmented id="provider-kind" label={t("settings.providerType")} selected={kind.value} disabled={busy.value || kindLocked.value}
-							options={[{ value: "builtin" as ProviderKind, label: t("settings.providerType.builtin"), id: "provider-kind-builtin" }, { value: "custom" as ProviderKind, label: t("settings.providerType.custom"), id: "provider-kind-custom" }]}
-							onChoose={changeKind} /></section>}
-					<section class="section"><h3>{t("settings.providerEditor")}</h3><div class="card provider-editor-form">
+					{!kindLocked.value && <Segmented id="provider-kind" label={t("settings.providerType")} selected={kind.value} disabled={busy.value}
+						options={[{ value: "builtin" as ProviderKind, label: t("settings.providerType.builtin"), id: "provider-kind-builtin" }, { value: "custom" as ProviderKind, label: t("settings.providerType.custom"), id: "provider-kind-custom" }]}
+						onChoose={changeKind} />}
+					<div class="provider-editor-form">
 						{kind.value === "builtin" ? (
-							<div class="provider-field" id="builtin-provider-field"><span>{t("settings.builtinProvider")}</span>
-								{chosen.value ? <div class="provider-chosen" id="builtin-provider-chosen" data-provider={chosen.value.id}>
-									<span class="provider-chosen-name">{chosen.value.name}</span>{chosen.value.oauth && <span class="pill" data-on="true">{t("settings.signInBadge")}</span>}
-									{!kindLocked.value && (loginSession.value === undefined || loginSession.value.status === "failed") && <button class="btn small" id="builtin-provider-change" type="button" disabled={busy.value}
-										onClick={() => void controller.overlays.leave(dirty(), () => {
-											builtinId.value = key.value = "";
-											void nextTick(() => searchInput.value?.focus({ preventScroll: true }));
-										})}>{t("settings.changeProvider")}</button>}
-								</div> : (
-									<div class="provider-picker">
-										{offered.value.length > 0 && <input class="input" id="builtin-provider-search" type="search" autocomplete="off" spellcheck="false"
-											placeholder={t("settings.searchProviders")} aria-label={t("settings.searchProviders")} role="combobox" aria-autocomplete="list"
-											aria-expanded="true" aria-controls="builtin-provider-list" aria-activedescendant={pickerProviders.value.length ? `builtin-provider-option-${activeOption.value}` : undefined}
-											value={search.value} disabled={busy.value} ref={searchInput}
-											onInput={(event) => { search.value = (event.target as HTMLInputElement).value; }}
-											onKeydown={(event) => {
-												if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); activeOption.value = Math.max(0, Math.min(activeOption.value + (event.key === "ArrowDown" ? 1 : -1), pickerProviders.value.length - 1)); }
-												else if (event.key === "Home" || event.key === "End") { event.preventDefault(); activeOption.value = event.key === "Home" ? 0 : pickerProviders.value.length - 1; }
-												else if (event.key === "Enter") { event.preventDefault(); const provider = pickerProviders.value[activeOption.value]; if (provider) void pick(provider.id); }
-											}} />}
-										<div class="menu-list provider-list" id="builtin-provider-list" role="listbox" aria-label={t("settings.builtinProvider")}>
-											{pickerProviders.value.length ? pickerProviders.value.map((provider, index) => (
-												<button class={{ "menu-item provider-option": true, active: activeOption.value === index }} id={`builtin-provider-option-${index}`} type="button" role="option"
-													tabindex={-1} aria-selected="false" data-provider={provider.id} onClick={() => void pick(provider.id)}>
-													<span class="menu-item-name">{provider.name}{!provider.apiKey && <span class="menu-item-details">{t("settings.signInOnly")}</span>}</span>
-													{provider.oauth && <span class="pill" data-on="true">{t("settings.signInBadge")}</span>}
-												</button>
-											)) : <div class="list-empty" role="status">{t(search.value ? "settings.noProviderMatch" : "settings.noBuiltinProviders")}</div>}
-										</div>
+							chosen.value ? <div class="provider-chosen" id="builtin-provider-chosen" data-provider={chosen.value.id}>
+								<span class="provider-chosen-name">{chosen.value.name}</span>
+								{!kindLocked.value && (loginSession.value === undefined || loginSession.value.status === "failed") && <button class="btn small" id="builtin-provider-change" type="button" disabled={busy.value}
+									onClick={() => void controller.overlays.leave(dirty(), () => {
+										builtinId.value = key.value = "";
+										void nextTick(() => searchInput.value?.focus({ preventScroll: true }));
+									})}>{t("settings.changeProvider")}</button>}
+							</div> : (
+								<div class="provider-picker">
+									{offered.value.length > 0 && <input class="input" id="builtin-provider-search" type="search" autofocus autocomplete="off" spellcheck="false"
+										placeholder={t("settings.searchProviders")} aria-label={t("settings.searchProviders")} role="combobox" aria-autocomplete="list"
+										aria-expanded="true" aria-controls="builtin-provider-list" aria-activedescendant={pickerProviders.value.length ? `builtin-provider-option-${activeOption.value}` : undefined}
+										value={search.value} disabled={busy.value} ref={searchInput}
+										onInput={(event) => { search.value = (event.target as HTMLInputElement).value; }}
+										onKeydown={navigate} />}
+									<div class="menu-list provider-list" id="builtin-provider-list" role="listbox" ref={list} aria-label={t("settings.builtinProvider")}>
+										{pickerProviders.value.length ? pickerProviders.value.map((provider, index) => (
+											<button class={{ "menu-item provider-option": true, active: activeOption.value === index }} id={`builtin-provider-option-${index}`} type="button" role="option"
+												tabindex={-1} aria-selected="false" data-provider={provider.id}
+												onPointermove={() => { activeOption.value = index; }} onClick={() => void pick(provider.id)}>
+												<span class="menu-item-name">{provider.name}</span>
+												{provider.oauth && <span class="sign-in-mode">{t(provider.apiKey ? "settings.signInBadge" : "settings.signInOnly")}</span>}
+											</button>
+										)) : <div class="list-empty" role="status">{t(search.value ? "settings.noProviderMatch" : "settings.noBuiltinProviders")}</div>}
 									</div>
-								)}
-							</div>
+								</div>
+							)
 						) : (
 							<>
 								<Field label={t("settings.providerName")}><input class="input" id="provider-name" autocomplete="off" value={draft.name}
 									aria-invalid={checked.value === "save" && !draft.name.trim()}
 									onInput={(event) => { draft.name = (event.target as HTMLInputElement).value; }} /></Field>
-								<div class="provider-field-group"><Field label={t("settings.providerEndpoint")}><input class="input" id="provider-base-url" placeholder={baseUrlPlaceholder(draft.api)}
-									autocomplete="off" spellcheck="false" value={draft.baseUrl} aria-invalid={endpointInvalid.value} onInput={(event) => { draft.baseUrl = (event.target as HTMLInputElement).value; }} /></Field>
-									{endpoint.value && <span class="provider-field-note" id="provider-endpoint-hint" data-warning={String(endpoint.value.warning)}>{endpoint.value.text}</span>}</div>
 								<Field label={t("settings.providerApi")}><select class="input" id="provider-api" value={draft.api} onChange={(event) => { draft.api = (event.target as HTMLSelectElement).value as ModelApi; }}>
 									<option value="openai-responses">OpenAI Responses</option><option value="openai-completions">OpenAI Chat Completions</option><option value="anthropic-messages">Anthropic Messages</option>
 								</select></Field>
+								<div class="provider-field-group"><Field label={t("settings.providerEndpoint")}><input class="input" id="provider-base-url" placeholder={baseUrlPlaceholder(draft.api)}
+									autocomplete="off" spellcheck="false" value={draft.baseUrl} aria-invalid={endpointInvalid.value} onInput={(event) => { draft.baseUrl = (event.target as HTMLInputElement).value; }} /></Field>
+									{endpoint.value && <span class="provider-field-note" id="provider-endpoint-hint" data-warning={String(endpoint.value.warning)}>{endpoint.value.text}</span>}</div>
 							</>
 						)}
 						{!keyFieldHidden.value && <Field label="API Key"><input class="input" id="provider-key" type="password" autocomplete="off" spellcheck="false"
-							placeholder={currentSummary.value?.configured ? t("settings.keepKey") : t("settings.keyPlaceholder")} value={key.value} ref={keyInput}
+							placeholder={currentSummary.value?.configured ? t("settings.keepKey") : undefined} value={key.value} ref={keyInput}
 							aria-invalid={checked.value === "save" && keyMissing.value}
 							onInput={(event) => { key.value = (event.target as HTMLInputElement).value; }}
 							onCompositionstart={() => { composing.value = true; }}
 							onCompositionend={() => { composing.value = false; }}
 							onKeydown={(event) => { if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229 && !composing.value) { event.preventDefault(); void save(event); } }} /></Field>}
 						{kind.value === "builtin" && <LoginCard controller={controller} provider={currentSummary.value} onSignOut={remove} onSignedIn={signedIn} />}
-					</div></section>
-					{kind.value === "builtin" && currentSummary.value?.configured && <section class="section" id="provider-discovery">
+					</div>
+					{kind.value === "builtin" && currentSummary.value?.configured && <section id="provider-discovery">
 						<div class="section-heading"><h3>{t("settings.discoveredModels")}</h3><button class="btn small" id="builtin-provider-refresh" type="button"
 							disabled={busy.value || currentSummary.value.refreshing} onClick={() => void discover()}>
 							{refreshing.pending.value && <span class="spinner" />}{t(currentSummary.value.refreshing ? "settings.discovering" : "settings.getModels")}</button></div>
-						<div class="provider-models" id="provider-discovered-models">{currentSummary.value.models.length ? currentSummary.value.models.map((model) => <DiscoveredModel model={model} key={model.id} />) : <div class="list-empty">{t("settings.noDiscoveredModels")}</div>}</div>
-						{(currentSummary.value.refreshing || currentSummary.value.discoveryError) && <p class="provider-status" id="provider-discovery-status" role="status" data-error={String(!currentSummary.value.refreshing && Boolean(currentSummary.value.discoveryError))}>
-							{providerNotice(currentSummary.value)}</p>}
+						{currentSummary.value.models.length > 0 && <div class="card provider-models" id="provider-discovered-models">
+							{currentSummary.value.models.map((model) => <DiscoveredModel model={model} key={model.id} />)}
+						</div>}
+						{!currentSummary.value.refreshing && notice.value && <p class="provider-status" id="provider-discovery-status" role="status" data-error={String(!!currentSummary.value.discoveryError)}>
+							{notice.value}</p>}
 					</section>}
-					{kind.value === "custom" && <section class="section" id="provider-custom-models">
+					{kind.value === "custom" && <section id="provider-custom-models">
 						<div class="section-heading"><h3>{t("settings.models")}</h3><div class="section-heading-actions">
 							<button class="btn small" id="provider-refresh" type="button" disabled={busy.value} onClick={() => void probeCustomModels()}>{t(fetchState.value.kind === "loading" ? "settings.discovering" : "settings.getModels")}</button>
 							<button class="btn small" id="provider-add-model" type="button" onClick={() => {
@@ -356,21 +357,19 @@ export const ProviderEditorSheet = defineComponent({
 							}}><Icon name="plus" size={14} />{t("settings.addModel")}</button>
 						</div></div>
 						{fetchState.value.kind !== "idle" && <div class="card provider-fetch-panel" id="provider-fetch-panel">
-							<div class="provider-fetch-head"><div class="provider-fetch-title-row"><strong class="provider-fetch-title">{t("settings.fetchTitle")}</strong>
-								<span class="provider-fetch-count">{fetchState.value.kind === "results" ? t("settings.fetchCount", fetchState.value.models.length) : ""}</span></div>
+							<div class="provider-fetch-head"><strong class="provider-fetch-title">{t("settings.fetchTitle")}</strong>
 								<button class="icon-btn small" id="provider-fetch-close" type="button" title={t("settings.cancel")} aria-label={t("settings.cancel")} onClick={closeFetch}><Icon name="x" size={14} /></button></div>
 							{fetchState.value.kind === "loading" || fetchState.value.kind === "error" ? <p class="provider-status" id="provider-fetch-status" role="status" data-error={String(fetchState.value.kind === "error")}>
 								{fetchState.value.kind === "loading" ? t("settings.discovering") : fetchState.value.message}</p> : (
 								<div class="provider-fetch-body">
 									<input class="input" id="provider-fetch-search" type="search" autocomplete="off" spellcheck="false" placeholder={t("settings.fetchSearch")}
 										aria-label={t("settings.fetchSearch")} value={fetchSearch.value} onInput={(event) => { fetchSearch.value = (event.target as HTMLInputElement).value; }} />
-									<div class="provider-fetch-toolbar"><button class="btn small" id="provider-fetch-select-all" type="button" disabled={!selectableFetch.value.length}
+									<button class="btn small ghost" id="provider-fetch-select-all" type="button" disabled={!selectableFetch.value.length}
 										onClick={() => {
 											const next = new Set(fetchChecked.value);
 											for (const row of selectableFetch.value) { if (allFetchSelected.value) next.delete(row.model.id); else next.add(row.model.id); }
 											fetchChecked.value = next;
 										}}>{t(allFetchSelected.value ? "settings.fetchClearAll" : "settings.fetchSelectAll")}</button>
-										<span class="provider-fetch-selected">{t("settings.fetchSelected", fetchChecked.value.size)}</span></div>
 									<div class="provider-fetch-list" id="provider-fetch-list" role="group" aria-label={t("settings.fetchTitle")}>
 										{fetchState.value.models.length === 0 ? <div class="list-empty" role="status">{t("settings.fetchEmpty")}</div>
 											: filteredFetch.value.length === 0 ? <div class="list-empty" role="status">{t("settings.fetchNoMatch")}</div>
@@ -392,19 +391,15 @@ export const ProviderEditorSheet = defineComponent({
 							)}
 						</div>}
 						{existing && !usage.value && <p class="provider-status" role="status" data-error={String(usage.value === null)}>{t(usage.value === null ? "settings.usageFailed" : "settings.usageLoading")}</p>}
-						<div class="provider-models" id="provider-manual-models">{draft.models.length ? draft.models.map((model, index) => (
+						{draft.models.length > 0 && <div class="card provider-models" id="provider-manual-models">{draft.models.map((model, index) => (
 							<ModelEditor model={model} inUse={usedModels.value.has(model.id.trim())} providers={controller.store.providers.value} invalid={checked.value === "save" && !model.id.trim()}
 								remove={() => draft.models.splice(index, 1)} key={modelKey(model)} />
-						)) : <div class="list-empty">{t("settings.noModels")}</div>}</div>
+						))}</div>}
 					</section>}
-					<section class="section provider-footer"><div class="provider-actions">
-						{!keyFieldHidden.value && <button class="btn primary" id="provider-save" type="button" disabled={busy.value || (existing?.kind === "custom" && usage.value === undefined) || (kind.value === "builtin" && !builtinId.value)} onClick={save}>
-							{saving.pending.value && <span class="spinner" />}{t("settings.save")}</button>}
-						{currentSummary.value && (kind.value === "custom" || (currentSummary.value.configured && currentSummary.value.auth !== "oauth")) &&
-							<button class="btn danger" id="provider-delete" type="button" aria-haspopup="dialog" disabled={busy.value} onClick={remove}>
-								{t(kind.value === "custom" ? "settings.deleteProvider" : "settings.deleteCredential")}
-							</button>}
-					</div></section>
+					{currentSummary.value && (kind.value === "custom" || (currentSummary.value.configured && currentSummary.value.auth !== "oauth")) &&
+						<button class="btn danger" id="provider-delete" type="button" aria-haspopup="dialog" disabled={busy.value} onClick={remove}>
+							{t(kind.value === "custom" ? "settings.deleteProvider" : "settings.deleteCredential")}
+						</button>}
 				</div>
 			</section>
 		);

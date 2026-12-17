@@ -131,7 +131,7 @@ export async function testVueComponents(fixture: HTMLElement, step: Step, escape
 		await transcript.update({ kind: "loading" });
 		const loading = Boolean(transcript.element.querySelector(".connecting"));
 		await transcript.update({ kind: "empty", ready: false });
-		const setup = Boolean(transcript.element.querySelector(".setup"));
+		const setup = Boolean(transcript.element.querySelector('.empty button[aria-haspopup="dialog"]'));
 		await transcript.update({ kind: "empty", ready: true });
 		step("Transcript represents loading and new-chat states explicitly", loading && setup && transcript.element.querySelectorAll(".suggestion").length === 3);
 		const conversationId = ROOT_CONVERSATION_ID;
