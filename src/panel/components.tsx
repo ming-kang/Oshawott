@@ -1,4 +1,4 @@
-import { defineComponent, onBeforeUnmount, ref, shallowRef, watch, type PropType } from "vue";
+import { defineComponent, onBeforeUnmount, shallowRef, watch, type PropType } from "vue";
 import { formatBytes } from "../lib/bytes.ts";
 import { ATTACHMENT_ACCEPT, type AttachmentPicker } from "./attachments.ts";
 import { t } from "./i18n/index.ts";
@@ -149,17 +149,3 @@ export const NativeView = defineComponent({
 		return () => <div class="native-view" ref={host} />;
 	},
 });
-
-
-export function useConfirmation(timeoutMs = 3000) {
-	const armed = ref(false);
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const reset = () => { clearTimeout(timer); timer = undefined; armed.value = false; };
-	const arm = () => {
-		if (armed.value) return;
-		armed.value = true;
-		timer = setTimeout(reset, timeoutMs);
-	};
-	onBeforeUnmount(reset);
-	return { armed, arm, reset };
-}

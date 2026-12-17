@@ -65,6 +65,7 @@ export async function testPanel(source: Source, origin?: string) {
 	await until(() => document.querySelector("#provider-delete"));
 	step("settings refresh after saving a key without exposing it", document.querySelector<HTMLInputElement>("#provider-key")?.value === "");
 	click("#provider-delete");
+	(await until(() => document.querySelector<HTMLButtonElement>(".confirm-action"))).click();
 	await until(() => source.providers.value.find((provider) => provider.id === "anthropic")?.configured === false
 		&& !document.querySelector('.provider[data-provider="anthropic"]'));
 	step("removing a built-in key hides its row", true);
@@ -114,8 +115,14 @@ export async function testPanel(source: Source, origin?: string) {
 	instructions.dispatchEvent(new Event("input", { bubbles: true }));
 	click("#instructions-save");
 	await until(() => source.instructions.value === "Panel smoke instructions" && document.querySelector<HTMLButtonElement>("#instructions-save")?.disabled === false);
+	setInput("#settings-instructions", "Keep my draft");
 	click("#instructions-restore");
+	(await until(() => document.querySelector<HTMLButtonElement>(".confirm-cancel"))).click();
+	await until(() => document.activeElement?.id === "instructions-restore");
+	step("cancelling restore preserves both the saved instructions and unsaved draft",
+		source.instructions.value === "Panel smoke instructions" && instructions.value === "Keep my draft");
 	click("#instructions-restore");
+	(await until(() => document.querySelector<HTMLButtonElement>(".confirm-action"))).click();
 	await until(() => source.instructions.value === originalInstructions && instructions.value === originalInstructions);
 	step("global instructions save and restore without clobbering their editor", true);
 	instructions.value = " \n\t ";
@@ -197,14 +204,14 @@ export async function testPanel(source: Source, origin?: string) {
 	await source.renameChat({ id: renamedId!, title: originalTitle }, BACKGROUND_CONTEXT);
 	step("chat titles can be edited inline without leaving the drawer", document.querySelector("#chat-drawer") !== null);
 	await openMenu(resetId);
-	const reset = document.querySelector<HTMLButtonElement>('.chat-actions-menu [data-action="reset"]')!;
 	click('.chat-actions-menu [data-action="reset"]');
-	await until(() => reset.hasAttribute("data-confirm"));
-	const requiresConfirm = reset.hasAttribute("data-confirm") && !reset.disabled && document.contains(reset);
-	click('.chat-actions-menu [data-action="reset"]');
+	const confirmReset = await until(() => document.querySelector<HTMLButtonElement>(".confirm-action"));
+	const requiresConfirm = document.activeElement?.matches(".confirm-cancel") === true
+		&& document.querySelector("#confirm-subject")?.textContent === "Panel smoke reset updated";
+	confirmReset.click();
 	await until(() => !document.querySelector(".chat-actions-menu"));
 	step("resetting a background chat keeps its row and focus-managed controls", source.chats.value.some((chat) => chat.id === resetId));
-	step("reset requires confirmation and closes the menu after completion", requiresConfirm && !reset.hasAttribute("data-confirm")
+	step("reset requires confirmation and closes the menu after completion", requiresConfirm
 		&& document.activeElement === document.querySelector(`.chat-item[data-id="${resetId}"] [data-action="more"]`));
 	await openMenu(resetId);
 	click('.chat-actions-menu [data-action="rename"]');
@@ -335,6 +342,18 @@ export async function testPanel(source: Source, origin?: string) {
 	step("both versions share one drawer row with the original title",
 		[...document.querySelectorAll(".chat-title")].filter((item) => item.textContent === parentTitle).length === 1
 			&& !document.querySelector(`.chat-item[data-id="${edited.fork?.parent}"]`));
+	await openMenu(edited.id);
+	click('.chat-actions-menu [data-action="remove"]');
+	const deletion = await until(() => document.querySelector<HTMLDialogElement>(".confirm-dialog[open]"));
+	const wholeChat = deletion.querySelector("#confirm-subject")?.textContent === parentTitle
+		&& deletion.querySelector(".confirm-action")?.textContent === t("chat.deleteAll");
+	deletion.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+	deletion.click();
+	await until(() => !document.querySelector(".confirm-dialog"));
+	step("dismissing whole-chat deletion keeps both versions, the drawer and the focused menu item", wholeChat
+		&& source.chats.value.filter((chat) => chat.group === edited.group).length === 2
+		&& document.activeElement?.matches('.chat-actions-menu [data-action="remove"]') === true && !!document.querySelector("#chat-drawer"));
+	escape();
 	escape();
 	await until(() => !document.querySelector("#chat-drawer"));
 

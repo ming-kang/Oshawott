@@ -88,17 +88,8 @@
 	gap: 3px;
 }
 
-.file-remove:hover,
-.file-remove[data-confirm] {
+.file-remove:hover {
 	color: var(--danger);
-}
-
-.file-remove[data-confirm] {
-	width: auto;
-	padding: 0 var(--space-2);
-	background: var(--danger-soft);
-	font: var(--font-ui-secondary);
-	white-space: nowrap;
 }
 
 .files-empty {

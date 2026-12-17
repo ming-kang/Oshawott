@@ -1,7 +1,7 @@
 import { computed, defineComponent, nextTick, reactive, shallowRef, watch, type PropType } from "vue";
 import type { ModelApi, ModelConfig, ProviderProfile } from "../contracts/chat.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
-import { Icon, Segmented, useConfirmation } from "./components.tsx";
+import { Icon, Segmented } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { t } from "./i18n/index.ts";
 import { LoginCard } from "./login-card.tsx";
@@ -26,9 +26,8 @@ export const ProviderEditorSheet = defineComponent({
 		const builtinId = shallowRef(existing?.kind === "builtin" ? existing.id : pendingLogin?.provider ?? "");
 		const saving = useAction();
 		const refreshing = useAction();
-		const deleting = useAction();
 		const fetching = useAction();
-		const busy = computed(() => saving.pending.value || refreshing.pending.value || deleting.pending.value || fetching.pending.value);
+		const busy = computed(() => saving.pending.value || refreshing.pending.value || fetching.pending.value);
 		const key = shallowRef("");
 		const search = shallowRef("");
 		const searchInput = shallowRef<HTMLInputElement>();
@@ -37,7 +36,6 @@ export const ProviderEditorSheet = defineComponent({
 		const fetchState = shallowRef<FetchState>({ kind: "idle" });
 		const fetchChecked = shallowRef<ReadonlySet<string>>(new Set());
 		const fetchSearch = shallowRef("");
-		const removeConfirmation = useConfirmation();
 		/** Set by a refused save or fetch: from then on the fields that block it are marked until they are filled. */
 		const checked = shallowRef<"save" | "fetch">();
 		// A refusal was about the provider then shown; another one starts unmarked.
@@ -180,18 +178,24 @@ export const ProviderEditorSheet = defineComponent({
 			if (!provider || busy.value || kind.value !== "builtin") return;
 			await refreshing.run(() => controller.requireWorkspace().refreshProvider({ provider: provider.id }, context));
 		};
-		const remove = async () => {
+		const remove = (event: MouseEvent) => {
 			const provider = currentSummary.value;
 			if (!provider || busy.value) return;
-			if (kind.value === "custom" && !removeConfirmation.armed.value) return removeConfirmation.arm();
-			await deleting.run(async () => {
-				try {
+			const custom = provider.kind === "custom";
+			const signOut = !custom && provider.auth === "oauth";
+			controller.overlays.confirm(event, {
+				subject: provider.name,
+				message: t(custom ? "settings.deleteProviderHint" : signOut ? "login.signOutHint" : "settings.deleteCredentialHint"),
+				action: t(custom ? "settings.deleteProvider" : signOut ? "login.signOut" : "settings.deleteCredential"),
+				run: async () => {
 					const source = controller.requireWorkspace();
-					if (kind.value === "builtin") await source.removeCredential({ provider: provider.id }, context);
-					else await source.deleteProvider({ provider: provider.id }, context);
-					toast(t("settings.providerDeleted"));
-					controller.openSettings();
-				} catch (error) { removeConfirmation.reset(); throw error; }
+					if (custom) await source.deleteProvider({ provider: provider.id }, context);
+					else await source.removeCredential({ provider: provider.id }, context);
+				},
+				onSuccess: () => {
+					toast(t(custom ? "settings.providerDeleted" : signOut ? "login.signedOut" : "settings.credentialDeleted"));
+					if (!signOut) controller.openSettings();
+				},
 			});
 		};
 		return () => (
@@ -204,7 +208,7 @@ export const ProviderEditorSheet = defineComponent({
 					{!kindLocked.value && <section class="section" id="provider-type-section"><h3>{t("settings.providerType")}</h3>
 						<Segmented id="provider-kind" label={t("settings.providerType")} selected={kind.value} disabled={busy.value || kindLocked.value}
 							options={[{ value: "builtin" as ProviderKind, label: t("settings.providerType.builtin"), id: "provider-kind-builtin" }, { value: "custom" as ProviderKind, label: t("settings.providerType.custom"), id: "provider-kind-custom" }]}
-							onChoose={(value) => { if (!kindLocked.value && !busy.value) { kind.value = value; removeConfirmation.reset(); } }} /></section>}
+							onChoose={(value) => { if (!kindLocked.value && !busy.value) { kind.value = value; } }} /></section>}
 					<section class="section"><h3>{t("settings.providerEditor")}</h3><div class="card provider-editor-form">
 						{kind.value === "builtin" ? (
 							<div class="provider-field" id="builtin-provider-field"><span>{t("settings.builtinProvider")}</span>
@@ -256,7 +260,7 @@ export const ProviderEditorSheet = defineComponent({
 							onCompositionstart={() => { composing.value = true; }}
 							onCompositionend={() => { composing.value = false; }}
 							onKeydown={(event) => { if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229 && !composing.value) { event.preventDefault(); void save(); } }} /></Field>}
-						{kind.value === "builtin" && <LoginCard controller={controller} provider={currentSummary.value} onSignedIn={() => { kindLocked.value = true; }} />}
+						{kind.value === "builtin" && <LoginCard controller={controller} provider={currentSummary.value} onSignOut={remove} onSignedIn={() => { kindLocked.value = true; }} />}
 					</div></section>
 					{kind.value === "builtin" && currentSummary.value?.configured && <section class="section" id="provider-discovery">
 						<div class="section-heading"><h3>{t("settings.discoveredModels")}</h3><button class="btn small" id="builtin-provider-refresh" type="button"
@@ -318,9 +322,10 @@ export const ProviderEditorSheet = defineComponent({
 					<section class="section provider-footer"><div class="provider-actions">
 						{!keyFieldHidden.value && <button class="btn primary" id="provider-save" type="button" disabled={busy.value || (kind.value === "builtin" && !builtinId.value)} onClick={() => void save()}>
 							{saving.pending.value && <span class="spinner" />}{t("settings.save")}</button>}
-						{currentSummary.value && (kind.value === "custom" || currentSummary.value.configured) && <button class="btn danger" id="provider-delete" type="button"
-							data-confirm={removeConfirmation.armed.value ? "" : undefined} disabled={busy.value} onClick={() => void remove()}>
-							{deleting.pending.value && <span class="spinner" />}{t(removeConfirmation.armed.value ? "settings.confirmDelete" : "settings.deleteProvider")}</button>}
+						{currentSummary.value && (kind.value === "custom" || (currentSummary.value.configured && currentSummary.value.auth !== "oauth")) &&
+							<button class="btn danger" id="provider-delete" type="button" aria-haspopup="dialog" disabled={busy.value} onClick={remove}>
+								{t(kind.value === "custom" ? "settings.deleteProvider" : "settings.deleteCredential")}
+							</button>}
 					</div></section>
 				</div>
 			</section>

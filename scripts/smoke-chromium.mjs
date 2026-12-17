@@ -145,7 +145,16 @@ try {
 
 	const remove = '.file-row[data-path="items.json.stats.json"] .file-remove';
 	await panel.click(remove);
+	await panel.keyboard.press("Tab");
+	const keyboardReady = await panel.evaluate(() => document.activeElement?.matches(".confirm-action"));
+	await panel.keyboard.press("Escape");
+	await until("file deletion cancelled", () => panel.evaluate(() => document.activeElement?.matches(".file-remove") && !document.querySelector(".confirm-dialog")));
 	await panel.click(remove);
+	await panel.mouse.click(4, 4);
+	await until("file deletion dismissed outside", async () => !(await panel.$(".confirm-dialog")) || undefined);
+	step("Tab reaches confirmation; Escape and outside clicks keep the files sheet intact", keyboardReady && await panel.$$eval(".file-row", (rows) => rows.length === 2));
+	await panel.click(remove);
+	await panel.click(".confirm-action");
 	const remaining = await until("the file removed", () => panel.$$eval(".file-row", (rows) => rows.length === 1 ? rows[0]?.dataset.path : undefined));
 	step("file removal refreshes the sheet", remaining === "items.json", remaining);
 	await panel.click("#files-back");

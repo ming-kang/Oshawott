@@ -2,7 +2,7 @@ import { prettyJson } from "./json.ts";
 import { computed, defineComponent, onBeforeUnmount, onMounted, shallowRef, watch, type PropType } from "vue";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { blobPart, formatBytes } from "../lib/bytes.ts";
-import { Icon, NativeView, useConfirmation } from "./components.tsx";
+import { Icon, NativeView } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { previewKind } from "./file-preview.ts";
 import type { ChatRef } from "./session.ts";
@@ -85,8 +85,6 @@ const FileRow = defineComponent({
 	},
 	setup(props) {
 		const { pending: downloading, run: runDownload } = useAction();
-		const { pending: removing, run: runRemove } = useAction();
-		const confirmation = useConfirmation();
 		const formatDate = dateFormat ??= new Intl.DateTimeFormat(language(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 		const save = () => runDownload(async () => {
 			const bytes = await props.source.readFile({ path: props.file.path }, context);
@@ -97,14 +95,15 @@ const FileRow = defineComponent({
 			props.controller.overlays.close(false);
 			props.controller.composer.insertText(`/workspace/${props.file.path}`);
 		};
-		const remove = async () => {
-			if (removing.value) return;
-			if (!confirmation.armed.value) return confirmation.arm();
-			await runRemove(async () => {
-				confirmation.reset();
-				await props.source.removeFile({ path: props.file.path }, context);
-				toast(t("files.removed", props.file.path));
-				await props.refresh();
+		const remove = (event: MouseEvent) => {
+			const { path } = props.file;
+			props.controller.overlays.confirm(event, {
+				subject: path, message: t("files.deleteHint"), action: t("files.remove"),
+				run: async () => {
+					await props.source.removeFile({ path }, context);
+					toast(t("files.removed", path));
+					await props.refresh();
+				},
 			});
 		};
 		return () => (
@@ -118,13 +117,12 @@ const FileRow = defineComponent({
 					</button>
 					<div class="file-actions">
 						<button class="icon-btn small file-insert" type="button" title={t("files.insert")} aria-label={`${t("files.insert")}: ${props.file.path}`}
-							disabled={downloading.value || removing.value} onClick={insert}><Icon name="insert" size={15} /></button>
+							disabled={downloading.value} onClick={insert}><Icon name="insert" size={15} /></button>
 						<button class="icon-btn small file-download" type="button" title={t("files.download")} aria-label={`${t("files.download")}: ${props.file.path}`}
-							disabled={downloading.value || removing.value} onClick={() => void save()}><Icon name="download" size={16} /></button>
-						<button class="icon-btn small file-remove" type="button" title={confirmation.armed.value ? t("files.confirm") : t("files.remove")}
-							aria-label={`${confirmation.armed.value ? t("files.confirm") : t("files.remove")}: ${props.file.path}`}
-							data-confirm={confirmation.armed.value ? "" : undefined} disabled={downloading.value || removing.value} onClick={() => void remove()}>
-							{confirmation.armed.value ? t("files.confirm") : <Icon name="trash" size={15} />}
+							disabled={downloading.value} onClick={() => void save()}><Icon name="download" size={16} /></button>
+						<button class="icon-btn small file-remove" type="button" title={t("files.remove")} aria-haspopup="dialog"
+							aria-label={`${t("files.remove")}: ${props.file.path}`} disabled={downloading.value} onClick={remove}>
+							<Icon name="trash" size={15} />
 						</button>
 					</div>
 				</div>

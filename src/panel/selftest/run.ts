@@ -125,7 +125,7 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 		const stats = JSON.parse(new TextDecoder().decode(await storedFile("/workspace/items.json.stats.json")));
 		step("files are persisted when IndexedDB is reopened", new TextDecoder().decode(first) === downloaded && new TextDecoder().decode(again) === downloaded && stats.characters === downloaded.length, JSON.stringify(stats));
 		click('.file-row[data-path="items.json.stats.json"] .file-remove');
-		click('.file-row[data-path="items.json.stats.json"] .file-remove');
+		(await until(() => document.querySelector<HTMLButtonElement>(".confirm-action"))).click();
 		await until(() => all(".file-row").length === 1);
 		step("file removal refreshes the sheet and deletes the stored bytes", all(".file-row")[0]?.dataset.path === "items.json" && await storedFile("/workspace/items.json.stats.json") === undefined);
 		click("#files-back");

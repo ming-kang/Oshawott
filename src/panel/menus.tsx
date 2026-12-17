@@ -4,8 +4,8 @@ import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { t } from "./i18n/index.ts";
 import { compactTokens, sameModel } from "./models.ts";
 import type { PanelController } from "./controller.ts";
-import { Icon, useConfirmation } from "./components.tsx";
-import { toast, toastError, useAction } from "./ui.ts";
+import { Icon } from "./components.tsx";
+import { toast, toastError } from "./ui.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -134,38 +134,25 @@ export const ChatActionsMenu = defineComponent({
 		focus: { type: String, default: "" },
 	},
 	setup(props) {
-		const reset = useConfirmation();
-		const remove = useConfirmation();
-		const { pending, run: perform } = useAction();
 		const menu = shallowRef<HTMLElement>();
 		onMounted(() => {
 			(menu.value?.querySelector<HTMLElement>(props.focus ? `[data-action="${props.focus}"]` : ".menu-item"))?.focus({ preventScroll: true });
 		});
-		const run = async (action: "reset" | "remove") => {
-			const confirmation = action === "reset" ? reset : remove;
-			if (pending.value) return;
-			if (!confirmation.armed.value) return confirmation.arm();
-			await perform(async () => {
-				confirmation.reset();
-				if (action === "reset") {
-					await props.controller.session.with(props.summary.id, (target) => target.reset(context));
-					toast(t("chat.resetDone"));
-				} else {
-					const source = props.controller.requireWorkspace();
-					await source.deleteChat({ id: props.summary.id }, context);
-				}
-				props.controller.overlays.close();
+		const ask = (event: MouseEvent, action: "reset" | "remove") => {
+			const reset = action === "reset";
+			const { controller, summary } = props;
+			controller.overlays.confirm(event, {
+				subject: summary.title || t("chat.untitled"),
+				message: t(reset ? "chat.resetHint" : "chat.deleteHint"),
+				action: t(reset ? "chat.reset" : "chat.deleteAll"),
+				run: async () => {
+					if (reset) {
+						await controller.session.with(summary.id, (target) => target.reset(context));
+						toast(t("chat.resetDone"));
+					} else await controller.requireWorkspace().deleteChat({ id: summary.id }, context);
+				},
+				onSuccess: () => controller.overlays.closeIf("chat-actions"),
 			});
-		};
-		const item = (action: "reset" | "remove", label: string, confirmLabel: string, title?: string) => {
-			const confirmation = action === "reset" ? reset : remove;
-			return (
-				<button class={{ "menu-item": true, danger: action === "remove" }} type="button" role="menuitem" data-action={action}
-					title={title} data-confirm={confirmation.armed.value ? "" : undefined} disabled={pending.value} onClick={() => void run(action)}>
-					<Icon name={action === "reset" ? "refresh" : "trash"} size={14} />
-					<span class="menu-item-name">{confirmation.armed.value ? confirmLabel : label}</span>
-				</button>
-			);
 		};
 		return () => (
 			<div class="popover chat-actions-menu" role="menu" aria-label={`${t("chat.more")}: ${props.summary.title || t("chat.untitled")}`} ref={menu}
@@ -182,8 +169,12 @@ export const ChatActionsMenu = defineComponent({
 					onClick={() => { props.controller.overlays.close(false); props.onRename(); }}>
 					<Icon name="compose" size={14} /><span class="menu-item-name">{t("chat.rename")}</span>
 				</button>
-				{item("reset", t("chat.reset"), t("chat.resetConfirm"), t("chat.resetHint"))}
-				{item("remove", t("chat.delete"), t("chat.confirm"))}
+				<button class="menu-item" type="button" role="menuitem" data-action="reset" aria-haspopup="dialog" onClick={(event) => ask(event, "reset")}>
+					<Icon name="refresh" size={14} /><span class="menu-item-name">{t("chat.reset")}</span>
+				</button>
+				<button class="menu-item danger" type="button" role="menuitem" data-action="remove" aria-haspopup="dialog" onClick={(event) => ask(event, "remove")}>
+					<Icon name="trash" size={14} /><span class="menu-item-name">{t("chat.delete")}</span>
+				</button>
 			</div>
 		);
 	},

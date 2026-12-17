@@ -41,6 +41,7 @@ export async function testAccountLogin(source: Source): Promise<Step[]> {
 
 		phase = "signing out and cancelling a second sign-in";
 		click("#login-out");
+		(await until(() => document.querySelector<HTMLButtonElement>(".confirm-action"))).click();
 		await until(() => account()?.auth === null && control("#login-start"));
 		click("#login-start");
 		await until(() => control("#login-cancel"));

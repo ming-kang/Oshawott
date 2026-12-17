@@ -146,7 +146,7 @@ export async function testModelManagement(source: Source, origin: string): Promi
 		click(`.provider[data-provider="${customId}"] .provider-head`);
 		await until(() => control("#provider-delete"));
 		click("#provider-delete");
-		click("#provider-delete");
+		(await until(() => document.querySelector<HTMLButtonElement>(".confirm-action"))).click();
 		await until(() => !source.providers.value.some((provider) => provider.id === customId));
 		step("provider deletion removes its runtime entry after chats switch models", !source.providers.value.some((provider) => provider.id === customId));
 		customId = undefined;

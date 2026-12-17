@@ -1,5 +1,54 @@
-import { defineComponent, h, nextTick, onBeforeUnmount, Transition, watch } from "vue";
-import type { ActiveOverlay, Overlays } from "./overlay.ts";
+import { defineComponent, h, nextTick, onBeforeUnmount, onMounted, shallowRef, Transition, watch } from "vue";
+import type { ActiveOverlay, Confirmation, Overlays } from "./overlay.ts";
+import { t } from "./i18n/index.ts";
+import { errorMessage } from "./ui.ts";
+
+const ConfirmDialog = defineComponent<{ request: Confirmation; dismiss: () => void }>((props) => {
+	const dialog = shallowRef<HTMLDialogElement>();
+	const pending = shallowRef(false);
+	const error = shallowRef("");
+	onMounted(() => dialog.value!.showModal());
+	onBeforeUnmount(() => dialog.value?.close());
+	const cancel = () => {
+		if (!pending.value) props.dismiss();
+	};
+	const submit = async () => {
+		if (pending.value) return;
+		pending.value = true;
+		error.value = "";
+		try {
+			await props.request.run();
+		} catch (reason) {
+			error.value = errorMessage(reason);
+			pending.value = false;
+			await nextTick();
+			dialog.value?.querySelector<HTMLButtonElement>(".confirm-action")?.focus();
+			return;
+		}
+		if (!dialog.value?.open) return;
+		dialog.value.close();
+		props.dismiss();
+		props.request.onSuccess?.();
+	};
+	return () => (
+		<dialog class="confirm-dialog" ref={dialog} aria-labelledby="confirm-subject" aria-describedby="confirm-message"
+			onCancel={(event) => { event.preventDefault(); cancel(); }}
+			onClick={(event) => { if (event.target === event.currentTarget) cancel(); }}>
+			<div class="confirm-body">
+				<strong id="confirm-subject">{props.request.subject}</strong>
+				<p id="confirm-message">{props.request.message}</p>
+				{props.request.content?.()}
+				{error.value && <div class="confirm-error" role="alert">{error.value}</div>}
+				<div class="confirm-actions">
+					<button class="btn small confirm-cancel" type="button" autofocus disabled={pending.value} onClick={cancel}>{t("settings.cancel")}</button>
+					<button class="btn small danger confirm-action" type="button" aria-busy={pending.value} disabled={pending.value} onClick={submit}>
+						{pending.value && <span class="spinner" />}{props.request.action}
+					</button>
+				</div>
+			</div>
+		</dialog>
+	);
+}, { props: ["request", "dismiss"] });
 
 const POPOVER_GAP = 8;
 const POPOVER_MAX_HEIGHT = 420;
@@ -100,9 +149,14 @@ export const OverlayHost = defineComponent<{ overlays: Overlays }>((props) => {
 		}
 	}, { flush: "post" });
 
+	// A successful deletion may have removed the control the dialog would restore.
+	watch(props.overlays.confirmation, (request) => {
+		if (!request && document.activeElement === document.body && root?.isConnected) focusable(root)[0]?.focus({ preventScroll: true });
+	}, { flush: "post" });
+
 	const keydown = (event: KeyboardEvent) => {
 		const active = props.overlays.current.value;
-		if (!active) return;
+		if (!active || props.overlays.confirmation.value) return;
 		if (event.key === "Escape") {
 			event.preventDefault();
 			props.overlays.close();
@@ -137,6 +191,7 @@ export const OverlayHost = defineComponent<{ overlays: Overlays }>((props) => {
 	// not then land on the base layer's backdrop and dismiss it too.
 	let swallowBackdropClick = 0;
 	const outside = (event: PointerEvent) => {
+		if (props.overlays.confirmation.value) return;
 		const active = props.overlays.current.value;
 		if (active?.kind === "popover" && root && event.target instanceof Node && !root.contains(event.target) && !active.anchor.contains(event.target)) {
 			props.overlays.close();
@@ -187,6 +242,9 @@ export const OverlayHost = defineComponent<{ overlays: Overlays }>((props) => {
 				</div>
 			</Transition>
 		);
-		return <>{layer}{popover && content(popover)}</>;
+		const request = props.overlays.confirmation.value;
+		return <>{layer}{popover && content(popover)}
+			{request && <ConfirmDialog request={request} dismiss={() => { props.overlays.confirmation.value = undefined; }} />}
+		</>;
 	};
 }, { props: ["overlays"] });

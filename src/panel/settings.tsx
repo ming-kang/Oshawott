@@ -2,7 +2,7 @@ import { computed, defineComponent, shallowRef, watch, type PropType } from "vue
 import { type BusyMode, type Preference } from "../contracts/chat.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { ext } from "../platform/webext.ts";
-import { Icon, Logo, Segmented, useConfirmation } from "./components.tsx";
+import { Icon, Logo, Segmented } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { saveLanguage, savedLanguagePreference, t, type LanguagePreference } from "./i18n/index.ts";
 import { toast, useAction } from "./ui.ts";
@@ -34,11 +34,10 @@ export const SettingsSheet = defineComponent({
 		const instructionsBaseline = shallowRef("");
 		const awaitingSync = shallowRef<string>();
 		const instructionsOpen = shallowRef(false);
-		const restore = useConfirmation();
 		const waiting = computed(() => awaitingSync.value !== undefined);
 		const conflict = computed(() => instructionsDirty.value && !waiting.value && controller.store.instructions.value !== instructionsBaseline.value);
 		const instructionsForcedOpen = computed(() => instructionsDirty.value || conflict.value || waiting.value);
-		watch([controller.store.instructions, instructionsPending], ([value, pending]) => {
+		watch([controller.store.instructions, instructionsPending, awaitingSync], ([value, pending]) => {
 			if (pending) return;
 			if (awaitingSync.value !== undefined && value === awaitingSync.value) {
 				awaitingSync.value = undefined;
@@ -62,15 +61,16 @@ export const SettingsSheet = defineComponent({
 				checked={controller.store.preferences.value[key]} disabled={preferencePending.value || !controller.workspace}
 				onChange={(event) => void choosePreference(key, (event.target as HTMLInputElement).checked)} /></label>
 		);
-		const mutateInstructions = (instructions?: string) => runInstructions(async () => {
+		const mutateInstructions = async (instructions?: string) => {
 			const source = controller.requireWorkspace();
-			restore.reset();
+			const updated = instructions === undefined ? await source.resetInstructions(context) : await source.setInstructions({ instructions }, context);
 			instructionsDirty.value = true;
-			awaitingSync.value = undefined;
-			try {
-				awaitingSync.value = instructions === undefined ? await source.resetInstructions(context) : await source.setInstructions({ instructions }, context);
-				toast(t(instructions === undefined ? "settings.instructionsRestored" : "settings.instructionsSaved"));
-			} finally { restore.reset(); }
+			awaitingSync.value = updated;
+			toast(t(instructions === undefined ? "settings.instructionsRestored" : "settings.instructionsSaved"));
+		};
+		const restore = (event: MouseEvent) => controller.overlays.confirm(event, {
+			subject: t("settings.instructions"), message: t("settings.instructionsRestoreHint"), action: t("settings.instructionsRestore"),
+			run: () => mutateInstructions(),
 		});
 		const preview = computed(() => {
 			if (instructionsDirty.value) return t("settings.instructionsUnsaved");
@@ -144,11 +144,10 @@ export const SettingsSheet = defineComponent({
 										}} />
 									<div class="provider-section-action">
 										<button class="btn primary small" id="instructions-save" type="button" disabled={instructionsPending.value || !controller.workspace}
-											onClick={() => void mutateInstructions(instructionsDraft.value)}>{t("settings.instructionsSave")}</button>
-										<button class="btn small" id="instructions-restore" type="button" data-confirm={restore.armed.value ? "" : undefined}
-											disabled={instructionsPending.value || !controller.workspace}
-											onClick={() => restore.armed.value ? void mutateInstructions() : restore.arm()}>
-											{t(restore.armed.value ? "settings.instructionsRestoreConfirm" : "settings.instructionsRestore")}
+											onClick={() => void runInstructions(() => mutateInstructions(instructionsDraft.value))}>{t("settings.instructionsSave")}</button>
+										<button class="btn small" id="instructions-restore" type="button" aria-haspopup="dialog"
+											disabled={instructionsPending.value || !controller.workspace} onClick={restore}>
+											{t("settings.instructionsRestore")}
 										</button>
 									</div>
 									{(conflict.value || waiting.value) && !instructionsPending.value && (
@@ -159,7 +158,6 @@ export const SettingsSheet = defineComponent({
 													awaitingSync.value = undefined;
 													instructionsDirty.value = false;
 													instructionsDraft.value = instructionsBaseline.value = controller.store.instructions.value;
-													restore.reset();
 												}}>{t("settings.instructionsLoadLatest")}</button>
 										</div>
 									)}

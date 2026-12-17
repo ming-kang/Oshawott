@@ -195,3 +195,65 @@
 	opacity: 0;
 	transition: var(--transition-fade);
 }
+
+.confirm-dialog {
+	width: min(340px, calc(100vw - 24px));
+	max-height: calc(100vh - 24px);
+	padding: 0;
+	border: var(--border-width) solid var(--line);
+	border-radius: var(--radius-m);
+	background: var(--raised);
+	color: var(--text);
+	box-shadow: var(--shadow-pop);
+	overflow-wrap: anywhere;
+}
+
+.confirm-dialog::backdrop {
+	background: var(--backdrop);
+}
+
+.confirm-body {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-2);
+	padding: var(--space-4);
+}
+
+#confirm-subject {
+	max-height: 25vh;
+	overflow: auto;
+	font-weight: var(--weight-emphasis);
+}
+
+#confirm-message {
+	margin: 0;
+	color: var(--text-2);
+}
+
+.confirm-error {
+	color: var(--danger);
+}
+
+.confirm-actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: var(--space-2);
+	margin-top: var(--space-1);
+}
+
+.confirm-actions .btn {
+	max-width: 100%;
+	height: auto;
+	min-height: 28px;
+	white-space: normal;
+}
+
+.confirm-action[aria-busy="true"] {
+	position: relative;
+	color: transparent;
+}
+
+.confirm-action .spinner {
+	position: absolute;
+}

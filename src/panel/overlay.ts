@@ -1,4 +1,4 @@
-import { shallowRef, type Component } from "vue";
+import { shallowRef, type Component, type VNodeChild } from "vue";
 
 type OverlayKind = "drawer" | "sheet" | "popover";
 type OverlayId = "chats" | "files" | "settings" | "provider" | "model" | "thinking" | "stop" | "chat-actions";
@@ -17,13 +17,31 @@ type OverlayPlacement = {
 /** `resumed` marks a drawer/sheet restored under a closing popover: the host must not re-focus it. */
 export type ActiveOverlay = OverlayPlacement & { key: number; resumed?: boolean };
 
+export type Confirmation = {
+	subject: string;
+	message: string;
+	action: string;
+	content?: () => VNodeChild;
+	run: () => Promise<unknown>;
+	onSuccess?: () => void;
+};
+
 export class Overlays {
+	readonly confirmation = shallowRef<Confirmation>();
 	readonly current = shallowRef<ActiveOverlay>();
 	/** The drawer/sheet a popover sits above; kept mounted so closing the popover lands back on it. */
 	readonly under = shallowRef<ActiveOverlay>();
 	#key = 0;
 
+	confirm(event: Event, request: Confirmation) {
+		if (!this.current.value || this.confirmation.value) return;
+		// Give the native dialog a focus return target even for pointer activation.
+		if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus({ preventScroll: true });
+		this.confirmation.value = request;
+	}
+
 	open(placement: OverlayPlacement) {
+		this.confirmation.value = undefined;
 		const active = this.current.value;
 		if (placement.stack && active && active.kind !== "popover") {
 			this.under.value = active;
@@ -43,6 +61,7 @@ export class Overlays {
 	}
 
 	close(restoreFocus = true) {
+		this.confirmation.value = undefined;
 		const active = this.current.value;
 		if (!active) return;
 		const under = this.under.value;

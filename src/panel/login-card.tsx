@@ -13,6 +13,7 @@ export const LoginCard = defineComponent({
 	props: {
 		controller: { type: Object as PropType<PanelController>, required: true },
 		provider: { type: Object as PropType<ProviderSummary> },
+		onSignOut: { type: Function as PropType<(event: MouseEvent) => void>, required: true },
 		onSignedIn: { type: Function as PropType<() => void>, required: true },
 	},
 	setup(props) {
@@ -34,10 +35,6 @@ export const LoginCard = defineComponent({
 				await props.controller.requireWorkspace().startLogin({ provider: provider.id }, context);
 			});
 		};
-		const signOut = (provider: ProviderSummary) => void run(async () => {
-			await props.controller.requireWorkspace().removeCredential({ provider: provider.id }, context);
-			toast(t("login.signedOut"));
-		});
 		const pending = (current: LoginView) => (
 			<>
 				<p class="login-status" id="login-status" role="status"><span class="spinner" />{current.progress ?? (current.userCode ? t("login.codeHint") : current.url ? t("login.openHint") : t("login.starting"))}</p>
@@ -80,7 +77,7 @@ export const LoginCard = defineComponent({
 							{provider.auth === "oauth" ? (
 								<>
 									<div class="login-row"><span class="login-title">{t("login.title")}</span><span class="pill" data-on="true">{t("login.signedIn")}</span></div>
-									<button class="btn" id="login-out" type="button" disabled={busy.value} onClick={() => signOut(provider)}>{t("login.signOut")}</button>
+									<button class="btn" id="login-out" type="button" disabled={busy.value} aria-haspopup="dialog" onClick={props.onSignOut}>{t("login.signOut")}</button>
 								</>
 							) : (
 								<>

@@ -54,6 +54,25 @@ export async function testVueComponents(fixture: HTMLElement, step: Step, escape
 		document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
 		step("popover outside dismissal excludes its trigger", kept && !overlays.current.value);
 
+		overlays.open({ id: "settings", kind: "sheet", anchor: firstTrigger, component: makeView() });
+		await nextTick();
+		let attempts = 0;
+		const trigger = host.querySelector<HTMLButtonElement>(".sheet-overlay button")!;
+		trigger.onclick = (event) => overlays.confirm(event, {
+			subject: "Retry", message: "Retry after failure", action: "Apply",
+			run: async () => { if (++attempts === 1) throw new Error("Temporarily unavailable"); },
+		});
+		trigger.click();
+		await nextTick();
+		const apply = host.querySelector<HTMLButtonElement>(".confirm-action")!;
+		apply.click();
+		apply.click();
+		await until(() => host.querySelector(".confirm-dialog [role=alert]") && document.activeElement === apply);
+		apply.click();
+		await until(() => !host.querySelector(".confirm-dialog"));
+		step("confirmation ignores duplicate submission and lets the user retry after failure", attempts === 2 && document.activeElement === trigger);
+		overlays.close();
+
 		const transcript = new TranscriptFixture(actions);
 		fixture.append(transcript.element);
 		await transcript.update({ kind: "loading" });

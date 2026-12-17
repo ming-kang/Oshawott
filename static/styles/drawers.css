@@ -279,15 +279,6 @@
 	color: var(--danger);
 }
 
-.chat-actions-menu .menu-item[data-confirm] {
-	background: var(--fill-ghost-hover);
-	font-weight: var(--weight-emphasis);
-}
-
-.chat-actions-menu .menu-item.danger[data-confirm] {
-	background: var(--danger-soft);
-}
-
 .chat-title mark {
 	border-radius: 2px;
 	background: color-mix(in srgb, var(--accent) 24%, transparent);
