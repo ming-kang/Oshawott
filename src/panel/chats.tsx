@@ -1,12 +1,12 @@
-import { computed, defineComponent, nextTick, shallowRef, watch, type PropType } from "vue";
+import { computed, defineComponent, nextTick, onBeforeUnmount, shallowRef, watch, type PropType } from "vue";
 import type { ChatStatus, ChatSummary } from "../contracts/chat.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
-import { groupChats, listedChats, type ChatGroupKey } from "./chat-groups.ts";
+import { ATTENTION, groupChats, listedChats, type ChatGroupKey } from "./chat-groups.ts";
 import { Icon, Logo } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { language, t } from "./i18n/index.ts";
 import { ChatActionsMenu } from "./menus.tsx";
-import { useAction } from "./ui.ts";
+import { toast, useAction } from "./ui.ts";
 
 /** Bumped at each midnight so "today/yesterday" groups roll over while the panel stays open. */
 const midnightTick = shallowRef(Date.now());
@@ -29,6 +29,53 @@ const SEARCH_THRESHOLD = 6;
 let dayFormat: Intl.DateTimeFormat | undefined;
 let timeFormat: Intl.DateTimeFormat | undefined;
 const statusLabel = (status: ChatStatus) => status === "idle" ? "" : t(`chat.status.${status}`);
+
+export const ChatsButton = defineComponent({
+	props: { controller: { type: Object as PropType<PanelController>, required: true } },
+	setup({ controller }) {
+		const { store } = controller;
+		const activity = computed(() => {
+			const others = store.chats.value.filter((chat) => chat.id !== store.id.value);
+			return ATTENTION.map((status) => ({ status, count: others.filter((chat) => chat.status === status).length }))
+				.filter(({ count }) => count);
+		});
+		// Only announce observed transitions on a healthy connection. Let brief gaps between
+		// task-graph and document updates settle, and coalesce simultaneous finishes.
+		const ended = new Set<number>();
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		onBeforeUnmount(() => clearTimeout(timer));
+		watch([store.chats, store.loaded, store.reconnecting], ([next, loaded, reconnecting], [previous, wasLoaded, wasReconnecting]) => {
+			if (!loaded || !wasLoaded || reconnecting || wasReconnecting) {
+				ended.clear();
+				clearTimeout(timer);
+				timer = undefined;
+				return;
+			}
+			const running = new Set(previous.filter((chat) => chat.status === "running").map((chat) => chat.id));
+			for (const chat of next) {
+				if (chat.id === store.id.value || chat.status !== "idle") ended.delete(chat.id);
+				else if (running.has(chat.id)) ended.add(chat.id);
+			}
+			if (!ended.size || timer !== undefined) return;
+			timer = setTimeout(() => {
+				timer = undefined;
+				const done = store.chats.value.filter((chat) => ended.has(chat.id) && chat.id !== store.id.value);
+				ended.clear();
+				if (done.length === 1) toast(t("chat.backgroundDone", done[0]!.title || t("chat.untitled")));
+				else if (done.length) toast(t("chat.backgroundCount", done.length));
+			}, 800);
+		});
+		return () => {
+			const first = activity.value[0];
+			const mark = first?.status === "approval" ? first.count : first?.status === "failed" ? "!" : first?.status === "retrying" ? "↻" : "";
+			const label = [t("chat.list"), ...activity.value.map(({ status, count }) => `${statusLabel(status)}: ${count}`)].join(" · ");
+			return <button class="icon-btn" id="chats-toggle" type="button" title={label} aria-label={label} ref={controller.chatsButton} onClick={() => controller.openChats()}>
+				<Icon name="menu" size={18} />
+				{first && <span class="chat-badge" data-status={first.status}>{mark}</span>}
+			</button>;
+		};
+	},
+});
 
 const ChatRow = defineComponent({
 	props: {
@@ -121,7 +168,8 @@ const ChatRow = defineComponent({
 							<div class="chat-row" onContextmenu={(event) => { event.preventDefault(); openMenu(); }}>
 								<button class="chat-select" type="button" data-action="select"
 									aria-label={`${title.value}${status ? `, ${status}` : ""}, ${t("chat.lastActive")} ${when}`}
-									aria-current={props.current ? "true" : undefined} onClick={() => props.controller.selectChat(props.summary.id)}
+									aria-current={props.current ? "true" : undefined}
+									onClick={() => props.approval === undefined ? props.controller.selectChat(props.summary.id) : props.controller.selectVersion(props.approval)}
 									onKeydown={(event) => {
 										if (event.key === "F2") { event.preventDefault(); startRename(); }
 										else if (event.key === "Delete") { event.preventDefault(); openMenu("remove"); }
@@ -152,8 +200,16 @@ export const ChatDrawer = defineComponent({
 		const { store } = props.controller;
 		const chats = computed(() => listedChats(store.chats.value));
 		const currentGroup = computed(() => store.chats.value.find((chat) => chat.id === store.id.value)?.group);
-		const approvals = computed(() => new Map(store.chats.value.filter((chat) => chat.status === "approval" && !chat.shown)
-			.map((chat) => [chat.group, chat.id])));
+		// Start after the open version, so repeated reviews can visit every pending sibling.
+		const approvals = computed(() => {
+			const pending = store.chats.value.filter((chat) => chat.status === "approval");
+			const start = pending.findIndex((chat) => chat.id === store.id.value) + 1;
+			const targets = new Map<number, number>();
+			for (const chat of [...pending.slice(start), ...pending.slice(0, start)]) {
+				if (chat.id !== store.id.value && !targets.has(chat.group)) targets.set(chat.group, chat.id);
+			}
+			return targets;
+		});
 		const query = shallowRef("");
 		const searchable = computed(() => chats.value.length >= SEARCH_THRESHOLD);
 		watch(searchable, (shown) => { if (!shown) query.value = ""; });

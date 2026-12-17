@@ -93,7 +93,6 @@ export function serveChat(host: FacetHost<Principal>, services: FacetServices) {
 						}, requestId);
 						if (!admission.admitted) return admission.submissionId;
 						admitted = true;
-						await forgetAllowedSites(tx, target.id);
 						if (tabId !== undefined) {
 							// A new user message re-binds the tab: the next tool call binds its current origin.
 							retarget(await tx.doc(TargetDoc, target.id), tabId, undefined);
@@ -187,6 +186,7 @@ export function serveChat(host: FacetHost<Principal>, services: FacetServices) {
 				await target.abort(ctx);
 				await target.reset(undefined, ctx);
 				await harness.commit(async (tx) => {
+					await forgetAllowedSites(tx, target.id);
 					const summary = (await tx.doc(WorkspaceDoc)).chats.find((chat) => chat.id === id);
 					if (summary) summary.updatedAt = services.now();
 				}, ctx);

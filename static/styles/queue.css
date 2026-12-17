@@ -218,6 +218,7 @@
 
 .approval-head {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 8px;
 	min-width: 0;
@@ -232,13 +233,16 @@
 	flex: none;
 }
 
-.approval-site {
-	overflow: hidden;
-	margin-left: auto;
-	color: var(--text-3);
+.approval-site,
+.approval-scope {
+	color: var(--text-2);
 	font: var(--font-ui-secondary);
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	overflow-wrap: anywhere;
+}
+
+.approval-site {
+	margin-left: auto;
+	unicode-bidi: isolate;
 }
 
 .approval-target {
@@ -252,8 +256,13 @@
 	line-clamp: 3;
 }
 
+.approval-actions [data-decision="allowSite"] {
+	margin-right: auto;
+}
+
 .approval-actions {
 	display: flex;
+	flex-wrap: wrap;
 	justify-content: flex-end;
 	gap: 6px;
 }

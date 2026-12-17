@@ -298,7 +298,7 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 
 	/** `approval`, keeping a note `tabOf` made before the call parked for the rerun, which no longer sees it. */
 	const approve = (api: ToolExecutionApi, ask: boolean, tool: string, target: string, url: string, context: Context, note?: string) =>
-		approval(api, ask, { tool, target, site: siteOf(url) }, context, note === undefined ? undefined : { note });
+		approval(api, ask, { tool, target, site: siteOf(url), url }, context, note);
 	const parkedNote = (api: ToolExecutionApi) => (api.checkpoint as { note?: string } | undefined)?.note;
 
 	/**
@@ -667,7 +667,11 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 			const { tab, note: seen, target: onTarget } = await tabOf(args.tabId, api, context);
 			const note = seen ?? parkedNote(api);
 			const url = args.url === undefined ? undefined : openableUrl(args.url);
-			const park = await approve(api, confirmActions(), "tab_navigate", url ?? HISTORY_LABEL[args.history!]!, url ?? tab.url, context, note);
+			// History back/forward has no known destination. The current site is only a label.
+			const park = await approval(api, confirmActions(), {
+				tool: "tab_navigate", target: url ?? HISTORY_LABEL[args.history!]!, site: siteOf(url ?? tab.url),
+				url: args.history === "reload" ? tab.url : url,
+			}, context, note);
 			if (park) return park;
 			const next = await browser(context, (browser) => browser.navigateTab({ tabId: tab.tabId, ...(url === undefined ? { history: args.history } : { url }) }, context));
 			if (onTarget) await editTarget(api, context, (doc) => bindOrigin(doc, originOf(next.url)));

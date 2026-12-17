@@ -189,6 +189,32 @@
 	white-space: nowrap;
 }
 
+#chats-toggle {
+	position: relative;
+}
+
+.chat-badge {
+	position: absolute;
+	top: -2px;
+	right: -2px;
+	min-width: 16px;
+	padding: 0 3px;
+	border-radius: 10px;
+	background: var(--warn);
+	box-shadow: 0 0 0 2px var(--surface);
+	color: var(--surface);
+	font: var(--font-ui-tertiary);
+	font-weight: var(--weight-emphasis);
+	line-height: 16px;
+}
+
+.chat-badge:empty {
+	top: 3px;
+	right: 3px;
+	min-width: 8px;
+	height: 8px;
+}
+
 .chat-status-dot {
 	flex: none;
 	width: 6px;
@@ -197,6 +223,7 @@
 	background: var(--text-3);
 }
 
+.chat-badge[data-status="running"],
 .chat-status-dot[data-status="running"] {
 	background: var(--accent);
 	animation: chat-pulse 1.4s ease-in-out infinite;
@@ -207,11 +234,13 @@
 	color: var(--warn);
 }
 
+.chat-status-dot[data-status="retrying"],
 .chat-status-dot[data-status="approval"],
 .chat-status-dot[data-status="waiting"] {
 	background: var(--warn);
 }
 
+.chat-badge[data-status="failed"],
 .chat-status-dot[data-status="failed"] {
 	background: var(--danger);
 }

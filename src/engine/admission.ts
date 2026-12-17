@@ -1,4 +1,5 @@
 import { AgentDoc, type Conversation, type InputSubmissionDraft, type SubmissionId, type Tx } from "@earendil-works/pi-durable";
+import { forgetAllowedSites } from "./approvals.ts";
 import { requireContentVision } from "./attachments.ts";
 import { WorkspaceDoc, type WorkspaceChat, type WorkspaceState } from "./docs.ts";
 import { type FacetServices, gone } from "./facet-services.ts";
@@ -22,6 +23,7 @@ export async function admitInput(
 	const agent = await tx.doc(AgentDoc, target.id);
 	requireContentVision(services.models, agent.model, draft.content);
 	const submissionId = await target.admit(tx, draft);
+	await forgetAllowedSites(tx, target.id);
 	summary.updatedAt = services.now();
 	return { admitted: true, submissionId, summary, workspace };
 }

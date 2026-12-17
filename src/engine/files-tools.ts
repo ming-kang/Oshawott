@@ -190,7 +190,7 @@ function fetchTool({ fetch: request, confirmActions }: FilesToolsOptions) {
 			if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("Only http and https URLs can be fetched.");
 			const method = args.method ?? "GET";
 			if (method !== "GET" && method !== "HEAD") {
-				const park = await approval(api, confirmActions?.() === true, { tool: "fetch", target: `${method} ${url.href}`, site: hostOf(url.href) }, context);
+				const park = await approval(api, confirmActions?.() === true, { tool: "fetch", target: `${method} ${url.href}`, site: hostOf(url.href), url: url.href }, context);
 				if (park) return park;
 			}
 			const signal = AbortSignal.any([AbortSignal.timeout(FETCH_TIMEOUT_MS), ...(context.abortSignal ? [context.abortSignal] : [])]);

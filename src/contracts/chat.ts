@@ -109,11 +109,11 @@ export const PREFERENCE_DEFAULTS: Readonly<Preferences> = {
 	autoTitle: false, autoCompaction: true, autoRetry: true, confirmActions: false, nativeInput: true,
 };
 
-/** `allowSite`: allow this and every later action on the same site until the user's next message. */
+/** `allowSite`: allow eligible actions on this exact HTTP(S) origin until the user's next message. */
 export const ApprovalDecision = oneOf("allow", "deny", "allowSite");
 export type ApprovalDecision = Static<typeof ApprovalDecision>;
 /** An action waiting for the user's yes or no: the tool, what it acts on (an element, a URL) and the site. */
-export const ApprovalView = obj({ id: str(), tool: str(), target: str(), site: str() });
+export const ApprovalView = obj({ id: str(), tool: str(), target: str(), site: str(), origin: opt(str()) });
 export type ApprovalView = Static<typeof ApprovalView>;
 
 export const ChatConfiguration = obj({ model: ModelRef, thinkingLevel: opt(ThinkingLevel) });
@@ -141,7 +141,7 @@ export type AttachmentInput = Static<typeof AttachmentInput>;
 const AttachmentInputs = arr(AttachmentInput, { max: MAX_ATTACHMENTS });
 
 /** `approval`: an action waits for the user's yes or no. */
-export const ChatStatus = oneOf("idle", "running", "waiting", "failed", "approval");
+export const ChatStatus = oneOf("idle", "running", "retrying", "waiting", "failed", "approval");
 export type ChatStatus = Static<typeof ChatStatus>;
 /**
  * Where a version branched from its group: the chat it was made from, the last entry of that chat's history it keeps
@@ -177,7 +177,7 @@ export const PROVIDER_USAGE_CHANGED = "provider_usage_changed";
 const MAX_INSTRUCTIONS_CHARS = 100_000;
 
 export const Workspace = remote("oshawott.workspace", {
-	version: 14,
+	version: 15,
 	params: {},
 	hostAddress: () => EngineHost(),
 	state: {
@@ -243,7 +243,7 @@ const PanelEntryQuery = obj({
 type PanelEntryQuery = Static<typeof PanelEntryQuery>;
 
 export const Chat = remote("oshawott.chat", {
-	version: 10,
+	version: 11,
 	params: { id: int() },
 	hostAddress: () => EngineHost(),
 	state: {

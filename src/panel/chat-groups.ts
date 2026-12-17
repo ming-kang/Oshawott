@@ -1,7 +1,7 @@
-import type { ChatStatus, ChatSummary } from "../contracts/chat.ts";
+import type { ChatSummary } from "../contracts/chat.ts";
 
 /** What a conversation shows when any of its versions is in it. */
-const ATTENTION: readonly ChatStatus[] = ["approval", "running"];
+export const ATTENTION = ["approval", "failed", "retrying", "running", "waiting"] as const;
 
 /**
  * One row per conversation: the version its group shows, as recent as its latest version, and asking for attention
@@ -22,12 +22,12 @@ export function listedChats(chats: readonly ChatSummary[]): ChatSummary[] {
 	});
 }
 
-export type ChatGroupKey = "today" | "yesterday" | "week" | "earlier";
+export type ChatGroupKey = "approval" | "today" | "yesterday" | "week" | "earlier";
 type ChatGroup = { key: ChatGroupKey; chats: ChatSummary[] };
 /** `query` matches titles as the list shows them: an untitled chat by the `untitled` label. */
 type ChatSearch = { query: string; untitled: string };
 
-/** Newest first, bucketed by local calendar day; a search keeps the chats whose title contains its query. */
+/** Approvals first, then newest first by local calendar day. Search only the title as shown. */
 export function groupChats(chats: readonly ChatSummary[], now: number, search: ChatSearch = { query: "", untitled: "" }): ChatGroup[] {
 	const startOfDay = (daysAgo: number) => {
 		const date = new Date(now);
@@ -39,9 +39,9 @@ export function groupChats(chats: readonly ChatSummary[], now: number, search: C
 	const bounds: [ChatGroupKey, number][] = [["today", startOfDay(0)], ["yesterday", startOfDay(1)], ["week", startOfDay(7)]];
 	const needle = search.query.trim().toLowerCase();
 	const groups = new Map<ChatGroupKey, ChatSummary[]>();
-	for (const chat of [...chats].sort((a, b) => b.updatedAt - a.updatedAt)) {
+	for (const chat of [...chats].sort((a, b) => Number(b.status === "approval") - Number(a.status === "approval") || b.updatedAt - a.updatedAt)) {
 		if (needle && !(chat.title || search.untitled).toLowerCase().includes(needle)) continue;
-		const key = bounds.find(([, start]) => chat.updatedAt >= start)?.[0] ?? "earlier";
+		const key = chat.status === "approval" ? "approval" : bounds.find(([, start]) => chat.updatedAt >= start)?.[0] ?? "earlier";
 		const group = groups.get(key);
 		if (group) group.push(chat);
 		else groups.set(key, [chat]);

@@ -4,6 +4,7 @@ import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, InMemor
 import type { Storage } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import type { Dialog, InputStep, Tab } from "../src/contracts/browser.ts";
+import type { ApprovalView } from "../src/contracts/chat.ts";
 import type { Aimed } from "../src/contracts/page.ts";
 import { DECLINED } from "../src/engine/approvals.ts";
 import { ChatFiles, type FileBackend } from "../src/engine/files.ts";
@@ -85,7 +86,7 @@ async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>
 		return results.at(-1)!.model![0] as unknown as ToolResult;
 	};
 	/** Waits for the pending approval and answers it. */
-	const decide = async (decision: "allow" | "deny", check?: (asked: { tool: string; target: string; site: string }) => void) => {
+	const decide = async (decision: "allow" | "deny", check?: (asked: ApprovalView) => void) => {
 		const [asked] = await until(() => chat.approvals.value.length ? chat.approvals.value : undefined, "the approval request");
 		check?.(asked!);
 		await chat.decide({ id: asked!.id, decision }, context);
@@ -93,7 +94,7 @@ async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>
 	return {
 		get workspace() { return panel.workspace; },
 		get chat() { return chat; },
-		chatId, start, call, clicks, opened, decide,
+		chatId, start, call, clicks, opened, decide, faux,
 		/** Closes the Engine and opens another on the same storage, as when the browser recycles it. */
 		restart: async () => {
 			await panel.close();
@@ -237,7 +238,7 @@ test("with confirmation on, unsafe page actions wait for allow/deny and refusals
 		await until(() => f.workspace.preferences.value.confirmActions || undefined, "the preference");
 		const answer = (decision: "allow" | "deny", expectedClicks: number[]) => async () => {
 			const [asked] = await until(() => f.chat.approvals.value.length ? f.chat.approvals.value : undefined, "the approval request");
-			assert.deepEqual({ ...asked, id: "" }, { id: "", tool: "page_click", target: "Buy now (button)", site: "example.com" });
+			assert.deepEqual({ ...asked, id: "" }, { id: "", tool: "page_click", target: "Buy now (button)", site: "example.com", origin: "https://example.com" });
 			assert.deepEqual(f.clicks, expectedClicks, "nothing is clicked while the request waits");
 			await f.chat.decide({ id: asked!.id, decision }, context);
 		};
@@ -480,6 +481,7 @@ test("fetch asks before a non-GET request only when confirmation is on", async (
 				assert.equal(asked.tool, "fetch");
 				assert.equal(asked.target, "POST https://api.example/data");
 				assert.equal(asked.site, "api.example");
+				assert.equal(asked.origin, "https://api.example");
 			}));
 	} finally {
 		await f.close();
@@ -506,15 +508,118 @@ test("tab_open opens http(s) URLs directly when confirmation is off and asks onl
 	}
 });
 
-test("a waiting approval outlives a recycled Engine, and Stop withdraws one", async () => {
-	const f = await fixture([tab(7, "example.com")], { storage: persistentStorage() });
+test("site approval covers this origin only, including later calls, and expires on the next message", async () => {
+	const f = await fixture([tab(7, "example.com"), { ...tab(8, "local"), url: "file:///tmp/example.com" }]);
 	try {
+		await f.workspace.setPreference({ key: "confirmActions", enabled: true }, context);
+		const open = (url: string) => fauxToolCall("tab_open", { url });
+		f.faux.setResponses([
+			fauxAssistantMessage([open("https://example.com/a"), open("https://example.com/b"), open("http://example.com/")], { stopReason: "toolUse" }),
+			fauxAssistantMessage(open("https://example.com/c"), { stopReason: "toolUse" }),
+			fauxAssistantMessage(open("https://example.com:8080/"), { stopReason: "toolUse" }),
+			fauxAssistantMessage(fauxToolCall("page_click", { tabId: 8, ref: "e1" }), { stopReason: "toolUse" }),
+			fauxAssistantMessage(fauxToolCall("tab_close", { tabId: 7 }), { stopReason: "toolUse" }),
+			fauxAssistantMessage("Done."),
+		]);
+		await f.chat.send({ text: "go", requestId: "batch" }, context);
+		const pending = () => f.chat.approvals.value;
+		await until(() => pending().length === 3, "three questions");
+		const decide = async (tool: string, origin: string | undefined, decision: "allowSite" | "deny") => {
+			const item = await until(() => pending().find((item) => item.tool === tool && item.origin === origin), `${tool} on ${origin}`);
+			await f.chat.decide({ id: item.id, decision }, context);
+		};
+		await decide("tab_open", "https://example.com", "allowSite");
+		await decide("tab_open", "http://example.com", "deny");
+		await decide("tab_open", "https://example.com:8080", "deny");
+		assert.deepEqual(f.opened.sort(), ["https://example.com/a", "https://example.com/b", "https://example.com/c"]);
+		for (const tool of ["page_click", "tab_close"]) {
+			await decide(tool, undefined, "allowSite");
+			await decide(tool, undefined, "deny");
+		}
+		await until(() => f.workspace.chats.value[0]?.status === "idle", "run ended");
+		assert.deepEqual(f.clicks, []);
+		await f.call("tab_open", { url: "https://example.com/d" }, undefined, () => f.decide("deny"));
+		assert.equal(f.opened.length, 3);
+	} finally {
+		await f.close();
+	}
+});
+
+test("a fork has independent approvals, but its pending version shares the toolbar count", async () => {
+	const badges: string[] = [];
+	const f = await fixture([tab(7, "example.com")], { browser: { badge: async ({ text }) => { badges.push(text); return null; } } });
+	try {
+		await f.workspace.setPreference({ key: "confirmActions", enabled: true }, context);
+		await f.call("tabs_list", {});
+		const open = (url: string) => fauxAssistantMessage(fauxToolCall("tab_open", { url }), { stopReason: "toolUse" });
+		f.faux.setResponses([open("https://example.com/a"), open("https://other.example/"), open("https://example.com/b")]);
+		await f.chat.send({ text: "first", requestId: "first" }, context);
+		const question = await until(() => f.chat.approvals.value[0]);
+		await f.chat.decide({ id: question.id, decision: "allowSite" }, context);
+		await until(() => f.chat.approvals.value[0]?.origin === "https://other.example");
+		const entry = f.chat.view.value!.entries.findLast((item) => item.model?.some((message) => message.role === "user"))!.id;
+		const branch = await f.workspace.forkChat({ id: f.chatId, entry, text: "edit", requestId: "edit" }, context);
+		await until(() => f.workspace.chats.value.filter((chat) => chat.status === "approval").length === 2, "both versions awaiting approval");
+		await f.workspace.showVersion({ id: f.chatId }, context);
+		await f.chat.reset(context);
+		await until(() => f.workspace.chats.value.find((chat) => chat.id === f.chatId)?.status === "idle");
+		assert.deepEqual(f.opened, ["https://example.com/a"]);
+		assert.equal(badges.at(-1), "1");
+		assert.ok(!badges.includes("2"));
+		await f.workspace.deleteChat({ id: branch }, context);
+		await until(() => badges.at(-1) === "", "deleting the group clears the badge");
+	} finally {
+		await f.close();
+	}
+});
+
+test("a new queued message revokes site scope on parked questions, even after restart", async () => {
+	const target = tab(7, "example.com");
+	const f = await fixture([target], { storage: persistentStorage() });
+	try {
+		await f.workspace.setPreference({ key: "confirmActions", enabled: true }, context);
+		await f.start("page_click", { ref: "e1" }, 7);
+		const question = await until(() => f.chat.approvals.value[0]);
+		assert.equal(question.origin, "https://example.com");
+		await f.chat.send({ text: "next", requestId: "queued", whenBusy: "followUp" }, context);
+		await f.restart();
+		const parked = await until(() => f.chat.approvals.value[0]);
+		assert.equal(parked.origin, undefined);
+		await f.chat.decide({ id: parked.id, decision: "allowSite" }, context);
+		assert.equal(f.chat.approvals.value[0]?.id, question.id);
+		target.url = "http://example.com/";
+		await f.chat.decide({ id: parked.id, decision: "allow" }, context);
+		await until(() => f.chat.view.value?.entries.some((entry) => entry.kind === "pi.tool-result"));
+		assert.deepEqual(f.clicks, [], "a tab moved to a different origin while parked");
+	} finally {
+		await f.close();
+	}
+});
+
+test("a waiting approval outlives a recycled Engine, and Stop withdraws one", async () => {
+	const badges: string[] = [];
+	let fail = true;
+	const f = await fixture([tab(7, "example.com")], { storage: persistentStorage(), browser: {
+		badge: async ({ text }) => {
+			if (text && fail) {
+				fail = false;
+				throw new Error("injected badge failure");
+			}
+			badges.push(text);
+			return null;
+		},
+	} });
+	try {
+		await until(() => badges.at(-1) === "", "startup clears stale badge");
 		await f.workspace.setPreference({ key: "confirmActions", enabled: true }, context);
 		await until(() => f.workspace.preferences.value.confirmActions || undefined, "the preference");
 		const asked = () => until(() => f.chat.approvals.value[0], "the approval request");
 		const clicked = await f.call("page_click", { ref: "e1" }, 7, async () => {
 			const before = await asked();
+			await until(() => badges.at(-1) === "1", "badge recovered after a failed write");
+			badges.length = 0;
 			await f.restart();
+			await until(() => badges.at(-1) === "1", "badge restored after restart");
 			assert.deepEqual(await asked(), before, "the question is stored, not held by the Engine that asked it");
 			assert.deepEqual(f.clicks, []);
 			await f.chat.decide({ id: before.id, decision: "allow" }, context);
@@ -527,6 +632,7 @@ test("a waiting approval outlives a recycled Engine, and Stop withdraws one", as
 		await asked();
 		await f.chat.abort(context);
 		await until(() => f.chat.approvals.value.length === 0 || undefined, "the question Stop withdrew");
+		await until(() => badges.at(-1) === "", "badge cleared after Stop");
 
 		const denied = await f.call("page_click", { ref: "e1" }, 7, async () => {
 			const waiting = await asked();

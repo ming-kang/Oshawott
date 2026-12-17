@@ -18,16 +18,19 @@ const ApprovalItem = defineComponent({
 			if (pending.value) return;
 			pending.value = true;
 			void props.controller.session.opened.decide({ id: props.item.id, decision }, BACKGROUND_CONTEXT)
-				.catch((error) => { pending.value = false; toastError(error); });
+				.catch(toastError).finally(() => { pending.value = false; });
 		};
 		return () => {
 			const look = toolLook(props.item.tool, {});
 			return (
 				<article class="approval" data-approval={props.item.id} data-tool={props.item.tool} role="alertdialog" aria-label={t("approval.title")}>
 					<div class="approval-head"><span class="tool-icon"><Icon name={look.icon} size={14} /></span>
-						<strong>{t("approval.ask", look.label)}</strong><span class="approval-site">{props.item.site}</span></div>
+						<strong>{t("approval.ask", look.label)}</strong><span class="approval-site">{props.item.origin ?? props.item.site}</span></div>
 					<div class="approval-target" title={props.item.target}>{props.item.target}</div>
+					{props.item.origin && <div class="approval-scope" id={`scope-${props.item.id}`}>{t("approval.scope")}</div>}
 					<div class="approval-actions">
+						{props.item.origin && <button class="btn small" type="button" data-decision="allowSite" aria-describedby={`scope-${props.item.id}`}
+							disabled={pending.value} onClick={() => decide("allowSite")}>{t("approval.site")}</button>}
 						<button class="btn small ghost" type="button" data-decision="deny" disabled={pending.value} onClick={() => decide("deny")}>{t("approval.deny")}</button>
 						<button class="btn small primary" type="button" data-decision="allow" disabled={pending.value} onClick={() => decide("allow")}>{t("approval.allow")}</button>
 					</div>

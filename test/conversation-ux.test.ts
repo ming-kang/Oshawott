@@ -68,6 +68,8 @@ const summary = (workspace: Awaited<ReturnType<typeof fixture>>["workspace"], id
 test("list status distinguishes queued waits and ignores intentional aborts", () => {
 	const inbox = { items: [{ id: 1, mode: "followUp", content: "later" }] } as unknown as InboxState;
 	assert.equal(chatStatus({ inbox }, []), "waiting");
+	const live: LiveState = { run: { taskId: 1 as never, inputs: [], turns: 1 }, generation: { attempt: 1, retry: { from: 1, at: 2, error: "busy" } } };
+	assert.equal(chatStatus({ live }, []), "retrying", "a retry waits even while the run is live");
 	const aborted = { runFailure: { reason: "aborted", taskId: 1, inputs: [] } } as unknown as LiveState;
 	assert.equal(chatStatus({ live: aborted }, []), "idle");
 	const failed = { runFailure: { reason: "model_error", taskId: 1, inputs: [] } } as unknown as LiveState;

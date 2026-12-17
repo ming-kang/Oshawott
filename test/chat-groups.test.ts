@@ -32,5 +32,6 @@ test("a conversation is listed once, as its shown version, with its versions' la
 	const version = (id: number, updatedAt: number, status: ChatSummary["status"], shown: boolean): ChatSummary =>
 		({ ...chat(id, "Tides", updatedAt), group: 1, status, shown });
 	const listed = listedChats([version(1, 30, "approval", false), version(2, 10, "failed", true), chat(3, "Invoices", 20)]);
+	assert.deepEqual(groupChats(listed, Date.now()).map((group) => group.key), ["approval", "earlier"]);
 	assert.deepEqual(listed.map((item) => [item.id, item.updatedAt, item.status]), [[2, 30, "approval"], [3, 20, "idle"]]);
 });

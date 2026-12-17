@@ -109,7 +109,16 @@ try {
 	const afterDeny = await tab.$eval("#out", (p) => p.textContent);
 	await ask("Click the button");
 	await approval();
-	await panel.click('#approvals [data-decision="allow"]');
+	await panel.click("#new-chat");
+	await until("the pending chat count", () => panel.$eval('#chats-toggle [data-status="approval"]', (badge) => badge.textContent === "1" || undefined).catch(() => undefined));
+	await panel.click("#chats-toggle");
+	await panel.waitForSelector('.chat-item [data-action="approval"]');
+	await panel.click('.chat-item [data-action="approval"]');
+	await approval();
+	const scope = await panel.$eval(".approval-site", (site) => site.textContent);
+	step("the drawer reopens a pending chat with its precise site and a separate one-time choice",
+		scope === new URL(site.url).origin && Boolean(await panel.$('#approvals [data-decision="allow"]')), scope);
+	await panel.click('#approvals [data-decision="allowSite"]');
 	await idle("the allowed click", '.tool[data-tool="page_click"][data-status="done"]');
 	const afterAllow = await tab.$eval("#out", (p) => p.textContent);
 	const cleared = await panel.$eval("#approvals", (bar) => bar.hidden);

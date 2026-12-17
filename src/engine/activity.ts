@@ -8,7 +8,7 @@ import { ApprovalsDoc } from "./approvals.ts";
 import { WorkspaceDoc, type WorkspaceChat } from "./docs.ts";
 import { Published } from "./published.ts";
 
-type ChatActivity = { id: number; status: ChatStatus };
+type ChatActivity = { id: number; group: number; status: ChatStatus };
 export type ActivitySnapshot = { items: ChatActivity[] };
 type Approvals = { items: readonly unknown[] };
 type Docs = { live?: LiveState; inbox?: InboxState; approvals?: Approvals };
@@ -24,6 +24,7 @@ const asConversation = (id: number): ConversationId => id as ConversationId;
 export function chatStatus(docs: Docs | undefined, tasks: readonly TaskGraphNode[]): ChatStatus {
 	if (docs?.approvals?.items.length) return "approval";
 	const live = docs?.live;
+	if (live?.generation?.retry || live?.compactions?.some((item) => item.retry)) return "retrying";
 	const running = Boolean(live?.run || live?.compactions?.length)
 		|| tasks.some((task) => task.state.status === "pending" || task.state.status === "running" || task.state.status === "completing");
 	if (running) return "running";
@@ -235,7 +236,7 @@ export class ConversationActivity {
 			tasksByChat.set(task.conversationId as number, list);
 		}
 		const items = this.#chats.map((chat) => ({
-			id: chat.id,
+			id: chat.id, group: chat.group ?? chat.id,
 			status: chatStatus(this.#docs.get(chat.id), tasksByChat.get(chat.id) ?? []),
 		}));
 		for (const { id, status } of items) {
@@ -244,7 +245,7 @@ export class ConversationActivity {
 			if (previous === "running" && status !== "running") this.#recordActivity(id);
 		}
 		const shown = this.#published.value.items;
-		if (items.length === shown.length && items.every((item, index) => shown[index]?.id === item.id && shown[index].status === item.status)) return;
+		if (items.length === shown.length && items.every((item, index) => shown[index]?.id === item.id && shown[index].group === item.group && shown[index].status === item.status)) return;
 		this.#published.set({ items }, context);
 	}
 

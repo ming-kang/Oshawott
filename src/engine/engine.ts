@@ -159,15 +159,41 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 	const activity = new ConversationActivity({ harness, now, onError });
 	await activity.start(context);
 	// The toolbar button counts the chats waiting for the user's yes or no, so a question is seen with the panel closed.
-	let badge = "";
+	let desired = "";
+	let written: string | undefined; // Unknown on startup: even an empty workspace must clear a stale badge.
+	let writing = false;
+	let retryBadge: ReturnType<typeof setTimeout> | undefined;
+	let delay = 500;
+	const flushBadge = async () => {
+		if (closing || writing || written === desired) return;
+		clearTimeout(retryBadge);
+		retryBadge = undefined;
+		writing = true;
+		try {
+			await loaded.promise;
+			while (!closing && written !== desired) {
+				const text = desired;
+				await using(host, Browser, {}, context, (browser) => browser.badge({ text }, context));
+				written = text;
+				delay = 500;
+			}
+		} catch (error) {
+			written = undefined;
+			if (!closing) {
+				if (delay === 500) onError(error);
+				retryBadge = setTimeout(flushBadge, delay);
+				delay = Math.min(delay * 2, 30_000);
+			}
+		} finally {
+			writing = false;
+		}
+	};
 	const showBadge = (snapshot: ActivitySnapshot) => {
-		const waiting = snapshot.items.filter((item) => item.status === "approval").length;
+		const waiting = new Set(snapshot.items.filter((item) => item.status === "approval").map((item) => item.group)).size;
 		const text = waiting ? String(Math.min(waiting, 99)) : "";
-		if (text === badge) return;
-		badge = text;
-		void loaded.promise.then(() => using(host, Browser, {}, context, (browser) => browser.badge({ text }, context))).catch((error) => {
-			if (!closing) onError(error);
-		});
+		if (desired === text && retryBadge !== undefined) return;
+		desired = text;
+		void flushBadge();
 	};
 	const badgeObservation = await activity.observe({
 		advance: (call) => { if (call.kind === "value") showBadge(call.value); },
@@ -240,6 +266,7 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 		async close() {
 			// Links first: holders go `loading` and re-hold on the next Engine, instead of seeing their objects fail.
 			closing = true;
+			clearTimeout(retryBadge);
 			clearTimeout(wakeTimer);
 			await host.close(context);
 			loginObservation.detach();
