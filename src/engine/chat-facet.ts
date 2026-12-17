@@ -1,5 +1,5 @@
 import {
-	AgentDoc, configure as configureAgent, type Conversation, type ConversationDocToken, type ConversationId, InboxDoc, type JsonObject, type SubmissionId,
+	AgentDoc, type Conversation, type ConversationDocToken, type ConversationId, InboxDoc, type JsonObject, type SubmissionId,
 } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { Chat } from "../contracts/chat.ts";
@@ -195,15 +195,7 @@ export function serveChat(host: FacetHost<Principal>, services: FacetServices) {
 			}),
 			configure: locked((input, ctx) => providers.serialize(async () => {
 				const target = await conversation(ctx);
-				await target.commit(async (tx) => {
-					const agent = await tx.doc(AgentDoc, target.id);
-					const configuration = providers.configuration(input, agent.thinkingLevel ?? "off");
-					const inbox = await tx.doc(InboxDoc, target.id);
-					for (const item of inbox.items) {
-						if (item.mode !== "write") requireContentVision(services.models, configuration.model, item.content);
-					}
-					await configureAgent(tx, target.id, configuration);
-				}, ctx);
+				await target.commit((tx) => providers.configureChat(tx, target.id, input), ctx);
 				return null;
 			})),
 			entries: async ({ query, limit, cursor }, ctx) => {

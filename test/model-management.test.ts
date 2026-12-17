@@ -119,8 +119,35 @@ test("custom providers probe candidates selectively, keep only chosen models and
 		assert.deepEqual((await f.engine.harness.snapshot(AgentDoc, id as never, context))?.model, { provider: profile.id, modelId: "manual" });
 
 		// Deleting with a replacement moves the chats to it, keeping what thinking the new model allows.
-		await assert.rejects(f.workspace.deleteProvider({ provider: profile.id, replacement: { provider: profile.id, modelId: "vision" } }, context), /another provider/);
-		await f.workspace.deleteProvider({ provider: profile.id, replacement: { provider: "faux", modelId: "faux-a" } }, context);
+		await f.workspace.setDefaultConfiguration({ model: { provider: profile.id, modelId: "vision" } }, context);
+		const provider = profile.id;
+		const replacement = { provider: "faux", modelId: "faux-a" };
+		const reviewed = await f.workspace.providerUsage({ provider }, context);
+		const expected = { defaultModel: reviewed.defaultModel, chats: reviewed.chats.map(({ id, modelId }) => ({ id, modelId })) };
+		const removal = { provider, replacement, expected };
+		await assert.rejects(f.workspace.deleteProvider({ provider, replacement }, context), { code: "provider_usage_changed" });
+		await assert.rejects(f.workspace.deleteProvider({ ...removal, replacement: { provider, modelId: "vision" } }, context), /another provider/);
+		await f.workspace.saveProvider({ profile: { ...profile, id: "custom-disconnected" } }, context);
+		await assert.rejects(f.workspace.deleteProvider({ ...removal, replacement: { provider: "custom-disconnected", modelId: "manual" } }, context), /unavailable/);
+
+		// A second panel creates another affected chat after review. Reject before even attempting logout.
+		const other = await connectPanel(f.engine);
+		const added = await other.workspace.createChat({ title: "Not reviewed" }, context).finally(() => other.close());
+		const logout = f.models.logout.bind(f.models);
+		f.models.logout = async (provider) => { await logout(provider); throw new Error("logout failed"); };
+		await assert.rejects(f.workspace.deleteProvider(removal, context), { code: "provider_usage_changed" });
+		const current = await f.workspace.providerUsage({ provider: profile.id }, context);
+		assert.equal(current.defaultModel, "vision");
+		assert.deepEqual(current.chats.map((chat) => [chat.id, chat.modelId]), [[id, "manual"], [added, "vision"]]);
+		expected.chats.unshift({ id: added, modelId: "vision" });
+		await f.workspace.renameChat({ id: added, title: "Renaming is harmless" }, context);
+		await assert.rejects(f.workspace.deleteProvider(removal, context), /logout failed/);
+		assert.deepEqual(await f.credentials.read(profile.id), { type: "api_key", key: "secret-key" });
+		assert.deepEqual((await f.engine.harness.snapshot(AgentDoc, id as never, context))?.model, { provider: profile.id, modelId: "manual" });
+		f.models.logout = logout;
+		await f.workspace.deleteProvider(removal, context);
+		assert.deepEqual(f.workspace.defaultModel.value, replacement);
+		assert.deepEqual((await f.engine.harness.snapshot(AgentDoc, added as never, context))?.model, replacement);
 		assert.equal(f.workspace.providers.value.some((provider) => provider.id === profile.id), false);
 		assert.equal(await f.credentials.read(profile.id), undefined);
 		const moved = await f.engine.harness.snapshot(AgentDoc, id as never, context);

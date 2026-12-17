@@ -577,3 +577,16 @@ a.btn {
 		grid-column: 1;
 	}
 }
+
+.provider-usage ul {
+	margin: var(--space-1) 0 0;
+	padding-inline-start: var(--space-4);
+	max-height: 22vh;
+	overflow: auto;
+	color: var(--text-2);
+}
+
+#provider-replacement {
+	min-width: 0;
+	text-overflow: ellipsis;
+}

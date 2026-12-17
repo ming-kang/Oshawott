@@ -1,11 +1,13 @@
 import { computed, defineComponent, nextTick, reactive, shallowRef, watch, type PropType } from "vue";
-import type { ModelApi, ModelConfig, ProviderProfile } from "../contracts/chat.ts";
-import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
+import type { ModelApi, ModelConfig, ProviderProfile, ProviderUsage } from "../contracts/chat.ts";
+import { PROVIDER_USAGE_CHANGED } from "../contracts/chat.ts";
+import { BACKGROUND_CONTEXT, PluginError } from "../lib/chord.ts";
 import { Icon, Segmented } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { t } from "./i18n/index.ts";
 import { LoginCard } from "./login-card.tsx";
 import { DiscoveredModel, Field, ModelEditor } from "./provider-models.tsx";
+import { changedModels, editImpact, removalOptions } from "./provider-usage.tsx";
 import { baseUrlPlaceholder, connectionNote, defaultModel, modelCapabilitiesText, providerRank, validEndpointUrl } from "./provider-utils.ts";
 import { toast, toastError, useAction } from "./ui.ts";
 
@@ -54,6 +56,21 @@ export const ProviderEditorSheet = defineComponent({
 			id, name: existing?.name ?? "", baseUrl: existing?.baseUrl ?? "", api: existing?.api ?? "openai-responses",
 			models: existing?.models.map((model) => ({ ...model, thinkingLevels: [...model.thinkingLevels] })) ?? [],
 		});
+		const usage = shallowRef<ProviderUsage | null>(); // undefined while loading, null on failure
+		const readUsage = async (provider: string, expected?: ProviderUsage) => {
+			let result: ProviderUsage;
+			try { result = await controller.requireWorkspace().providerUsage({ provider }, context); }
+			catch { throw new Error(t("settings.usageFailed")); }
+			if (expected && JSON.stringify(result) !== JSON.stringify(expected)) throw new Error(t("settings.usageChanged"));
+			return result;
+		};
+		const loadUsage = async () => {
+			usage.value = undefined;
+			try { usage.value = await readUsage(id); }
+			catch { usage.value = null; }
+		};
+		if (existing?.kind === "custom") void loadUsage();
+		const usedModels = computed(() => new Set([usage.value?.defaultModel, ...(usage.value?.chats.map((chat) => chat.modelId) ?? [])]));
 		const modelKeys = new WeakMap<object, string>();
 		const modelKey = (model: ModelConfig) => {
 			let key = modelKeys.get(model);
@@ -137,7 +154,7 @@ export const ProviderEditorSheet = defineComponent({
 				}
 			});
 		};
-		const saveCustom = async () => {
+		const saveCustom = async (event: Event) => {
 			const profile: ProviderProfile = {
 				id: draft.id, name: draft.name.trim(), baseUrl: draft.baseUrl.trim(), api: draft.api,
 				models: draft.models.map((model) => ({
@@ -148,17 +165,38 @@ export const ProviderEditorSheet = defineComponent({
 			if (!profile.name || !profile.baseUrl || profile.models.some((model) => !model.id)) return refuse("save", t("settings.completeFields"));
 			if (keyMissing.value) return refuse("save", t("settings.keyRequired"));
 			checked.value = undefined;
-			await saving.run(async () => {
-				await controller.requireWorkspace().saveProvider({ profile, ...(key.value.trim() ? { key: key.value.trim() } : {}) }, context);
+			const input = { profile, ...(key.value.trim() ? { key: key.value.trim() } : {}) };
+			const persist = () => controller.requireWorkspace().saveProvider(input, context);
+			const saved = () => {
 				kindLocked.value = true;
 				key.value = "";
 				toast(t("settings.providerSaved"));
 				controller.openSettings();
-			});
+			};
+			const provider = summary();
+			const changes = provider && changedModels(provider, profile);
+			if (provider && changes && (changes.removed.size || changes.changed.size)) {
+				if (usage.value === undefined) return;
+				const active = controller.overlays.current.value;
+				const trigger = event.currentTarget;
+				await saving.run(loadUsage);
+				const reviewed = usage.value;
+				if (!reviewed || active !== controller.overlays.current.value) return;
+				const content = editImpact(reviewed, changes);
+				if (content) {
+					if (trigger instanceof HTMLElement) trigger.focus({ preventScroll: true });
+					controller.overlays.confirm(event, {
+						subject: provider.name, message: t("settings.editUsedModels"), action: t("settings.save"), content,
+						run: async () => { await readUsage(id, reviewed); await persist(); }, onSuccess: saved,
+					});
+					return;
+				}
+			}
+			await saving.run(async () => { await persist(); saved(); });
 		};
-		const save = async () => {
+		const save = async (event: Event) => {
 			if (busy.value) return;
-			if (kind.value === "custom") return saveCustom();
+			if (kind.value === "custom") return saveCustom(event);
 			const provider = currentSummary.value;
 			if (!provider) return toast(t("settings.noBuiltinProviders"), "error");
 			if (!key.value.trim()) {
@@ -183,14 +221,20 @@ export const ProviderEditorSheet = defineComponent({
 			if (!provider || busy.value) return;
 			const custom = provider.kind === "custom";
 			const signOut = !custom && provider.auth === "oauth";
+			const options = removalOptions(provider.id, controller.store.providers.value, () => readUsage(provider.id));
 			controller.overlays.confirm(event, {
-				subject: provider.name,
+				subject: provider.name, disabled: options.disabled, content: options.content,
 				message: t(custom ? "settings.deleteProviderHint" : signOut ? "login.signOutHint" : "settings.deleteCredentialHint"),
 				action: t(custom ? "settings.deleteProvider" : signOut ? "login.signOut" : "settings.deleteCredential"),
 				run: async () => {
 					const source = controller.requireWorkspace();
-					if (custom) await source.deleteProvider({ provider: provider.id }, context);
-					else await source.removeCredential({ provider: provider.id }, context);
+					try {
+						if (custom) await source.deleteProvider(options.input(), context);
+						else await source.removeCredential(options.input(), context);
+					} catch (error) {
+						if (error instanceof PluginError && error.code === PROVIDER_USAGE_CHANGED) throw new Error(t("settings.usageChanged"));
+						throw error;
+					}
 				},
 				onSuccess: () => {
 					toast(t(custom ? "settings.providerDeleted" : signOut ? "login.signedOut" : "settings.credentialDeleted"));
@@ -259,7 +303,7 @@ export const ProviderEditorSheet = defineComponent({
 							onInput={(event) => { key.value = (event.target as HTMLInputElement).value; }}
 							onCompositionstart={() => { composing.value = true; }}
 							onCompositionend={() => { composing.value = false; }}
-							onKeydown={(event) => { if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229 && !composing.value) { event.preventDefault(); void save(); } }} /></Field>}
+							onKeydown={(event) => { if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229 && !composing.value) { event.preventDefault(); void save(event); } }} /></Field>}
 						{kind.value === "builtin" && <LoginCard controller={controller} provider={currentSummary.value} onSignOut={remove} onSignedIn={() => { kindLocked.value = true; }} />}
 					</div></section>
 					{kind.value === "builtin" && currentSummary.value?.configured && <section class="section" id="provider-discovery">
@@ -314,13 +358,14 @@ export const ProviderEditorSheet = defineComponent({
 								</div>
 							)}
 						</div>}
+						{existing && !usage.value && <p class="provider-status" role="status" data-error={String(usage.value === null)}>{t(usage.value === null ? "settings.usageFailed" : "settings.usageLoading")}</p>}
 						<div class="provider-models" id="provider-manual-models">{draft.models.length ? draft.models.map((model, index) => (
-							<ModelEditor model={model} providers={controller.store.providers.value} invalid={checked.value === "save" && !model.id.trim()}
+							<ModelEditor model={model} inUse={usedModels.value.has(model.id.trim())} providers={controller.store.providers.value} invalid={checked.value === "save" && !model.id.trim()}
 								remove={() => draft.models.splice(index, 1)} key={modelKey(model)} />
 						)) : <div class="list-empty">{t("settings.noModels")}</div>}</div>
 					</section>}
 					<section class="section provider-footer"><div class="provider-actions">
-						{!keyFieldHidden.value && <button class="btn primary" id="provider-save" type="button" disabled={busy.value || (kind.value === "builtin" && !builtinId.value)} onClick={() => void save()}>
+						{!keyFieldHidden.value && <button class="btn primary" id="provider-save" type="button" disabled={busy.value || (existing?.kind === "custom" && usage.value === undefined) || (kind.value === "builtin" && !builtinId.value)} onClick={save}>
 							{saving.pending.value && <span class="spinner" />}{t("settings.save")}</button>}
 						{currentSummary.value && (kind.value === "custom" || (currentSummary.value.configured && currentSummary.value.auth !== "oauth")) &&
 							<button class="btn danger" id="provider-delete" type="button" aria-haspopup="dialog" disabled={busy.value} onClick={remove}>

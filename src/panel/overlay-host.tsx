@@ -13,7 +13,7 @@ const ConfirmDialog = defineComponent<{ request: Confirmation; dismiss: () => vo
 		if (!pending.value) props.dismiss();
 	};
 	const submit = async () => {
-		if (pending.value) return;
+		if (pending.value || props.request.disabled?.()) return;
 		pending.value = true;
 		error.value = "";
 		try {
@@ -37,11 +37,11 @@ const ConfirmDialog = defineComponent<{ request: Confirmation; dismiss: () => vo
 			<div class="confirm-body">
 				<strong id="confirm-subject">{props.request.subject}</strong>
 				<p id="confirm-message">{props.request.message}</p>
-				{props.request.content?.()}
+				{props.request.content?.(pending.value)}
 				{error.value && <div class="confirm-error" role="alert">{error.value}</div>}
 				<div class="confirm-actions">
 					<button class="btn small confirm-cancel" type="button" autofocus disabled={pending.value} onClick={cancel}>{t("settings.cancel")}</button>
-					<button class="btn small danger confirm-action" type="button" aria-busy={pending.value} disabled={pending.value} onClick={submit}>
+					<button class="btn small danger confirm-action" type="button" aria-busy={pending.value} disabled={pending.value || props.request.disabled?.()} onClick={submit}>
 						{pending.value && <span class="spinner" />}{props.request.action}
 					</button>
 				</div>

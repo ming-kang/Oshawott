@@ -5,12 +5,14 @@ import {
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
-import { AgentDoc, configure as configureAgent, type ConversationId, type Harness, type Tx } from "@earendil-works/pi-durable";
+import { AgentDoc, configure as configureAgent, type ConversationId, type Harness, InboxDoc, type Tx } from "@earendil-works/pi-durable";
 import type {
-	ChatConfiguration, ModelApi, ModelRef, ProbeModelsResult, ProviderProfile, ProviderSummary, ProviderUsage, ThinkingLevel,
+	ChatConfiguration, ModelApi, ProbeModelsResult, ProviderProfile, ProviderRemoval, ProviderSummary, ProviderUsage, ThinkingLevel,
 } from "../contracts/chat.ts";
-import { ChordError, type Context } from "../lib/chord.ts";
+import { PROVIDER_USAGE_CHANGED } from "../contracts/chat.ts";
+import { ChordError, type Context, PluginError } from "../lib/chord.ts";
 import { KeyedSerial, Serial } from "../lib/serial.ts";
+import { requireContentVision } from "./attachments.ts";
 import { ProvidersDoc, WorkspaceDoc } from "./docs.ts";
 import type { LoginSessions } from "./oauth.ts";
 import { Published } from "./published.ts";
@@ -67,6 +69,10 @@ function apiKey(key: string): string {
 	return trimmed;
 }
 
+function usageChanged(): never {
+	throw new PluginError(PROVIDER_USAGE_CHANGED, "Provider usage changed. Review the affected chats again.");
+}
+
 type ProviderSnapshot = { list: ProviderSummary[] };
 
 /**
@@ -110,6 +116,16 @@ export class Providers {
 		return { model: { ...input.model }, thinkingLevel };
 	}
 
+	async configureChat(tx: Tx, id: ConversationId, input: ChatConfiguration) {
+		const agent = await tx.doc(AgentDoc, id);
+		const configuration = this.configuration(input, agent.thinkingLevel ?? "off");
+		const inbox = await tx.doc(InboxDoc, id);
+		for (const item of inbox.items) {
+			if (item.mode !== "write") requireContentVision(this.#services.models, configuration.model, item.content);
+		}
+		await configureAgent(tx, id, configuration);
+	}
+
 	async restore(inputs: readonly ProviderProfile[]): Promise<void> {
 		const { models, modelsStore } = this.#services;
 		const profiles = inputs.map(normalizeProfile);
@@ -150,16 +166,8 @@ export class Providers {
 	}
 
 	/** Signs out; the default and the chats that used the provider move to `replacement`, or the default is cleared. */
-	removeCredential(provider: string, replacement: ModelRef | undefined, ctx: Context) {
-		const { harness, models, logins } = this.#services;
-		return this.serialize(async () => {
-			if (replacement?.provider === provider) invalid("Choose a model from another provider.");
-			const configuration = replacement && this.configuration({ model: replacement });
-			logins.cancelProvider(provider);
-			await models.logout(provider);
-			await harness.commit((tx) => this.#reassign(tx, (model) => model.provider === provider, configuration), ctx);
-			await this.#publish();
-		});
+	removeCredential(input: ProviderRemoval, ctx: Context) {
+		return this.#disconnect(input, false, ctx);
 	}
 
 	/** The default and the chats whose model is `provider`'s; each chat once, under its group's title. */
@@ -211,7 +219,8 @@ export class Providers {
 			try {
 				await harness.commit(async (tx) => {
 					// A chat keeps a removed model and shows it unavailable until the user chooses; only the default is cleared.
-					await this.#reassign(tx, (model) => model.provider === profile.id && !available.has(model.modelId), undefined, false);
+					const workspace = await tx.doc(WorkspaceDoc);
+					if (workspace.defaultModel?.provider === profile.id && !available.has(workspace.defaultModel.modelId)) workspace.defaultModel = null;
 					const doc = await tx.doc(ProvidersDoc);
 					doc.custom = [...doc.custom.filter((item) => item.id !== profile.id), profile];
 				}, ctx);
@@ -231,50 +240,67 @@ export class Providers {
 	}
 
 	/** Deletes a custom provider; the default and the chats that used it move to `replacement`, or the default is cleared. */
-	remove(id: string, replacement: ModelRef | undefined, ctx: Context) {
-		const { harness, models, credentials, modelsStore, onError } = this.#services;
-		return this.serialize(async () => {
-			if (!this.#profiles.has(id)) throw new Error(`Unknown custom provider ${id}.`);
-			if (replacement?.provider === id) invalid("Choose a model from another provider.");
-			const configuration = replacement && this.configuration({ model: replacement });
-			const previousKey = await credentials.read(id);
-			await credentials.delete(id);
-			try {
-				await harness.commit(async (tx) => {
-					await this.#reassign(tx, (model) => model.provider === id, configuration);
-					const doc = await tx.doc(ProvidersDoc);
-					doc.custom = doc.custom.filter((item) => item.id !== id);
-				}, ctx);
-			} catch (error) {
-				if (previousKey) await credentials.modify(id, async () => previousKey);
-				throw error;
-			}
-			this.#profiles.delete(id);
-			this.#errors.delete(id);
-			models.deleteProvider(id);
-			await modelsStore?.delete(id).catch(onError);
-			await this.#publish();
-		});
+	remove(input: ProviderRemoval, ctx: Context) {
+		return this.#disconnect(input, true, ctx);
 	}
 
-	/**
-	 * Moves the default and (with `chats`) every chat whose model is `leaving` to `replacement`, each chat keeping as much
-	 * of its thinking level as the new model allows. Without a replacement the default is cleared and chats keep their
-	 * model, which the Panel shows as unavailable rather than silently sending the chat to another provider.
-	 */
-	async #reassign(tx: Tx, leaving: (model: ModelRef) => boolean, replacement: Required<ChatConfiguration> | undefined, chats = true) {
-		const workspace = await tx.doc(WorkspaceDoc);
-		if (workspace.defaultModel && leaving(workspace.defaultModel)) {
-			workspace.defaultModel = replacement?.model ?? null;
-			if (replacement) workspace.defaultThinkingLevel = replacement.thinkingLevel;
-		}
-		if (!replacement || !chats) return;
-		for (const chat of workspace.chats) {
-			const agent = await tx.doc(AgentDoc, chat.id as ConversationId);
-			if (agent.model && leaving(agent.model)) {
-				await configureAgent(tx, chat.id as ConversationId, this.configuration({ model: replacement.model }, agent.thinkingLevel ?? "off"));
+	#disconnect({ provider: id, replacement, expected }: ProviderRemoval, deleteProfile: boolean, ctx: Context) {
+		const { harness, models, credentials, modelsStore, logins, onError } = this.#services;
+		return this.serialize(async () => {
+			if (deleteProfile && !this.#profiles.has(id)) throw new Error(`Unknown custom provider ${id}.`);
+			if (replacement) {
+				if (!expected) usageChanged();
+				if (replacement.provider === id) invalid("Choose a model from another provider.");
+				const available = await models.getAvailable(replacement.provider);
+				if (!available.some((model) => model.id === replacement.modelId)) invalid("The replacement model is unavailable.");
 			}
-		}
+			const previous = await credentials.read(id);
+			let loggingOut = false;
+			try {
+				await harness.commit(async (tx) => {
+					const workspace = await tx.doc(WorkspaceDoc);
+					const defaultId = workspace.defaultModel?.provider === id ? workspace.defaultModel.modelId : null;
+					if (expected) {
+						// Chat creation and version forks can race the dialog. Check the exact set in this commit.
+						const remaining = new Map(expected.chats.map((chat) => [chat.id, chat.modelId]));
+						if (expected.defaultModel !== defaultId || remaining.size !== expected.chats.length) usageChanged();
+						for (const chat of workspace.chats) {
+							const { model } = await tx.doc(AgentDoc, chat.id as ConversationId);
+							if (model?.provider !== id) continue;
+							if (remaining.get(chat.id) !== model.modelId) usageChanged();
+							remaining.delete(chat.id);
+						}
+						if (remaining.size) usageChanged();
+						if (replacement) {
+							for (const chat of expected.chats) await this.configureChat(tx, chat.id as ConversationId, { model: replacement });
+						}
+					}
+					if (defaultId !== null) {
+						workspace.defaultModel = replacement ?? null;
+						if (replacement) workspace.defaultThinkingLevel = this.configuration({ model: replacement }, workspace.defaultThinkingLevel).thinkingLevel;
+					}
+					if (deleteProfile) {
+						const doc = await tx.doc(ProvidersDoc);
+						doc.custom = doc.custom.filter((item) => item.id !== id);
+					}
+					// Validate every queue before logout. A logout failure aborts the Durable changes;
+					// if persistence then fails, restore the credential from the separate store.
+					logins.cancelProvider(id);
+					loggingOut = true;
+					await models.logout(id);
+				}, ctx);
+			} catch (error) {
+				if (loggingOut && previous) await credentials.modify(id, async (current) => current ? undefined : previous);
+				throw error;
+			}
+			if (deleteProfile) {
+				this.#profiles.delete(id);
+				this.#errors.delete(id);
+				models.deleteProvider(id);
+				await modelsStore?.delete(id).catch(onError);
+			}
+			await this.#publish();
+		});
 	}
 
 	async #publish(): Promise<void> {

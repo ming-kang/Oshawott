@@ -21,7 +21,8 @@ export type Confirmation = {
 	subject: string;
 	message: string;
 	action: string;
-	content?: () => VNodeChild;
+	content?: (pending: boolean) => VNodeChild;
+	disabled?: () => boolean;
 	run: () => Promise<unknown>;
 	onSuccess?: () => void;
 };

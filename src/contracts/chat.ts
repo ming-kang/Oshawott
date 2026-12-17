@@ -166,10 +166,18 @@ export const ProviderUsage = obj({
 });
 export type ProviderUsage = Static<typeof ProviderUsage>;
 
+/** `expected` is required with a replacement. Only model references matter, not group titles or display order. */
+const ProviderRemoval = obj({
+	provider: str(), replacement: opt(ModelRef),
+	expected: opt(obj({ defaultModel: union([str(), nul()]), chats: arr(obj({ id: int(), modelId: str() })) })),
+});
+export type ProviderRemoval = Static<typeof ProviderRemoval>;
+export const PROVIDER_USAGE_CHANGED = "provider_usage_changed";
+
 const MAX_INSTRUCTIONS_CHARS = 100_000;
 
 export const Workspace = remote("oshawott.workspace", {
-	version: 13,
+	version: 14,
 	params: {},
 	hostAddress: () => EngineHost(),
 	state: {
@@ -208,7 +216,7 @@ export const Workspace = remote("oshawott.workspace", {
 		 * Signs out or forgets the API key: cancels any pending sign-in and deletes the provider's stored credential. The
 		 * default and the chats using the provider move to `replacement`; without one the default is cleared.
 		 */
-		removeCredential: method(obj({ provider: str(), replacement: opt(ModelRef) })),
+		removeCredential: method(ProviderRemoval),
 		/** Starts an account sign-in, or returns the one already pending for this provider. */
 		startLogin: method(obj({ provider: str() }), str()),
 		answerLogin: method(obj({ id: str(), promptId: str(), value: str({ max: 8192 }) })),
@@ -217,7 +225,7 @@ export const Workspace = remote("oshawott.workspace", {
 		/** A chat whose model the profile no longer lists keeps it, unavailable until the user chooses another. */
 		saveProvider: method(obj({ profile: ProviderProfile, key: opt(str({ min: 1 })) })),
 		/** The default and the chats using the provider move to `replacement`; without one the default is cleared. */
-		deleteProvider: method(obj({ provider: str(), replacement: opt(ModelRef) })),
+		deleteProvider: method(ProviderRemoval),
 		providerUsage: method(obj({ provider: str() }), ProviderUsage),
 		refreshProvider: method(obj({ provider: str() })),
 		probeModels: method(

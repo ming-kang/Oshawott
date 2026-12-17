@@ -11,7 +11,7 @@ type Step = { name: string; ok: boolean; detail?: string };
 type Source = Pick<Reference<typeof Workspace>,
 	"chats" | "createChat" | "deleteChat" | "renameChat" | "busyMode" | "setBusyMode" | "providers" | "defaultModel" | "setDefaultConfiguration"
 	| "preferences" | "setPreference"
-	| "instructions" | "setInstructions" | "resetInstructions" | "logins" | "removeCredential"
+	| "instructions" | "setInstructions" | "resetInstructions" | "logins" | "removeCredential" | "providerUsage"
 >;
 
 export async function testPanel(source: Source, origin?: string) {
@@ -65,7 +65,9 @@ export async function testPanel(source: Source, origin?: string) {
 	await until(() => document.querySelector("#provider-delete"));
 	step("settings refresh after saving a key without exposing it", document.querySelector<HTMLInputElement>("#provider-key")?.value === "");
 	click("#provider-delete");
-	(await until(() => document.querySelector<HTMLButtonElement>(".confirm-action"))).click();
+	const removeKey = await until(() => document.querySelector<HTMLButtonElement>(".confirm-action:not(:disabled)"));
+	step("an unused key shows no migration choice", !!document.querySelector(".provider-usage")?.textContent.includes(t("settings.notInUse")) && !document.querySelector("#provider-replacement"));
+	removeKey.click();
 	await until(() => source.providers.value.find((provider) => provider.id === "anthropic")?.configured === false
 		&& !document.querySelector('.provider[data-provider="anthropic"]'));
 	step("removing a built-in key hides its row", true);

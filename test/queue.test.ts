@@ -55,10 +55,11 @@ async function fixture(responses: FauxResponseStep[], options: { storage?: Stora
 	const broker = await serveBrowser(fakeBrowser(), onError);
 	const faux = fauxProvider({ models: [{ id: "faux-1", ...(options.modelInput ? { input: options.modelInput } : {}) }] });
 	faux.setResponses(responses);
-	const models = createModels({ credentials: new InMemoryCredentialStore() });
+	const credentials = new InMemoryCredentialStore();
+	const models = createModels({ credentials });
 	models.setProvider(faux.provider);
 	const engine = await openEngine(broker, {
-		storage: options.storage, models, files: options.files, pair: portPair,
+		storage: options.storage, models, credentials, files: options.files, pair: portPair,
 		extensions: [defineExtension({ name: "queue-test", tools: [hold] })],
 		onError,
 	});
@@ -68,7 +69,7 @@ async function fixture(responses: FauxResponseStep[], options: { storage?: Stora
 	const id = options.chatId ?? await workspace.createChat({}, context);
 	const chat = await panel.chat(id);
 	return {
-		chat, workspace, engine, id, started, release, faux,
+		chat, workspace, engine, id, started, release, faux, credentials,
 		async connectChat() {
 			const other = await connectPanel(engine, { pair: portPair, onError });
 			return { chat: await other.chat(id), close: () => other.close() };
@@ -390,6 +391,20 @@ test("edits and model changes re-check every queued image, not only newly added 
 		] }, context);
 		await until(() => queued(f.chat).length === 1 || undefined, "the queued image");
 		const model = f.faux.getModel() as unknown as { provider: string; id: string; input: ("text" | "image")[] };
+		const replacement = { provider: "custom-text", modelId: "text" };
+		await f.workspace.saveProvider({ key: "target", profile: {
+			id: replacement.provider, name: "Text", api: "openai-responses", baseUrl: "https://models.test/v1",
+			models: [{ id: "text", name: "Text", contextWindow: 8192, maxTokens: 1024, vision: false, thinkingLevels: ["off"] }],
+		} }, context);
+		const credential = { type: "api_key" as const, key: "original" };
+		await f.credentials.modify(model.provider, async () => credential);
+		const other = await f.workspace.createChat({}, context);
+		const expected = { defaultModel: model.id, chats: [f.id, other].map((id) => ({ id, modelId: model.id })) };
+		await assert.rejects(f.workspace.removeCredential({ provider: model.provider, replacement, expected }, context), /cannot process images/);
+		assert.deepEqual(await f.credentials.read(model.provider), credential);
+		const usage = await f.workspace.providerUsage({ provider: model.provider }, context);
+		assert.equal(usage.defaultModel, model.id);
+		assert.deepEqual(new Set(usage.chats.map((item) => item.id)), new Set([f.id, other]));
 		model.input = ["text"];
 		await assert.rejects(f.chat.updateQueued({ id, text: "Still an image" }, context), /cannot process images/);
 		await assert.rejects(f.chat.configure({ model: { provider: model.provider, modelId: model.id } }, context), /cannot process images/);

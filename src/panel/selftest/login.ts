@@ -1,10 +1,11 @@
 import type { Workspace } from "../../contracts/chat.ts";
 import { BACKGROUND_CONTEXT, type Reference } from "../../lib/chord.ts";
+import { t } from "../i18n/index.ts";
 import { click, control, input, until } from "./dom.ts";
 import { pickBuiltin } from "./models.ts";
 
 type Step = { name: string; ok: boolean; detail?: string };
-type Source = Pick<Reference<typeof Workspace>, "providers" | "logins" | "removeCredential">;
+type Source = Pick<Reference<typeof Workspace>, "providers" | "logins" | "removeCredential" | "setDefaultConfiguration" | "defaultModel" | "createChat" | "deleteChat" | "providerUsage">;
 const PROVIDER = "demo-account";
 
 /** The account sign-in UI against the dev build's `demo-account` provider: no real account, the real Engine path. */
@@ -12,6 +13,7 @@ export async function testAccountLogin(source: Source): Promise<Step[]> {
 	const steps: Step[] = [];
 	const step = (name: string, ok: boolean, detail = "") => steps.push({ name, ok, ...(detail ? { detail } : {}) });
 	const account = () => source.providers.value.find((provider) => provider.id === PROVIDER);
+	let history: number | undefined;
 	let phase = "opening the provider editor";
 	try {
 		click("#settings-toggle");
@@ -40,9 +42,19 @@ export async function testAccountLogin(source: Source): Promise<Step[]> {
 		step("no token reaches the panel", !/demo-(access|refresh)/.test(visible));
 
 		phase = "signing out and cancelling a second sign-in";
+		await source.setDefaultConfiguration({ model: { provider: PROVIDER, modelId: "demo-account" } }, BACKGROUND_CONTEXT);
+		history = await source.createChat({ title: "Account history" }, BACKGROUND_CONTEXT);
 		click("#login-out");
-		(await until(() => document.querySelector<HTMLButtonElement>(".confirm-action"))).click();
+		const select = await until(() => control<HTMLSelectElement>("#provider-replacement"));
+		const demo = select.querySelector<HTMLOptionElement>('[data-provider="demo"]')!;
+		select.value = demo.value;
+		select.dispatchEvent(new Event("change", { bubbles: true }));
+		await until(() => control(".confirm-dialog")?.textContent.includes(t("settings.migrateChats", demo.text)));
+		step("sign-out previews the history being switched", !!control(".provider-usage li")?.textContent.includes("Account history"));
+		click(".confirm-action");
 		await until(() => account()?.auth === null && control("#login-start"));
+		const migrated = await source.providerUsage({ provider: "demo" }, BACKGROUND_CONTEXT);
+		step("explicit sign-out migration changes both history and default", source.defaultModel.value?.provider === "demo" && migrated.chats.some((chat) => chat.id === history));
 		click("#login-start");
 		await until(() => control("#login-cancel"));
 		click("#login-cancel");
@@ -54,6 +66,7 @@ export async function testAccountLogin(source: Source): Promise<Step[]> {
 	} catch (error) {
 		step("account sign-in browser flow", false, `${phase}: ${String(error)}; logins=${JSON.stringify(source.logins.value)}`);
 	} finally {
+		if (history !== undefined) await source.deleteChat({ id: history }, BACKGROUND_CONTEXT);
 		await source.removeCredential({ provider: PROVIDER }, BACKGROUND_CONTEXT).catch(() => null);
 		for (let index = 0; index < 3 && document.querySelector(".overlay:not(.leaving)"); index++) {
 			document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));

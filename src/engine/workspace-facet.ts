@@ -255,8 +255,8 @@ export function serveWorkspace(host: FacetHost<Principal>, services: FacetServic
 				await providers.setApiKey(provider, key);
 				return null;
 			},
-			removeCredential: async ({ provider, replacement }, ctx) => {
-				await providers.removeCredential(provider, replacement, ctx);
+			removeCredential: async (input, ctx) => {
+				await providers.removeCredential(input, ctx);
 				return null;
 			},
 			startLogin: async ({ provider }) => {
@@ -286,8 +286,8 @@ export function serveWorkspace(host: FacetHost<Principal>, services: FacetServic
 				await providers.save(profile, key, ctx);
 				return null;
 			},
-			deleteProvider: async ({ provider, replacement }, ctx) => {
-				await providers.remove(provider, replacement, ctx);
+			deleteProvider: async (input, ctx) => {
+				await providers.remove(input, ctx);
 				return null;
 			},
 			providerUsage: ({ provider }, ctx) => providers.usage(provider, ctx),

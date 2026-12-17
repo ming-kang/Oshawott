@@ -4,7 +4,7 @@ import { t } from "../i18n/index.ts";
 import { click, control, input, until } from "./dom.ts";
 
 type Step = { name: string; ok: boolean; detail?: string };
-type Source = Pick<Reference<typeof Workspace>, "providers" | "defaultModel" | "setDefaultConfiguration" | "removeCredential">;
+type Source = Pick<Reference<typeof Workspace>, "providers" | "defaultModel" | "setDefaultConfiguration">;
 const context = BACKGROUND_CONTEXT;
 export async function pickBuiltin(id: string) {
 	const option = await until(() => control<HTMLElement>(`#builtin-provider-list [data-provider="${id}"]`));
@@ -124,9 +124,34 @@ export async function testModelManagement(source: Source, origin: string): Promi
 		}, 30_000);
 		step("custom OpenAI-compatible chat receives the selected thinking level", answer?.includes("model=local-reasoning") === true, answer?.slice(-160));
 
-		phase = "recovering a chat after its provider loses credentials";
+		phase = "reviewing a draft removal of a model in use across versions";
+		click('.msg.user [data-action="edit"]');
+		await until(() => control(".user-edit-text"));
+		input(".user-edit-text", "local protocol check version two");
+		click(".user-edit-send");
+		await until(() => control(".version-switch")?.textContent === "2/2" && document.body.dataset.busy === "false" && control(".msg.assistant"));
 		input("#prompt", "Keep this draft");
-		await source.removeCredential({ provider: customId }, context);
+		click("#settings-toggle");
+		(await until(() => control(`.provider[data-provider="${customId}"] .provider-head`))).click();
+		await until(() => control('#provider-manual-models [data-model="local-reasoning"] .pill'));
+		click("#provider-manual-models .btn.danger");
+		click("#provider-save");
+		const impact = await until(() => control(".confirm-dialog .provider-usage"));
+		step("saving a removed in-use model warns about the default and existing chat", impact.textContent.includes(t("settings.usedDefault", "local-reasoning"))
+			&& impact.textContent.includes(t("settings.usedChats", 1, 2)) && impact.querySelectorAll("li").length === 1 && !!control(".confirm-dialog")?.textContent.includes(t("settings.keepHistory")));
+		click(".confirm-cancel");
+		await until(() => !control(".confirm-dialog"));
+		step("cancelling keeps the local removal without modifying the saved provider", !control("#provider-manual-models details")
+			&& source.providers.value.find((item) => item.id === customId)?.models[0]?.id === "local-reasoning" && source.defaultModel.value?.provider === customId);
+
+		phase = "deleting without migration and recovering the existing chat";
+		click("#provider-delete");
+		const replacement = await until(() => control<HTMLSelectElement>("#provider-replacement"));
+		step("deletion defaults to keeping history without migration", replacement.selectedIndex === 0
+			&& !replacement.querySelector(`[data-provider="${customId}"]`) && !!control(".confirm-dialog")?.textContent.includes(t("settings.keepHistory")));
+		click(".confirm-action");
+		await until(() => !source.providers.value.some((provider) => provider.id === customId) && control("#settings-back"));
+		click("#settings-back");
 		await until(() => source.defaultModel.value === null && control("#model-warning .model-recovery button"));
 		step("a disconnected chat names its unavailable model and blocks sending", Boolean(control("#model-warning")?.textContent?.includes("local-reasoning"))
 			&& control<HTMLButtonElement>("#send")?.disabled === true);
@@ -141,18 +166,6 @@ export async function testModelManagement(source: Source, origin: string): Promi
 			&& !control("#model-warning") && control<HTMLButtonElement>("#send")?.disabled === false && control<HTMLTextAreaElement>("#prompt")?.value === "Keep this draft");
 		input("#prompt", "");
 		await source.setDefaultConfiguration({ model: { provider: "demo", modelId: demo.id }, thinkingLevel: "off" }, context);
-		click("#settings-toggle");
-		await until(() => control(`.provider[data-provider="${customId}"] .provider-head`));
-		click(`.provider[data-provider="${customId}"] .provider-head`);
-		await until(() => control("#provider-delete"));
-		click("#provider-delete");
-		(await until(() => document.querySelector<HTMLButtonElement>(".confirm-action"))).click();
-		await until(() => !source.providers.value.some((provider) => provider.id === customId));
-		step("provider deletion removes its runtime entry after chats switch models", !source.providers.value.some((provider) => provider.id === customId));
-		customId = undefined;
-
-		await until(() => control("#settings-back"));
-		click("#settings-back");
 	} catch (error) {
 		const diagnostic = phase === "saving the edited provider"
 			? `; name=${document.querySelector<HTMLInputElement>("#provider-name")?.value}; disabled=${document.querySelector<HTMLButtonElement>("#provider-save")?.disabled}; busy=${document.querySelector<HTMLButtonElement>("#provider-save")?.getAttribute("aria-busy")}; toasts=${[...document.querySelectorAll(".toast")].map((node) => node.textContent).join(" | ")}; providers=${source.providers.value.filter((provider) => provider.kind === "custom").map((provider) => `${provider.name}:${provider.discoveryError ?? ""}`).join(" | ")}`
