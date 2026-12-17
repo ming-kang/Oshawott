@@ -2,6 +2,7 @@ import { computed, createApp, h, nextTick, shallowRef, type App } from "vue";
 import { ConversationTranscript, type ConversationView, type InboxState, type LiveState, type TranscriptView } from "@earendil-works/pi-durable";
 import type { PanelController } from "../controller.ts";
 import type { PanelStore } from "../store.ts";
+import { Overlays } from "../overlay.ts";
 import { MessageQueue } from "../queue.tsx";
 import { Transcript } from "../transcript.tsx";
 import { h as dom } from "../ui.ts";
@@ -35,7 +36,7 @@ export class TranscriptFixture {
 			loadEarlier: async () => undefined, fillGap: async () => undefined,
 		} satisfies StoreFake;
 		this.controller = {
-			store,
+			overlays: new Overlays(), store,
 			scroller: shallowRef(),
 			session: { opened: { readFile: ({ path }: { path: string }) => actions.readFile(path) } },
 			retry: actions.retry,
@@ -75,12 +76,12 @@ export class QueueFixture {
 	readonly #live = computed(() => this.#view.value?.docs["pi.live"] as LiveState | undefined);
 	readonly #app: App;
 
-	constructor(actions: {
+	constructor(overlays: Overlays, actions: {
 		update(id: number, change: Record<string, unknown>): Promise<unknown>; cancel(id: number): Promise<unknown>; continue(): Promise<unknown>;
 	}) {
 		const controller = {
-			retry: actions.continue,
-			store: { ready: shallowRef(true), queue: this.#queue, live: this.#live, transcript: this.#view } satisfies StoreFake,
+			overlays, retry: actions.continue,
+			store: { id: shallowRef(1), forking: shallowRef(false), ready: shallowRef(true), queue: this.#queue, live: this.#live, transcript: this.#view } satisfies StoreFake,
 			session: { opened: {
 				updateQueued: ({ id, ...change }: { id: number }) => actions.update(id, change),
 				cancelQueued: ({ id }: { id: number }) => actions.cancel(id),

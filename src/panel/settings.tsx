@@ -29,20 +29,26 @@ export const SettingsSheet = defineComponent({
 		const { pending: deliveryPending, run: runDelivery } = useAction();
 		const { pending: preferencePending, run: runPreference } = useAction();
 		const { pending: instructionsPending, run: runInstructions } = useAction();
-		const instructionsDirty = shallowRef(false);
 		const instructionsDraft = shallowRef("");
 		const instructionsBaseline = shallowRef("");
+		const instructionsDirty = computed(() => instructionsDraft.value !== instructionsBaseline.value);
+		controller.overlays.protectSheet(() => instructionsDirty.value, () => instructionsPending.value);
+		const chooseLanguage = (language: LanguagePreference) => {
+			if (language === savedLanguagePreference()) return;
+			void controller.overlays.leavePage(true, () => {
+				saveLanguage(language);
+				location.reload();
+			});
+		};
 		const awaitingSync = shallowRef<string>();
 		const instructionsOpen = shallowRef(false);
 		const waiting = computed(() => awaitingSync.value !== undefined);
 		const conflict = computed(() => instructionsDirty.value && !waiting.value && controller.store.instructions.value !== instructionsBaseline.value);
 		const instructionsForcedOpen = computed(() => instructionsDirty.value || conflict.value || waiting.value);
-		watch([controller.store.instructions, instructionsPending, awaitingSync], ([value, pending]) => {
+		watch([controller.store.instructions, instructionsPending, awaitingSync, instructionsDirty], ([value, pending]) => {
 			if (pending) return;
-			if (awaitingSync.value !== undefined && value === awaitingSync.value) {
-				awaitingSync.value = undefined;
-				instructionsDirty.value = false;
-			}
+			if (waiting.value && value !== awaitingSync.value) return;
+			awaitingSync.value = undefined;
 			if (!instructionsDirty.value) {
 				instructionsDraft.value = value;
 				instructionsBaseline.value = value;
@@ -64,7 +70,7 @@ export const SettingsSheet = defineComponent({
 		const mutateInstructions = async (instructions?: string) => {
 			const source = controller.requireWorkspace();
 			const updated = instructions === undefined ? await source.resetInstructions(context) : await source.setInstructions({ instructions }, context);
-			instructionsDirty.value = true;
+			instructionsDraft.value = instructionsBaseline.value = updated;
 			awaitingSync.value = updated;
 			toast(t(instructions === undefined ? "settings.instructionsRestored" : "settings.instructionsSaved"));
 		};
@@ -122,7 +128,7 @@ export const SettingsSheet = defineComponent({
 						<section class="section"><h3>{t("settings.language")}</h3>
 							<Segmented id="settings-language" label={t("settings.language")} selected={savedLanguagePreference()}
 								options={[{ value: "system" as LanguagePreference, label: t("settings.theme.system") }, { value: "zh-CN" as LanguagePreference, label: "中文" }, { value: "en" as LanguagePreference, label: "English" }]}
-								onChoose={(language) => { if (language !== savedLanguagePreference()) { saveLanguage(language); location.reload(); } }} /></section>
+								onChoose={chooseLanguage} /></section>
 						<section class="section">
 							<details class="fold" id="settings-instructions-details" open={instructionsForcedOpen.value || instructionsOpen.value}
 								onToggle={(event) => {
@@ -137,10 +143,8 @@ export const SettingsSheet = defineComponent({
 										aria-labelledby="settings-instructions-label" aria-describedby="settings-instructions-status"
 										value={instructionsDraft.value} disabled={instructionsPending.value || !controller.workspace}
 										onInput={(event) => {
-											if (awaitingSync.value !== undefined) instructionsBaseline.value = awaitingSync.value;
 											awaitingSync.value = undefined;
 											instructionsDraft.value = (event.target as HTMLTextAreaElement).value;
-											instructionsDirty.value = true;
 										}} />
 									<div class="provider-section-action">
 										<button class="btn primary small" id="instructions-save" type="button" disabled={instructionsPending.value || !controller.workspace}
@@ -154,11 +158,10 @@ export const SettingsSheet = defineComponent({
 										<div class="instructions-status" id="settings-instructions-status" role="status">
 											<span>{t(conflict.value ? "settings.instructionsChangedElsewhere" : "settings.instructionsWaitingForSync")}</span>
 											<button class="btn small" id="instructions-load-latest" type="button" disabled={!controller.workspace}
-												onClick={() => {
+												onClick={() => void controller.overlays.leave(instructionsDirty.value, () => {
 													awaitingSync.value = undefined;
-													instructionsDirty.value = false;
 													instructionsDraft.value = instructionsBaseline.value = controller.store.instructions.value;
-												}}>{t("settings.instructionsLoadLatest")}</button>
+												})}>{t("settings.instructionsLoadLatest")}</button>
 										</div>
 									)}
 								</div>

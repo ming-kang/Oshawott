@@ -149,6 +149,14 @@ const UserRow = defineComponent({
 		const composing = shallowRef(false);
 		const { pending, run } = useAction();
 		const area = shallowRef<HTMLTextAreaElement>();
+		let original = "";
+		const dirty = () => editing.value && draft.value !== original;
+		props.controller.overlays.protectEdit(dirty);
+		const trigger = shallowRef<HTMLButtonElement>();
+		const cancel = () => void props.controller.overlays.leave(dirty(), () => {
+			editing.value = false;
+			void nextTick(() => trigger.value?.focus({ preventScroll: true }));
+		});
 		const resize = () => {
 			const element = area.value;
 			if (!element) return;
@@ -164,7 +172,7 @@ const UserRow = defineComponent({
 		const send = async (attachments: readonly AttachmentRef[]) => {
 			if (!draft.value.trim() && !attachments.length) return;
 			await run(async () => {
-				if (await props.controller.fork(props.entry.id, draft.value.trim()) !== undefined) editing.value = false;
+				if (await props.controller.fork(props.entry.id, draft.value.trim(), dirty) !== undefined) editing.value = false;
 			});
 		};
 		return () => {
@@ -207,7 +215,7 @@ const UserRow = defineComponent({
 								onKeydown={(event) => {
 									if (event.isComposing || event.keyCode === 229 || composing.value) return;
 									if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(attachments); }
-									else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); editing.value = false; }
+									else if (event.key === "Escape" && !props.controller.overlays.current.value) { event.preventDefault(); event.stopPropagation(); cancel(); }
 								}} />
 							{attachments.length > 0 && <div class="user-edit-attachments">
 								{attachments.map((attachment) => (
@@ -219,7 +227,7 @@ const UserRow = defineComponent({
 							</div>}
 							<div class="user-edit-actions">
 								<button class="btn small ghost user-edit-cancel" type="button" disabled={disabled}
-									onClick={() => { editing.value = false; }}>{t("settings.cancel")}</button>
+									onClick={cancel}>{t("settings.cancel")}</button>
 								<button class="btn small primary user-edit-send" type="button" disabled={disabled || !props.controller.store.ready.value || (!draft.value.trim() && !attachments.length)}
 									onClick={() => void send(attachments)}>{t("composer.send")}</button>
 							</div>
@@ -238,9 +246,9 @@ const UserRow = defineComponent({
 									{arrow(-1)}<span aria-hidden="true">{versions.index + 1}/{versions.chats.length}</span>{arrow(1)}
 								</span>}
 								<CopyButton text={text} />
-								<button class="icon-btn small" data-action="edit" type="button" title={t("msg.edit")} aria-label={t("msg.edit")}
+								<button class="icon-btn small" data-action="edit" ref={trigger} type="button" title={t("msg.edit")} aria-label={t("msg.edit")}
 									disabled={props.controller.store.forking.value}
-									onClick={() => { draft.value = text; editing.value = true; }}><Icon name="compose" size={14} /></button>
+									onClick={() => { original = draft.value = text; editing.value = true; }}><Icon name="compose" size={14} /></button>
 							</div>
 						</>
 					)}

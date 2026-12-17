@@ -52,10 +52,18 @@ export const ProviderEditorSheet = defineComponent({
 				field?.focus();
 			});
 		};
-		const draft = reactive<ProviderProfile>({
+		const initial = (): ProviderProfile => ({
 			id, name: existing?.name ?? "", baseUrl: existing?.baseUrl ?? "", api: existing?.api ?? "openai-responses",
 			models: existing?.models.map((model) => ({ ...model, thinkingLevels: [...model.thinkingLevels] })) ?? [],
 		});
+		const draft = reactive(initial());
+		const baseline = JSON.stringify(draft);
+		const dirty = () => !!key.value || JSON.stringify(draft) !== baseline;
+		const release = controller.overlays.protectSheet(dirty, () => saving.pending.value);
+		const finish = () => {
+			key.value = "";
+			if (release()) controller.openSettings();
+		};
 		const usage = shallowRef<ProviderUsage | null>(); // undefined while loading, null on failure
 		const readUsage = async (provider: string, expected?: ProviderUsage) => {
 			let result: ProviderUsage;
@@ -117,6 +125,15 @@ export const ProviderEditorSheet = defineComponent({
 			fetchChecked.value = new Set();
 			fetchSearch.value = "";
 		};
+		const changeKind = (value: ProviderKind) => {
+			if (value === kind.value || kindLocked.value || busy.value) return;
+			void controller.overlays.leave(dirty(), () => {
+				key.value = "";
+				Object.assign(draft, initial());
+				closeFetch();
+				kind.value = value;
+			});
+		};
 		const importSelected = () => {
 			if (fetchState.value.kind !== "results" || !fetchChecked.value.size) return;
 			const existing = new Set(draft.models.map((model) => model.id.trim()).filter(Boolean));
@@ -169,9 +186,8 @@ export const ProviderEditorSheet = defineComponent({
 			const persist = () => controller.requireWorkspace().saveProvider(input, context);
 			const saved = () => {
 				kindLocked.value = true;
-				key.value = "";
 				toast(t("settings.providerSaved"));
-				controller.openSettings();
+				finish();
 			};
 			const provider = summary();
 			const changes = provider && changedModels(provider, profile);
@@ -206,9 +222,8 @@ export const ProviderEditorSheet = defineComponent({
 			}
 			await saving.run(async () => {
 				await controller.requireWorkspace().setApiKey({ provider: provider.id, key: key.value.trim() }, context);
-				key.value = "";
 				toast(t("settings.providerSaved"));
-				controller.openSettings();
+				finish();
 			});
 		};
 		const discover = async () => {
@@ -238,7 +253,7 @@ export const ProviderEditorSheet = defineComponent({
 				},
 				onSuccess: () => {
 					toast(t(custom ? "settings.providerDeleted" : signOut ? "login.signedOut" : "settings.credentialDeleted"));
-					if (!signOut) controller.openSettings();
+					if (!signOut) finish();
 				},
 			});
 		};
@@ -248,18 +263,21 @@ export const ProviderEditorSheet = defineComponent({
 					<button class="icon-btn" id="provider-back" type="button" title={t("settings.backLabel")} aria-label={t("settings.backLabel")} onClick={() => controller.openSettings()}><Icon name="back" size={18} /></button>
 					<span class="panel-title">{t(kindLocked.value ? "settings.editProvider" : "settings.addProvider")}</span>
 				</div>
-				<div class="sheet-body">
+				<div class="sheet-body" inert={saving.pending.value}>
 					{!kindLocked.value && <section class="section" id="provider-type-section"><h3>{t("settings.providerType")}</h3>
 						<Segmented id="provider-kind" label={t("settings.providerType")} selected={kind.value} disabled={busy.value || kindLocked.value}
 							options={[{ value: "builtin" as ProviderKind, label: t("settings.providerType.builtin"), id: "provider-kind-builtin" }, { value: "custom" as ProviderKind, label: t("settings.providerType.custom"), id: "provider-kind-custom" }]}
-							onChoose={(value) => { if (!kindLocked.value && !busy.value) { kind.value = value; } }} /></section>}
+							onChoose={changeKind} /></section>}
 					<section class="section"><h3>{t("settings.providerEditor")}</h3><div class="card provider-editor-form">
 						{kind.value === "builtin" ? (
 							<div class="provider-field" id="builtin-provider-field"><span>{t("settings.builtinProvider")}</span>
 								{chosen.value ? <div class="provider-chosen" id="builtin-provider-chosen" data-provider={chosen.value.id}>
 									<span class="provider-chosen-name">{chosen.value.name}</span>{chosen.value.oauth && <span class="pill" data-on="true">{t("settings.signInBadge")}</span>}
 									{!kindLocked.value && (loginSession.value === undefined || loginSession.value.status === "failed") && <button class="btn small" id="builtin-provider-change" type="button" disabled={busy.value}
-										onClick={() => { builtinId.value = ""; key.value = ""; void nextTick(() => searchInput.value?.focus({ preventScroll: true })); }}>{t("settings.changeProvider")}</button>}
+										onClick={() => void controller.overlays.leave(dirty(), () => {
+											builtinId.value = key.value = "";
+											void nextTick(() => searchInput.value?.focus({ preventScroll: true }));
+										})}>{t("settings.changeProvider")}</button>}
 								</div> : (
 									<div class="provider-picker">
 										{offered.value.length > 0 && <input class="input" id="builtin-provider-search" type="search" autocomplete="off" spellcheck="false"

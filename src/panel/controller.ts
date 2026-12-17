@@ -91,20 +91,20 @@ export class PanelController {
 			const current = new Set(next.map((chat) => chat.id));
 			const removed = previous.filter((chat) => !current.has(chat.id));
 			for (const { id } of removed) await this.drafts.forget(id);
-			if (removed.some((chat) => chat.id === this.session.id)) await this.open(undefined, { discardPrevious: true });
+			if (removed.some((chat) => chat.id === this.session.id)) await this.#open(undefined, { discardPrevious: true });
 		});
 		await this.drafts.opened();
 		this.session.markLoaded();
 		const newest = listedChats(this.store.chats.value).sort((a, b) => b.updatedAt - a.updatedAt)[0];
-		await this.open(newest?.id, { keepOverlays: true });
+		await this.#open(newest?.id);
 		if (!this.overlays.current.value) this.composer.focus();
 		return held;
 	}
 
-	async open(id: number | undefined, options: { preserveComposer?: boolean; discardPrevious?: boolean; keepOverlays?: boolean } = {}) {
+	async #open(id: number | undefined, options: { preserveComposer?: boolean; discardPrevious?: boolean } = {}) {
 		if (id === this.session.id && this.session.loaded && (id === undefined ? this.drafts.ready : this.session.chat)) return;
 		await this.session.open(id, (commit) => this.drafts.switchTo(id, options, () => {
-			if (!options.keepOverlays) this.overlays.close();
+			this.overlays.closeIf("files");
 			commit();
 			this.store.beginConversation(id);
 			this.store.publishView();
@@ -115,7 +115,7 @@ export class PanelController {
 	async createChat(source: WorkspaceRef, raw: string, files: AttachmentInput[], origin: Origin) {
 		const created = await source.createChat({}, context);
 		if (this.session.id === undefined && this.drafts.generation === origin.load) {
-			await this.open(created, { preserveComposer: true });
+			await this.#open(created, { preserveComposer: true });
 			origin.load = this.drafts.generation;
 		} else await this.drafts.adopt(created, { text: raw, attachments: files, updatedAt: Date.now() });
 		return created;
@@ -182,15 +182,17 @@ export class PanelController {
 	}
 
 	/** Edits or resends the input at `entry` as a new version of the current chat. */
-	async fork(entry: EntryId, text?: string): Promise<number | undefined> {
+	async fork(entry: EntryId, text?: string, submitted?: () => boolean): Promise<number | undefined> {
 		const workspace = this.session.workspace;
 		const parent = this.session.id;
 		if (!workspace || parent === undefined || this.store.forking.value || !this.store.ready.value || this.session.configuring) return undefined;
 		const load = this.drafts.generation;
+		if (this.overlays.hasEdits(submitted) && !await this.overlays.confirmDiscard()) return undefined;
+		if (load !== this.drafts.generation || this.store.forking.value || !this.store.ready.value) return undefined;
 		this.store.forking.value = true;
 		try {
 			const id = await workspace.forkChat({ id: parent, entry, requestId: crypto.randomUUID(), ...(text === undefined ? {} : { text }) }, context);
-			if (load === this.drafts.generation) this.selectChat(id);
+			if (load === this.drafts.generation) void this.#open(id).catch(toastError);
 			return id;
 		} catch (error) {
 			toastError(error);
@@ -206,15 +208,18 @@ export class PanelController {
 	}
 
 	selectVersion(id: number) {
-		void this.requireWorkspace().showVersion({ id }, context).catch(toastError);
-		return this.selectChat(id);
+		return this.selectChat(id, true);
 	}
 
-	selectChat(id: number | undefined) {
-		this.overlays.close();
-		const opened = this.open(id).catch(toastError);
-		if (id === undefined) this.composer.focus();
-		return opened;
+	selectChat(id: number | undefined, version = false) {
+		const load = this.drafts.generation;
+		return this.overlays.leaveChat(id !== this.session.id, async () => {
+			if (load !== this.drafts.generation) return;
+			if (version && id !== undefined) void this.requireWorkspace().showVersion({ id }, context).catch(toastError);
+			const opened = this.#open(id).catch(toastError);
+			if (id === undefined) this.composer.focus();
+			return opened;
+		});
 	}
 
 	openFiles(anchor = this.filesButton.value) {

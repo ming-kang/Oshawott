@@ -19,6 +19,13 @@ export async function testPanel(source: Source, origin?: string) {
 	const step = (name: string, ok: boolean, detail?: string) => steps.push({ name, ok, detail });
 	const escape = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 
+	const discard = async (accept = false) => {
+		const dialog = await until(() => document.querySelector<HTMLDialogElement>(".confirm-dialog[open]"));
+		if (dialog.querySelector(".confirm-action")?.textContent !== t("discard.action")) throw new Error("Expected discard confirmation");
+		click(accept ? ".confirm-action" : ".confirm-cancel");
+		await until(() => !dialog.isConnected);
+	};
+
 	// These keys are only saved and cleared locally; all model requests still use the demo provider.
 	click("#settings-toggle");
 	await until(() => document.activeElement?.id === "settings-back");
@@ -45,12 +52,25 @@ export async function testPanel(source: Source, origin?: string) {
 	providerSearch.dispatchEvent(new Event("input", { bubbles: true }));
 	await until(() => options().length === 1 && options()[0] === "groq");
 	step("the built-in provider search filters by name", options().includes("groq") && !options().includes("anthropic"), options().join(","));
+	providerSearch.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+	await until(() => options().length > 1);
+	step("Escape clears the provider filter before leaving the editor", !providerSearch.value && providerSearch.isConnected);
 	await pickBuiltin("groq");
 	step("the built-in provider list reveals additional Pi-AI providers", document.querySelector("#builtin-provider-chosen .provider-chosen-name")?.textContent === "Groq"
 		&& !document.querySelector(".provider-picker") && !document.querySelector('.provider[data-provider="groq"]'));
 	click("#provider-kind-custom");
 	await until(() => document.querySelector("#provider-name"));
+	setInput("#provider-key", "unsaved-key");
+	escape();
+	await discard();
+	step("cancelling Escape preserves an unsaved key", document.querySelector<HTMLInputElement>("#provider-key")?.value === "unsaved-key");
+	setInput("#provider-key", "");
+	click("#provider-add-model");
+	click("#provider-back");
+	await discard();
+	step("back protects model changes alone", !!document.querySelector(".model-editor"));
 	click("#provider-kind-builtin");
+	await discard(true);
 	await until(() => document.querySelector("#builtin-provider-change"));
 	click("#builtin-provider-change");
 	await pickBuiltin("anthropic");
@@ -110,7 +130,15 @@ export async function testPanel(source: Source, origin?: string) {
 	step("external instructions changes preserve unsaved edits and offer an accessible reload", instructions.value === "Panel smoke unsaved instructions"
 		&& document.querySelector("#settings-instructions-status")?.getAttribute("role") === "status"
 		&& document.querySelector("#settings-instructions-status")?.textContent?.includes(t("settings.instructionsChangedElsewhere")) === true);
+	click(".sheet-overlay:not(.leaving) .backdrop");
+	await discard();
+	click("#add-provider");
+	await discard();
+	click('#settings-language [aria-checked="false"]');
+	await discard();
+	step("opening a provider or changing language protects local instructions", instructions.isConnected && instructions.value === "Panel smoke unsaved instructions");
 	click("#instructions-load-latest");
+	await discard(true);
 	await until(() => instructions.value === "Other panel instructions" && !document.querySelector("#settings-instructions-status"));
 	step("loading the latest instructions explicitly discards the local draft", instructions.value === "Other panel instructions" && !document.querySelector("#settings-instructions-status"));
 	instructions.value = "Panel smoke instructions";
@@ -308,9 +336,21 @@ export async function testPanel(source: Source, origin?: string) {
 	});
 	const original = userRows[0]!.querySelector(".user-text")?.textContent;
 	userRows[0]!.querySelector<HTMLElement>('[data-action="edit"]')!.click();
-	const editArea = await until(() => document.querySelector<HTMLTextAreaElement>(".user-edit-text"));
-	editArea.value = "Edited by the panel smoke";
-	editArea.dispatchEvent(new Event("input", { bubbles: true }));
+	await until(() => document.querySelector(".user-edit-text"));
+	setInput(".user-edit-text", "Do not send");
+	click(".user-edit-cancel");
+	await discard(true);
+	step("discarding a message edit restores the original without sending", userRows[0]!.querySelector(".user-text")?.textContent === original
+		&& document.activeElement === userRows[0]!.querySelector('[data-action="edit"]') && source.chats.value.length === chatsBefore);
+	userRows[0]!.querySelector<HTMLElement>('[data-action="edit"]')!.click();
+	const newEdit = await until(() => document.querySelector<HTMLTextAreaElement>(".user-edit-text"));
+	newEdit.value = "Edited by the panel smoke";
+	newEdit.dispatchEvent(new Event("input", { bubbles: true }));
+	newEdit.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+	await discard();
+	click("#new-chat");
+	await discard();
+	step("cancelling discard keeps inline edits without a sheet", newEdit.isConnected && newEdit.value === "Edited by the panel smoke");
 	click(".user-edit-send");
 	const edited = await until(() => source.chats.value.length === chatsBefore + 1
 		&& source.chats.value.find((chat) => chat.fork && chat.shown && chat.title === parentTitle), 20_000);

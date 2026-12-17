@@ -10,14 +10,16 @@ const ConfirmDialog = defineComponent<{ request: Confirmation; dismiss: () => vo
 	onMounted(() => dialog.value!.showModal());
 	onBeforeUnmount(() => dialog.value?.close());
 	const cancel = () => {
-		if (!pending.value) props.dismiss();
+		if (pending.value) return;
+		props.dismiss();
+		props.request.onCancel?.();
 	};
 	const submit = async () => {
 		if (pending.value || props.request.disabled?.()) return;
 		pending.value = true;
 		error.value = "";
 		try {
-			await props.request.run();
+			await props.request.run?.();
 		} catch (reason) {
 			error.value = errorMessage(reason);
 			pending.value = false;
@@ -156,9 +158,15 @@ export const OverlayHost = defineComponent<{ overlays: Overlays }>((props) => {
 
 	const keydown = (event: KeyboardEvent) => {
 		const active = props.overlays.current.value;
-		if (!active || props.overlays.confirmation.value) return;
+		if (!active || props.overlays.confirmation.value || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
 		if (event.key === "Escape") {
 			event.preventDefault();
+			const field = event.target;
+			if (field instanceof HTMLInputElement && field.type === "search" && field.value && root?.contains(field)) {
+				field.value = "";
+				field.dispatchEvent(new Event("input", { bubbles: true }));
+				return;
+			}
 			props.overlays.close();
 			return;
 		}
@@ -215,7 +223,7 @@ export const OverlayHost = defineComponent<{ overlays: Overlays }>((props) => {
 		const active = props.overlays.current.value;
 		const base = props.overlays.under.value ?? (active?.kind === "popover" ? undefined : active);
 		const popover = active?.kind === "popover" ? active : undefined;
-		if (!base && !popover) return null;
+		if (!base && !popover && !props.overlays.confirmation.value) return null;
 		const content = (overlay: ActiveOverlay) => h(overlay.component, {
 			...overlay.props,
 			"data-overlay-key": overlay.key,

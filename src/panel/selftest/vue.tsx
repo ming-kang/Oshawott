@@ -152,7 +152,7 @@ export async function testVueComponents(fixture: HTMLElement, step: Step, escape
 		const changes: { id: number; text?: string; whenBusy?: string }[] = [];
 		const cancelled: number[] = [];
 		let continuations = 0;
-		const queue = new QueueFixture({
+		const queue = new QueueFixture(overlays, {
 			update: async (id, change) => { changes.push({ id, ...change }); return "updated"; },
 			cancel: async (id) => { cancelled.push(id); return "aborted"; }, continue: async () => { continuations++; },
 		});
@@ -173,6 +173,9 @@ export async function testVueComponents(fixture: HTMLElement, step: Step, escape
 		const editor = queue.element.querySelector<HTMLTextAreaElement>("[data-submission-id='12'] .queue-editor")!;
 		editor.value = "Edited follow-up";
 		editor.dispatchEvent(new Event("input"));
+		queue.element.querySelector<HTMLButtonElement>('[data-submission-id="11"] .queue-edit')!.click();
+		await nextTick();
+		host.querySelector<HTMLButtonElement>(".confirm-cancel")!.click();
 		await queue.update(changedMode);
 		const unchangedEditor = queue.element.querySelector("[data-submission-id='12'] .queue-editor") === editor && editor.value === "Edited follow-up";
 		editor.focus();
@@ -200,8 +203,19 @@ export async function testVueComponents(fixture: HTMLElement, step: Step, escape
 		queue.element.querySelector<HTMLButtonElement>(".queue-continue")!.click();
 		await until(() => continuations === 1);
 		step("failed runs expose continuation and removed edits warn without losing state", cancelled[0] === 11 && continuations === 1 && queue.count === 1 && lossNotice && !queue.element.querySelector(".queue-editor"));
+		queue.element.querySelector<HTMLButtonElement>(".queue-edit")!.click();
+		await nextTick();
+		const last = queue.element.querySelector<HTMLTextAreaElement>(".queue-editor")!;
+		last.value = "Keep while delivery finishes";
+		last.dispatchEvent(new Event("input"));
 		await queue.update(null);
-		step("switching chats clears the inbox projection", queue.count === 0 && queue.hidden);
+		step("delivery leaves unsaved queue edits available to copy, but not submit", !queue.hidden && last.isConnected
+			&& last.value === "Keep while delivery finishes" && !!queue.element.querySelector(".queue-save:disabled"));
+		queue.element.querySelector<HTMLButtonElement>(".queue-edit-cancel")!.click();
+		await nextTick();
+		host.querySelector<HTMLButtonElement>(".confirm-action")!.click();
+		await until(() => queue.hidden);
+		step("confirmed discard clears the last local queue edit", queue.count === 0 && !overlays.hasEdits());
 		queue.dispose();
 
 		const menuController = { overlays: { close: () => {} } } as unknown as PanelController;
