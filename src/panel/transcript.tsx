@@ -21,7 +21,7 @@ const HistoryButton = defineComponent({
 		const load = () => run(() => props.controller.scroll.hold(() =>
 			props.item.kind === "gap" ? props.controller.store.fillGap(props.item.gap) : props.controller.store.loadEarlier()));
 		return () => <button class="btn small transcript-history" type="button" disabled={pending.value} onClick={() => void load()}>
-			{pending.value && <span class="spinner" />}<Icon name="refresh" size={13} />{t("transcript.loadEarlier")}</button>;
+			{pending.value && <span class="spinner" />}{t("transcript.loadEarlier")}</button>;
 	},
 });
 
@@ -93,7 +93,7 @@ export const Transcript = defineComponent({
 			const partial = items.value.some((item) => item.kind === "live");
 			const { rows, lastError } = model.value;
 			return (
-				<div class="thread" ref={props.controller.scroll.thread}>
+				<div class="thread" ref={props.controller.scroll.thread} onClick={(event) => props.controller.followFileLink(event)}>
 					{view ? rows.map((entry) => entry.kind === "run" ? (
 						<details class="run-fold" key={entry.key} open={runStates.get(entry.key) ?? false}
 							onToggle={(event) => { runStates.set(entry.key, (event.currentTarget as HTMLDetailsElement).open); }}>

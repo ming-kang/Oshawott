@@ -135,6 +135,10 @@
 	font: var(--font-ui-secondary);
 }
 
+.tool-file {
+	display: inline-flex;
+}
+
 .tool-body {
 	max-height: 280px;
 	overflow-y: auto;

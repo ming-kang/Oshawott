@@ -68,7 +68,7 @@ export const Composer = defineComponent({
 			const loading = !session.loaded || session.status === "loading";
 			const modelLabel = loading ? t("connecting") : ref ? modelName(store.providers.value, ref)
 				: store.hasModels.value ? t("model.choose") : store.connected.value.length ? t("model.empty") : t("model.connect");
-			const thinkingLabel = t(`thinking.level.${store.thinking.value}`);
+			const thinkingLabel = store.thinking.value;
 			const sendTitle = store.needsSetup.value ? t("model.connect") : stop.value ? t("composer.stop") : busy ? t("composer.sendBusy", deliveryLabel.value) : `${t("composer.send")} (Enter)`;
 			return (
 				<div class="composer" id="composer" data-drop-label={t("attachments.drop")} ref={root}

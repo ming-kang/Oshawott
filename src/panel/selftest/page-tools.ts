@@ -105,6 +105,17 @@ export async function testPageTools(origin: string, call: PageCall): Promise<Ste
 		step("page_extract without fields reads item text and caps the items", capped.matched === 3 && capped.items.length === 1 && capped.items[0].text === "Otter plush $12" && capped.truncated === true
 			&& none.matched === 0 && none.items.length === 0, JSON.stringify(capped.items));
 
+		await visit("/feed");
+		const feed = { selector: ".row", fields: { link: "@href", text: "" }, key: "link" };
+		const [front] = await ext.tabs.query({ active: true, currentWindow: true });
+		await ext.tabs.update(tabId!, { active: true });
+		const whole = await page("extract", { ...feed, scroll: 50 }).finally(() => ext.tabs.update(front!.id!, { active: true }));
+		await visit("/feed");
+		const part = await page("extract", { ...feed, scroll: 50, limit: 20 });
+		step("page_extract scrolls through a list that loads and reuses its rows, taking each item once",
+			whole.ended === true && whole.items.map((each: { fields: { link: string } }) => each.fields.link).join() === Array.from({ length: 45 }, (_, i) => `${base}/post/${i}`).join()
+			&& part.items.length === 20 && part.ended === false && part.truncated === true, JSON.stringify([whole.items.length, whole.ended, part.items.length, part.ended]));
+
 		await visit("/actions");
 		type Seen = { ref: string; role: string; name: string; value?: string; checked?: boolean; disabled?: boolean; expanded?: boolean; href?: string };
 		const see = async () => (await page("outline", {})).elements as Seen[];

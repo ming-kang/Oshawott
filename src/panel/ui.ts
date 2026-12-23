@@ -69,11 +69,12 @@ const ICONS = {
 	file: ["M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z", "M14 3v6h6", "M8 13h8", "M8 17h5"],
 	folder: ["M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"],
 	download: ["M12 3v12", "m7 10 5 5 5-5", "M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"],
-	refresh: ["M20 11a8 8 0 0 0-14-5", "M4 13a8 8 0 0 0 14 5", "M20 4v7h-7", "M4 20v-7h7"],
+	refresh: ["M20 12a8 8 0 1 1-2.34-5.66L20 8.7", "M20 4v4.7h-4.7"],
+	clock: [{ circle: [12, 12, 9] }, "M12 7v5l3.5 2"],
 	more: [{ circle: [5.5, 12, 1] }, { circle: [12, 12, 1] }, { circle: [18.5, 12, 1] }],
 	search: [{ circle: [11, 11, 6.5] }, "m16 16 4.5 4.5"],
 	sun: [{ circle: [12, 12, 4] }, "M12 2.5v2", "M12 19.5v2", "M2.5 12h2", "M19.5 12h2", "m5.3 5.3 1.4 1.4", "m17.3 17.3 1.4 1.4", "m5.3 18.7 1.4-1.4", "m17.3 6.7 1.4-1.4"],
-	insert: ["M9 10l-5 5 5 5", "M20 4v5a4 4 0 0 1-4 4H4"],
+	insert: ["M6 4h1a2 2 0 0 1 2 2 2 2 0 0 1 2-2h1", "M9 6v12", "M12 20h-1a2 2 0 0 1-2-2 2 2 0 0 1-2 2H6", "M5 8H4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1", "M13 8h7a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-7"],
 } as const satisfies Record<string, readonly IconShape[]>;
 
 export type IconName = keyof typeof ICONS;

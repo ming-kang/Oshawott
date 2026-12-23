@@ -157,6 +157,17 @@
 	overflow-wrap: anywhere;
 }
 
+.file-preview-markdown {
+	max-height: 60vh;
+	padding: var(--space-3);
+	overflow: auto;
+	background: var(--surface);
+}
+
+.file-preview-markdown pre {
+	max-height: none;
+}
+
 .file-preview-image {
 	display: block;
 	max-width: 100%;

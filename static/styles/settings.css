@@ -26,17 +26,31 @@
 }
 
 #settings .sheet-body {
-	gap: var(--space-3);
-	padding-top: var(--space-3);
-}
-
-.settings-group + .settings-group {
-	padding-top: var(--space-3);
-	border-top: var(--border-width) solid var(--line);
+	gap: var(--space-5);
 }
 
 .settings-group .section-heading {
-	margin: 0 calc(-1 * var(--space-2)) var(--space-1) 0;
+	min-height: 28px;
+	margin-bottom: var(--space-1);
+	padding-left: var(--space-3);
+}
+
+.settings-group .section-heading h3 {
+	color: var(--text-2);
+	font: var(--font-ui-secondary);
+	font-weight: var(--weight-medium);
+}
+
+.settings-card {
+	flex-shrink: 0;
+}
+
+.settings-card > :not(:first-child) {
+	border-top: var(--border-width) solid var(--line);
+}
+
+.settings-card :is(.setting-row, input):focus-visible {
+	outline-offset: calc(-1 * var(--focus-ring-width));
 }
 
 #add-provider {
@@ -48,12 +62,10 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-2);
-	width: calc(100% + var(--space-4));
-	min-height: 42px;
-	margin-inline: calc(-1 * var(--space-2));
-	padding: var(--space-1) var(--space-2);
+	width: 100%;
+	min-height: 44px;
+	padding: var(--space-2) var(--space-3);
 	border: 0;
-	border-radius: var(--radius-s);
 	background: var(--fill-ghost);
 	text-align: left;
 }
@@ -80,6 +92,17 @@ div.setting-row {
 .setting-row .segmented {
 	flex: 0 0 212px;
 	max-width: 100%;
+}
+
+.setting-label {
+	flex: 1;
+	min-width: 0;
+}
+
+.setting-label small {
+	display: block;
+	color: var(--text-3);
+	font: var(--font-ui-secondary);
 }
 
 .setting-value {
@@ -109,8 +132,8 @@ div.setting-row {
 	display: none;
 }
 
-#settings-instructions-label {
-	margin-right: auto;
+.fold-body {
+	padding: 0 var(--space-3) var(--space-3);
 }
 
 .instructions-actions {
@@ -211,7 +234,7 @@ div.setting-row {
 	display: flex;
 	align-items: center;
 	gap: var(--space-2);
-	padding-bottom: var(--space-2);
+	padding: 0 var(--space-3) var(--space-2);
 }
 
 :is(.provider-notice, .provider-fetch-head) .provider-status {

@@ -9,7 +9,7 @@ import { reconcileChildren, updateText } from "./dom-update.ts";
 import { t } from "./i18n/index.ts";
 import { CodeBlockView } from "./markdown-code.ts";
 import { MathView } from "./markdown-math.ts";
-import { parseMarkdown, safeImageUrl, safeUrl } from "./markdown.ts";
+import { parseMarkdown, safeImageUrl, safeUrl, workspacePath } from "./markdown.ts";
 import { h, icon } from "./ui.ts";
 
 // The upstream union includes arbitrary extension nodes with `type: string`.
@@ -33,7 +33,8 @@ function keyOf(node: ParsedNode, index: number): string {
 		case "heading": return `${index}:heading:${n.level}`;
 		case "list": return `${index}:list:${n.ordered}`;
 		case "table_cell": return `${index}:cell:${n.header}`;
-		case "link": return `${index}:link:${n.markup === "html" ? "html" : n.loading || !safeUrl(n.href) ? "pending" : "resolved"}`;
+		case "link": return `${index}:link:${n.markup === "html" ? "html" : n.loading ? "pending" : workspacePath(n.href) ? "file" : safeUrl(n.href) ? "resolved" : "pending"}`;
+		case "image": return `${index}:image:${!n.loading && workspacePath(n.src) ? "file" : "remote"}`;
 		default: return `${index}:${node.type}`;
 	}
 }
@@ -114,6 +115,23 @@ class ImageView {
 	}
 }
 
+/** The panel handles clicks on [data-file-action]; see PanelController.followFileLink. */
+function fileLink(): { element: HTMLElement; label: HTMLElement; point(path: string): void } {
+	const label = h("span", { class: "md-file-label" });
+	const open = h("button", { class: "md-file-open", type: "button", "data-file-action": "open" }, icon("file", 14), label);
+	const save = h("button", { class: "md-file-save", type: "button", "data-file-action": "download" }, icon("download", 14));
+	const element = h("span", { class: "md-file" }, open, save);
+	return {
+		element, label,
+		point: (path) => {
+			attr(element, "data-file", path);
+			attr(open, "title", `${t("files.preview")}: ${path}`);
+			attr(save, "title", `${t("files.download")}: ${path}`);
+			attr(save, "aria-label", `${t("files.download")}: ${path}`);
+		},
+	};
+}
+
 function render(data: ParsedNode, context: Context): View {
 	const node = data as BuiltinNode;
 	switch (node.type) {
@@ -143,6 +161,11 @@ function render(data: ParsedNode, context: Context): View {
 		}
 		case "link": {
 			if (node.markup === "html") return literal((n) => n.raw);
+			if (!context.inLink && !node.loading && workspacePath(node.href)) {
+				const file = fileLink();
+				const children = new NodeList(file.label, { ...context, inLink: true });
+				return bind<LinkNode>(file.element, (n) => { children.update(n.children); file.point(workspacePath(n.href)!); }, () => children.dispose());
+			}
 			if (context.inLink || node.loading || !safeUrl(node.href)) return container<LinkNode>(h("span", { class: "md-link-pending" }), context, (n) => n.children);
 			return container<LinkNode>(h("a", { target: "_blank", rel: "noopener noreferrer" }), { ...context, inLink: true }, (n) => n.children, (element, n) => {
 				attr(element, "href", safeUrl(n.href)!);
@@ -150,6 +173,14 @@ function render(data: ParsedNode, context: Context): View {
 			});
 		}
 		case "image": {
+			if (!context.inLink && !node.loading && workspacePath(node.src)) {
+				const file = fileLink();
+				return bind<ImageNode>(file.element, (n) => {
+					const path = workspacePath(n.src)!;
+					file.label.textContent = n.alt || path;
+					file.point(path);
+				});
+			}
 			const image = new ImageView();
 			return bind<ImageNode>(image.element, (n) => image.update(n));
 		}
@@ -317,7 +348,7 @@ function cursorTarget(root: HTMLElement): Element {
 	while (target.lastElementChild) {
 		const child = target.lastElementChild;
 		if (child.classList.contains("codeblock")) return child.querySelector(".codeblock-live")!;
-		if (child.matches("a, button, input, svg, sup, br, hr, .math, .md-image")) break;
+		if (child.matches("a, button, input, svg, sup, br, hr, .math, .md-image, .md-file")) break;
 		target = child;
 	}
 	return target.matches("ul, ol, table, thead, tbody, tr, pre") ? root : target;

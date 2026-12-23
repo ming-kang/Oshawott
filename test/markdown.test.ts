@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CodeBlockNode, HeadingNode, ImageNode, LinkNode, ParsedNode, StrongNode } from "stream-markdown-parser";
-import { parseMarkdown, safeImageUrl, safeUrl } from "../src/panel/markdown.ts";
+import { parseMarkdown, safeImageUrl, safeUrl, workspacePath } from "../src/panel/markdown.ts";
 
 function children(node: ParsedNode): ParsedNode[] {
 	const n = node as { children?: ParsedNode[]; items?: ParsedNode[]; rows?: ParsedNode[]; cells?: ParsedNode[]; header?: ParsedNode };
@@ -43,6 +43,26 @@ test("only absolute HTTP(S) and mailto URLs may leave the extension; images are 
 	assert.equal(safeImageUrl("data:image/svg+xml,<svg/>"), undefined);
 	assert.equal(safeImageUrl("https://example.com/p.png"), "https://example.com/p.png");
 	assert.deepEqual(links("[bad](javascript:alert(1)) [ok](https://example.com/a) [mail](mailto:x@example.com)"), ["https://example.com/a", "mailto:x@example.com"]);
+});
+
+test("links to the chat's files parse in every form models write, and never leave the workspace", () => {
+	const name = "大Bench时代生存指南.md";
+	for (const streaming of [false, true]) {
+		for (const href of [`sandbox:/workspace/${name}`, `/workspace/${name}`, `file:///workspace/${name}`, `</workspace/${name}>`]) {
+			assert.deepEqual(links(`[下载《${name}》](${href})`, streaming).map(workspacePath), [name], href);
+		}
+	}
+	assert.deepEqual(links("[a](</workspace/out/my report.md>)").map(workspacePath), ["out/my report.md"]);
+	for (const url of ["/workspace/../secret", "/workspace/%2e%2e/secret", "/workspace/", "file:///etc/passwd", "https://e.com/workspace/a.md"]) {
+		assert.equal(workspacePath(url), undefined, url);
+	}
+});
+
+test("file names in prose are not mistaken for web addresses", () => {
+	for (const streaming of [false, true]) {
+		assert.deepEqual(links("Saved report.md, main.py and run.sh.", streaming), []);
+		assert.deepEqual(links("See example.com", streaming), ["http://example.com"]);
+	}
 });
 
 test("an incomplete link remains provisional even if the stream ends before its destination", () => {

@@ -9,7 +9,7 @@ import { saveLanguage, savedLanguagePreference, t, type LanguagePreference } fro
 import { availableModel, modelName } from "./models.ts";
 import { providerNotice, useFirstConnection } from "./provider-utils.ts";
 import { applyTheme, savedTheme, type Theme } from "./theme.ts";
-import { useAction } from "./ui.ts";
+import { download, useAction } from "./ui.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -85,8 +85,8 @@ export const SettingsSheet = defineComponent({
 		});
 		const preference = (key: Preference) => (
 			<label class="setting-row">
-				<span>{t(`settings.${key}`)}</span>
-				<input type="checkbox" id={`settings-${key}`} checked={controller.store.preferences.value[key]}
+				<span class="setting-label" aria-hidden="true">{t(`settings.${key}`)}<small id={`settings-${key}-hint`}>{t(`settings.${key}.hint`)}</small></span>
+				<input type="checkbox" id={`settings-${key}`} aria-label={t(`settings.${key}`)} aria-describedby={`settings-${key}-hint`} checked={controller.store.preferences.value[key]}
 					disabled={preferencePending.value || !controller.session.engine}
 					onChange={(event) => {
 						const enabled = (event.target as HTMLInputElement).checked;
@@ -105,7 +105,25 @@ export const SettingsSheet = defineComponent({
 			run: () => mutateInstructions(),
 		});
 
+		const exporting = useAction();
+		const exportToolErrors = () => exporting.run(async () => {
+			const { total, summary, errors } = await controller.engine.settings.exportToolErrors(context);
+			const exportedAt = new Date().toISOString();
+			const time = (at: number) => new Date(at).toISOString();
+			const report = {
+				version: ext.runtime.getManifest().version, browser: navigator.userAgent, exportedAt, total,
+				summary: summary.map((group) => ({ ...group, last: time(group.last) })),
+				errors: errors.map((error) => ({ ...error, at: time(error.at) })),
+			};
+			download(new TextEncoder().encode(JSON.stringify(report, null, "\t")), `oshawott-tool-errors-${exportedAt.slice(0, 10)}.json`, "application/json");
+		});
+		const clearToolErrors = (event: MouseEvent) => controller.overlays.confirm(event, {
+			subject: t("settings.toolErrorsClearTitle"), action: t("settings.toolErrorsClear"),
+			run: () => controller.engine.settings.clearToolErrors(context),
+		});
+
 		return () => {
+			const toolErrors = controller.store.toolErrors.value;
 			const providers = controller.store.providers.value.filter((provider) => provider.kind === "custom" || provider.configured);
 			return (
 				<section class="sheet" id="settings" role="dialog" aria-modal="true" aria-label={t("settings.title")}>
@@ -121,83 +139,101 @@ export const SettingsSheet = defineComponent({
 									<Icon name="plus" size={14} />{t("settings.addProvider")}
 								</button>
 							</div>
-							{providers.map(providerRow)}
-							<button class="setting-row provider-head" type="button" id="default-model"
-								disabled={!controller.session.engine || controller.session.configuring !== undefined}
-								aria-haspopup={controller.store.connected.value.length ? "listbox" : "dialog"}
-								onClick={(event) => controller.openModelMenu(event.currentTarget as HTMLElement)}>
-								<span>{t("settings.defaultModel")}</span>
-								<span class="setting-value" id="default-model-value">{defaultLabel.value}</span><Icon name="chevron" size={14} />
-							</button>
-						</section>
-						<section class="settings-group" aria-label={t("settings.safety")}>
-							{preference("confirmActions")}
-							{ext.debugger && preference("nativeInput")}
-							{preference("pageCode")}
-						</section>
-						<section class="settings-group" aria-label={t("settings.conversation")}>
-							{preference("autoTitle")}
-							{preference("autoCompaction")}
-							{preference("autoRetry")}
-							<div class="setting-row">
-								<span>{t("settings.messaging")}</span>
-								<Segmented id="settings-delivery" label={t("settings.messaging")} selected={controller.store.busyMode.value}
-									disabled={deliveryPending.value} options={[{ value: "steer", label: t("queue.steer") }, { value: "followUp", label: t("queue.followUp") }]}
-									onChoose={(mode) => void chooseDelivery(mode)} />
+							<div class="card settings-card">
+								{providers.map(providerRow)}
+								<button class="setting-row provider-head" type="button" id="default-model"
+									disabled={!controller.session.engine || controller.session.configuring !== undefined}
+									aria-haspopup={controller.store.connected.value.length ? "listbox" : "dialog"}
+									onClick={(event) => controller.openModelMenu(event.currentTarget as HTMLElement)}>
+									<span>{t("settings.defaultModel")}</span>
+									<span class="setting-value" id="default-model-value">{defaultLabel.value}</span><Icon name="chevron" size={14} />
+								</button>
 							</div>
-							<details class="fold" id="settings-instructions-details" open={instructionsForcedOpen.value || instructionsOpen.value}
-								onToggle={(event) => {
-									const details = event.target as HTMLDetailsElement;
-									instructionsOpen.value = details.open;
-									if (instructionsForcedOpen.value && !details.open) details.open = true;
-								}}>
-								<summary class="setting-row">
-									<span id="settings-instructions-label">{t("settings.instructions")}</span>
-									<Icon name="chevron" size={14} />
-								</summary>
-								<div class="fold-body">
-									<textarea class="instructions-input" id="settings-instructions" rows={9} spellcheck="false"
-										aria-labelledby="settings-instructions-label" aria-describedby="settings-instructions-status"
-										value={instructionsDraft.value} disabled={instructionsPending.value || !controller.session.engine}
-										onInput={(event) => {
-											awaitingSync.value = undefined;
-											instructionsDraft.value = (event.target as HTMLTextAreaElement).value;
-										}} />
-									<div class="instructions-actions">
-										<button class="btn primary small" id="instructions-save" type="button" disabled={!instructionsDirty.value || instructionsPending.value || !controller.session.engine}
-											onClick={() => void runInstructions(() => mutateInstructions(instructionsDraft.value))}>{t("save")}</button>
-										<button class="btn small" id="instructions-restore" type="button" aria-haspopup="dialog"
-											disabled={instructionsPending.value || !controller.session.engine} onClick={restore}>
-											{t("settings.instructionsRestore")}
-										</button>
-									</div>
-									{(conflict.value || waiting.value) && !instructionsPending.value && (
-										<div class="instructions-status" id="settings-instructions-status" role="status">
-											<span>{t(conflict.value ? "settings.instructionsChangedElsewhere" : "settings.instructionsWaitingForSync")}</span>
-											<button class="btn small" id="instructions-load-latest" type="button" disabled={!controller.session.engine}
-												onClick={() => void controller.overlays.leave(instructionsDirty.value, () => {
-													awaitingSync.value = undefined;
-													instructionsDraft.value = instructionsBaseline.value = controller.store.instructions.value;
-												})}>{t("settings.instructionsLoadLatest")}</button>
-										</div>
-									)}
+						</section>
+						<section class="settings-group">
+							<div class="section-heading"><h3>{t("settings.pages")}</h3></div>
+							<div class="card settings-card">
+								{preference("confirmActions")}
+								{ext.debugger && preference("nativeInput")}
+								{preference("pageCode")}
+							</div>
+						</section>
+						<section class="settings-group">
+							<div class="section-heading"><h3>{t("settings.conversation")}</h3></div>
+							<div class="card settings-card">
+								{preference("autoTitle")}
+								{preference("autoCompaction")}
+								{preference("autoRetry")}
+								<div class="setting-row">
+									<span>{t("settings.messaging")}</span>
+									<Segmented id="settings-delivery" label={t("settings.messaging")} selected={controller.store.busyMode.value}
+										disabled={deliveryPending.value} options={[{ value: "steer", label: t("queue.steer") }, { value: "followUp", label: t("queue.followUp") }]}
+										onChoose={(mode) => void chooseDelivery(mode)} />
 								</div>
-							</details>
+								<details class="fold" id="settings-instructions-details" open={instructionsForcedOpen.value || instructionsOpen.value}
+									onToggle={(event) => {
+										const details = event.target as HTMLDetailsElement;
+										instructionsOpen.value = details.open;
+										if (instructionsForcedOpen.value && !details.open) details.open = true;
+									}}>
+									<summary class="setting-row">
+										<span class="setting-label"><span id="settings-instructions-label">{t("settings.instructions")}</span><small>{t("settings.instructions.hint")}</small></span>
+										<Icon name="chevron" size={14} />
+									</summary>
+									<div class="fold-body">
+										<textarea class="instructions-input" id="settings-instructions" rows={9} spellcheck="false"
+											aria-labelledby="settings-instructions-label" aria-describedby="settings-instructions-status"
+											value={instructionsDraft.value} disabled={instructionsPending.value || !controller.session.engine}
+											onInput={(event) => {
+												awaitingSync.value = undefined;
+												instructionsDraft.value = (event.target as HTMLTextAreaElement).value;
+											}} />
+										<div class="instructions-actions">
+											<button class="btn primary small" id="instructions-save" type="button" disabled={!instructionsDirty.value || instructionsPending.value || !controller.session.engine}
+												onClick={() => void runInstructions(() => mutateInstructions(instructionsDraft.value))}>{t("save")}</button>
+											<button class="btn small" id="instructions-restore" type="button" aria-haspopup="dialog"
+												disabled={instructionsPending.value || !controller.session.engine} onClick={restore}>
+												{t("settings.instructionsRestore")}
+											</button>
+										</div>
+										{(conflict.value || waiting.value) && !instructionsPending.value && (
+											<div class="instructions-status" id="settings-instructions-status" role="status">
+												<span>{t(conflict.value ? "settings.instructionsChangedElsewhere" : "settings.instructionsWaitingForSync")}</span>
+												<button class="btn small" id="instructions-load-latest" type="button" disabled={!controller.session.engine}
+													onClick={() => void controller.overlays.leave(instructionsDirty.value, () => {
+														awaitingSync.value = undefined;
+														instructionsDraft.value = instructionsBaseline.value = controller.store.instructions.value;
+													})}>{t("settings.instructionsLoadLatest")}</button>
+											</div>
+										)}
+									</div>
+								</details>
+							</div>
 						</section>
-						<div class="settings-group">
-							<div class="setting-row">
-								<span>{t("settings.appearance")}</span>
-								<Segmented label={t("settings.appearance")} selected={theme.value}
-									options={(["system", "light", "dark"] as const).map((value) => ({ value, label: t(`settings.theme.${value}`) }))}
-									onChoose={(value) => { applyTheme(value); theme.value = value; }} />
+						<section class="settings-group">
+							<div class="section-heading"><h3>{t("settings.general")}</h3></div>
+							<div class="card settings-card">
+								<div class="setting-row">
+									<span>{t("settings.appearance")}</span>
+									<Segmented label={t("settings.appearance")} selected={theme.value}
+										options={(["system", "light", "dark"] as const).map((value) => ({ value, label: t(`settings.theme.${value}`) }))}
+										onChoose={(value) => { applyTheme(value); theme.value = value; }} />
+								</div>
+								<div class="setting-row">
+									<span>{t("settings.language")}</span>
+									<Segmented id="settings-language" label={t("settings.language")} selected={savedLanguagePreference()}
+										options={[{ value: "system" as LanguagePreference, label: t("settings.theme.system") }, { value: "zh-CN" as LanguagePreference, label: "中文" }, { value: "en" as LanguagePreference, label: "English" }]}
+										onChoose={chooseLanguage} />
+								</div>
+								<div class="setting-row" id="settings-tool-errors">
+									<span class="setting-label">{toolErrors ? t("settings.toolErrorsCount", toolErrors) : t("settings.toolErrors")}<small>{t("settings.toolErrors.hint")}</small></span>
+									<button class="btn small ghost" id="tool-errors-clear" type="button" aria-haspopup="dialog"
+										disabled={!toolErrors || !controller.session.engine} onClick={clearToolErrors}>{t("settings.toolErrorsClear")}</button>
+									<button class="btn small" id="tool-errors-export" type="button"
+										disabled={!toolErrors || exporting.pending.value || !controller.session.engine} onClick={() => void exportToolErrors()}>{t("settings.toolErrorsExport")}</button>
+								</div>
 							</div>
-							<div class="setting-row">
-								<span>{t("settings.language")}</span>
-								<Segmented id="settings-language" label={t("settings.language")} selected={savedLanguagePreference()}
-									options={[{ value: "system" as LanguagePreference, label: t("settings.theme.system") }, { value: "zh-CN" as LanguagePreference, label: "中文" }, { value: "en" as LanguagePreference, label: "English" }]}
-									onChoose={chooseLanguage} />
-							</div>
-						</div>
+						</section>
 						<footer class="about">Oshawott {ext.runtime.getManifest().version}</footer>
 					</div>
 				</section>

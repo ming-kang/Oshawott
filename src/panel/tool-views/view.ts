@@ -25,7 +25,16 @@ export interface ToolView {
 	readonly argsMeta?: (args: ToolArgs) => string | undefined;
 	/** Asked only for a result that is not an error. */
 	readonly resultMeta?: (result: ToolResult, argsMeta: string) => string | undefined;
+	/** The path of the file a successful call saved. */
+	readonly savedFile?: (args: ToolArgs) => unknown;
 	readonly body?: (args: ToolArgs, result?: ToolResult) => ToolBodyView | undefined;
+}
+
+/** A tool's path argument relative to `/workspace`, as the panel's file calls take it. */
+export function chatFilePath(path: unknown): string | undefined {
+	if (typeof path !== "string") return undefined;
+	const relative = path.replace(/^\/workspace\//, "").replace(/^\.\//, "");
+	return relative.split("/").some((part) => !part || part === "." || part === "..") ? undefined : relative;
 }
 
 export const clampedText = (text: string): string => (text.length > TOOL_PREVIEW_CHARS ? `${text.slice(0, TOOL_PREVIEW_CHARS)}\n…` : text);

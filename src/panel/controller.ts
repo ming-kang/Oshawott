@@ -21,7 +21,7 @@ import { PanelStore } from "./store.ts";
 import { TabTracker } from "./tab.ts";
 import { ThreadScroll } from "./thread-scroll.ts";
 import { t } from "./i18n/index.ts";
-import { toastError } from "./ui.ts";
+import { download, toastError } from "./ui.ts";
 
 const context = BACKGROUND_CONTEXT;
 type Origin = { id: number | undefined; revision: number; load: number };
@@ -136,10 +136,9 @@ export class PanelController {
 		try {
 			if (files.some((item) => item.mimeType.startsWith("image/")) && !supportsVision(this.store.providers.value, configuration.model)) return;
 			const id = origin.id ?? await this.#createChat(configuration, raw, files, origin);
-			const tab = this.tabs.current.value;
 			await this.session.with(id, (target) => target.send({
 				text, requestId: crypto.randomUUID(), whenBusy: delivery, attachments: files,
-				...(tab?.available ? { tabId: tab.id } : {}),
+				...this.#targetTab(),
 			}, context));
 			await this.#settle(id, origin, given, raw, files);
 		} catch (error) {
@@ -148,6 +147,12 @@ export class PanelController {
 			this.store.sending.value = false;
 			this.composer.resize();
 		}
+	}
+
+	/** Every way to put a message to the model names the tab the user is on. */
+	#targetTab() {
+		const tab = this.tabs.current.value;
+		return tab?.available ? { tabId: tab.id } : {};
 	}
 
 	async retry() {
@@ -163,7 +168,9 @@ export class PanelController {
 		if (load !== this.drafts.generation || this.store.forking.value || !this.store.ready.value) return undefined;
 		this.store.forking.value = true;
 		try {
-			const id = await this.engine.chats.forkChat({ version, entry, requestId: crypto.randomUUID(), ...(text === undefined ? {} : { text }) }, context);
+			const id = await this.engine.chats.forkChat({
+				version, entry, requestId: crypto.randomUUID(), ...(text === undefined ? {} : { text }), ...this.#targetTab(),
+			}, context);
 			if (load === this.drafts.generation) void this.#open(id).catch(toastError);
 			return id;
 		} catch (error) {
@@ -198,9 +205,23 @@ export class PanelController {
 		});
 	}
 
-	openFiles(anchor = this.filesButton.value) {
+	openFiles(preview?: string, anchor: HTMLElement | undefined = this.filesButton.value) {
 		if (!anchor || !this.session.chat) return;
-		this.overlays.open({ id: "files", kind: "sheet", anchor, component: FilesSheet, props: { controller: this } });
+		this.overlays.open({ id: "files", kind: "sheet", anchor, component: FilesSheet, props: { controller: this, preview } });
+	}
+
+	async downloadFile(path: string) {
+		const bytes = await this.session.opened.readFile({ path }, context);
+		download(bytes, path.split("/").at(-1) || "download");
+	}
+
+	/** Handles a click on a [data-file-action] button in rendered Markdown or a tool card. */
+	followFileLink(event: MouseEvent) {
+		const button = (event.target as Element).closest<HTMLElement>("[data-file-action]");
+		const path = button?.closest<HTMLElement>("[data-file]")?.dataset.file;
+		if (!button || !path) return;
+		if (button.dataset.fileAction === "download") void this.downloadFile(path).catch(toastError);
+		else this.openFiles(path, this.overlays.current.value?.id === "files" ? undefined : button);
 	}
 
 	openSettings(anchor = this.settingsButton.value) {

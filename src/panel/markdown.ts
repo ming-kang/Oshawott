@@ -16,7 +16,21 @@ export function safeImageUrl(value: string): string | undefined {
 	return url && /^https?:/i.test(url) ? url : undefined;
 }
 
-const validateLink = (url: string) => safeUrl(url) !== undefined;
+/** The chat file a link such as `sandbox:/workspace/report.md` names, relative to `/workspace`. */
+export function workspacePath(value: string): string | undefined {
+	const encoded = /^(?:sandbox:(?:\/\/)?|file:\/\/)?\/workspace\/(.+)$/i.exec(value.trim())?.[1];
+	if (!encoded) return;
+	let path: string;
+	try {
+		path = decodeURIComponent(encoded);
+	} catch {
+		path = encoded;
+	}
+	if (/[\u0000-\u001f\u007f-\u009f]/.test(path) || path.split("/").some((part) => !part || part === "." || part === "..")) return;
+	return path;
+}
+
+const validateLink = (url: string) => safeUrl(url) !== undefined || workspacePath(url) !== undefined;
 const mathOptions = { strictDelimiters: true, commands: [], escapeExclamation: false } satisfies MathOptions;
 const parserOptions = {
 	markdownItOptions: { html: false, typographer: false, linkify: true, breaks: true, stream: false, validateLink },
@@ -26,6 +40,10 @@ const parserOptions = {
 const streamingParser = getMarkdown("oshawott", parserOptions);
 // Do not let the streaming URL repair rule discard literal source before finalText sees it.
 const finalParser = getMarkdown("oshawott-final", parserOptions).disable("fix_link_tokens");
+
+// The default list has every two-letter domain, which turns file names such as report.md and main.py into links.
+const LINKED_DOMAINS = ["com", "net", "org", "edu", "gov", "io", "dev", "app", "ai", "cn", "jp", "uk", "de", "fr", "eu"];
+for (const parser of [streamingParser, finalParser]) (parser.linkify as { tlds(list: string[]): void }).tlds(LINKED_DOMAINS);
 
 /** The upstream AST recovery still repairs some literal tokens at final EOF (e.g. an unmatched `). */
 function finalText(tokens: MarkdownToken[]): MarkdownToken[] {

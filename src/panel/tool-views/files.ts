@@ -157,9 +157,10 @@ export const fileViews: Record<string, ToolView> = {
 			const details = detailsOf(result, "write");
 			return details && joined(argsMeta, formatBytes(details.bytes));
 		},
+		savedFile: (args) => args.path,
 		body: writeBody,
 	},
-	edit: { icon: "compose", label: () => t("tool.edit"), argsMeta: pathMeta, body: editBody },
+	edit: { icon: "compose", label: () => t("tool.edit"), argsMeta: pathMeta, savedFile: (args) => args.path, body: editBody },
 	ls: {
 		icon: "folder", label: () => t("tool.ls"), argsMeta: (args) => String(args.path ?? "/workspace"),
 		resultMeta: (result, argsMeta) => {
@@ -179,6 +180,7 @@ export const fileViews: Record<string, ToolView> = {
 			const status = fetchStatusMeta(details);
 			return status && joined(argsMeta, status);
 		},
+		savedFile: (args) => args.saveTo,
 		body: fetchBody,
 	},
 };

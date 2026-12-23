@@ -35,7 +35,6 @@ providers[0] = { ...providers[0]!, kind: "custom" };
 
 const formatters = {
 	formatBoolean: (value: boolean) => (value ? "Yes" : "No"),
-	formatThinkingLevel: (level: string) => level,
 	unsetLabel: "not set",
 };
 

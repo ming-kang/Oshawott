@@ -122,13 +122,12 @@ function canonicalLevels(levels: readonly ThinkingLevel[]): ThinkingLevel[] {
 	return ordered.length ? ordered : ["off"];
 }
 
-function formatLevels(levels: readonly ThinkingLevel[], formatLevel: (level: ThinkingLevel) => string): string {
-	return canonicalLevels(levels).map(formatLevel).join(", ");
+function formatLevels(levels: readonly ThinkingLevel[]): string {
+	return canonicalLevels(levels).join(", ");
 }
 
 interface DiffFormatters {
 	readonly formatBoolean: (value: boolean) => string;
-	readonly formatThinkingLevel: (level: ThinkingLevel) => string;
 	readonly unsetLabel: string;
 }
 
@@ -172,8 +171,8 @@ export function computeBuiltinChanges(
 	if (currentLevels.join() !== referenceLevels.join()) changes.push({
 		field: "thinkingLevels",
 		checked: currentLevels.join() === "off",
-		currentText: formatLevels(currentLevels, format.formatThinkingLevel),
-		referenceText: formatLevels(referenceLevels, format.formatThinkingLevel),
+		currentText: formatLevels(currentLevels),
+		referenceText: formatLevels(referenceLevels),
 		apply: (target) => { target.thinkingLevels = [...referenceLevels]; },
 	});
 	return changes;

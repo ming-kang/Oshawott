@@ -108,7 +108,7 @@ export const ThinkingMenu = defineComponent({
 					{levels.value.map((level) => (
 						<button class="menu-item" type="button" role="option" aria-selected={level === store.thinking.value}
 							data-level={level} onClick={() => void pick(level).catch(toastError)}>
-							<span class="menu-item-name">{t(`thinking.level.${level}`)}</span>
+							<span class="menu-item-name">{level}</span>
 							{level === store.thinking.value && <Icon name="check" size={14} />}
 						</button>
 					))}

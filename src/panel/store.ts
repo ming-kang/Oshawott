@@ -43,6 +43,7 @@ export class PanelStore {
 	readonly queue: ComputedRef<readonly QueueItem[]>;
 	readonly preferences = shallowRef<Preferences>(PREFERENCE_DEFAULTS);
 	readonly instructions = shallowRef("");
+	readonly toolErrors = shallowRef(0);
 	readonly transcript: ShallowRef<TranscriptView | null> = this.#transcript;
 
 	constructor(session: ChatSession) {
@@ -89,6 +90,7 @@ export class PanelStore {
 			bind(engine.settings.busyMode, this.busyMode),
 			bind(engine.settings.instructions, this.instructions),
 			bind(engine.settings.preferences, this.preferences),
+			bind(engine.settings.toolErrors, this.toolErrors),
 		]);
 	}
 

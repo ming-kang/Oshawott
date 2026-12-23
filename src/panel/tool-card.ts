@@ -5,7 +5,7 @@ import { t } from "./i18n/index.ts";
 import { codeBlock } from "./tool-highlight.ts";
 import { parseCodemodeResult } from "./tool-views/codemode.ts";
 import { toolLook, toolViewFor } from "./tool-views/index.ts";
-import { clampedText, type ToolBodyView, type ToolResult } from "./tool-views/view.ts";
+import { chatFilePath, clampedText, type ToolBodyView, type ToolResult } from "./tool-views/view.ts";
 import { copyButton, h, icon } from "./ui.ts";
 
 type ToolStatus = "pending" | "running" | "done" | "error" | "stopped" | "streaming";
@@ -109,12 +109,12 @@ export class ToolCard {
 		if (isError) {
 			const codemode = this.#name === "codemode" ? parseCodemodeResult(text) : undefined;
 			const sourceText = codemode && !codemode.ok && codemode.output.trim() ? codemode.output : text;
-			const line = diagnostics.find((diagnostic) => diagnostic.severity === "error")?.message
-				?? sourceText.split("\n")
+			const [first = "", second = ""] = (diagnostics.find((diagnostic) => diagnostic.severity === "error")?.message ?? sourceText).split("\n")
 					.map((part) => part.trim())
 					.filter((part) => part && !/^<\/?harness>$/.test(part) && !/^Script error:?$/i.test(part))
 					.map((part) => part.replace(/^\[(?:error|warning)\]\s*/i, ""))
-					.find(Boolean) ?? "";
+					.filter(Boolean);
+			const line = first.endsWith(":") ? `${first} ${second.replace(/^- /, "")}`.trim() : first;
 			if (line) {
 				this.#errorLine = h("div", { class: "tool-error" }, line);
 				this.#summary.append(this.#errorLine);
@@ -184,6 +184,11 @@ export class ToolCard {
 		const copySource = () => (this.#raw || !this.#bodyView ? (this.#result?.text ?? this.#outputText ?? prettyJsonValue(this.#args)) : (this.#bodyView.copyText ?? this.#result?.text ?? ""));
 		const labelText = useRaw ? (this.#result ? t("tool.result") : t("tool.args")) : (rich?.label ?? "");
 		const actions: Node[] = [];
+		const file = this.#result && !this.#result.isError ? chatFilePath(view?.savedFile?.(this.#args)) : undefined;
+		if (file) actions.push(h("span", { class: "tool-file", "data-file": file },
+			...([["open", "eye", "files.preview"], ["download", "download", "files.download"]] as const).map(([action, name, key]) =>
+				h("button", { class: "icon-btn small", type: "button", "data-file-action": action, title: t(key), "aria-label": `${t(key)}: ${file}` }, icon(name, 14))),
+		));
 		if (canToggleRaw) {
 			const toggle = h("button", { class: "tool-toggle", type: "button", "aria-pressed": String(this.#raw) }, t("tool.raw"));
 			toggle.addEventListener("click", () => {

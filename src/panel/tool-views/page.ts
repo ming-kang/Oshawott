@@ -188,7 +188,7 @@ export const pageViews: Record<string, ToolView> = {
 		}),
 	},
 	page_wait: {
-		icon: "refresh", label: () => t("tool.wait"),
+		icon: "clock", label: () => t("tool.wait"),
 		argsMeta: (args) => String(args.selector ?? args.text ?? (args.timeoutMs ? `${args.timeoutMs} ms` : "")),
 		resultMeta: (result, argsMeta) => {
 			const data = detailsOf(result, "page_wait");

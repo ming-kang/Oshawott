@@ -141,6 +141,17 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 		await until(() => all(".file-row").length === 1);
 		step("file removal refreshes the sheet and deletes the stored bytes", all(".file-row")[0]?.dataset.path === "items.json" && await storedFile("/workspace/items.json.stats.json") === undefined);
 		click("#files-back");
+		await until(() => !document.querySelector("#files"));
+		click(".md-file-open");
+		await until(() => document.querySelector('.file-row[data-path="items.json"] .file-preview[data-status="text"]'));
+		step("a file link in an answer opens that file's preview", true);
+		click("#files-back");
+		await until(() => !document.querySelector("#files"));
+		document.querySelector<HTMLDetailsElement>('.tool[data-tool="fetch"]')!.open = true;
+		(await until(() => document.querySelector<HTMLElement>('.tool[data-tool="fetch"] [data-file-action="open"]'))).click();
+		await until(() => document.querySelector('.file-row[data-path="items.json"] .file-preview[data-status="text"]'));
+		step("a tool card opens the file it saved", true);
+		click("#files-back");
 		steps.push(...await testAttachmentComposer());
 		const reopened = window.open(ext.runtime.getURL("panel.html"), "_blank");
 		try {

@@ -117,7 +117,7 @@ export async function testModelManagement(engine: EngineRefs, origin: string): P
 		click('#thinking-menu [data-level="high"]');
 		await until(() => !document.querySelector("#thinking-menu"));
 		await until(() => engine.settings.defaultModel.value?.provider === customId && document.querySelector<HTMLElement>("#thinking")?.dataset.level === "high"
-			&& document.querySelector("#thinking .model-name")?.textContent === t("thinking.level.high"));
+			&& document.querySelector("#thinking .model-name")?.textContent === "high");
 		step("model and thinking selections target the custom provider", true,
 			`${JSON.stringify(engine.settings.defaultModel.value)}; ${document.querySelector("#model")?.textContent}; ${document.querySelector("#thinking")?.textContent}`);
 		input("#prompt", "local protocol check");

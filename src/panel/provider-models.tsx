@@ -34,7 +34,7 @@ const BuiltinDataPanel = defineComponent({
 		const choose = (candidate: BuiltinCandidate) => {
 			const changes = computeBuiltinChanges(props.model, candidate.model, {
 				formatBoolean: (value) => t(value ? "settings.builtinBool.true" : "settings.builtinBool.false"),
-				formatThinkingLevel: (level) => t(`thinking.level.${level}`), unsetLabel: t("settings.builtinUnset"),
+				unsetLabel: t("settings.builtinUnset"),
 			});
 			preview.value = { source: `${candidate.providerId} / ${candidate.model.id}`, changes };
 		};
@@ -110,7 +110,7 @@ export const ModelEditor = defineComponent({
 							const checked = (event.target as HTMLInputElement).checked;
 							props.model.thinkingLevels = checked ? THINKING_LEVELS.filter((item) => item === level || props.model.thinkingLevels.includes(item))
 								: props.model.thinkingLevels.filter((item) => item !== level);
-						}} />{t(`thinking.level.${level}`)}</label>)}
+						}} />{level}</label>)}
 					</div></div>
 					<div class="model-editor-actions">
 						<button class="btn small model-use-builtin" type="button" ref={builtinButton} aria-expanded={builtinOpen.value} onClick={() => { builtinOpen.value = !builtinOpen.value; }}>{t("settings.useBuiltinData")}</button>

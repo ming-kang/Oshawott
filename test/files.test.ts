@@ -113,7 +113,7 @@ test("a model fetches into a file, Code Mode reads/writes/edits it, and the pane
 			'const total = items.reduce((sum, item) => sum + item, 0);',
 			'const chunks = [];',
 			'for (let offset = 0; ; ) {',
-			'  const part = await tools.read_text({ path: "large.json", offset, maxChars: 8192 });',
+			'  const part = await tools.read_text({ path: "large.json", offset, limit: 8192 });',
 			'  chunks.push(part.text); if (part.eof) break; offset = part.nextOffset;',
 			'}',
 			'const large = JSON.parse(chunks.join(""));',

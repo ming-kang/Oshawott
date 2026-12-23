@@ -1,5 +1,5 @@
 import { prettyJson } from "./json.ts";
-import { computed, defineComponent, onBeforeUnmount, onMounted, shallowRef, watch, type PropType } from "vue";
+import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, shallowRef, watch, type PropType } from "vue";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { blobPart, formatBytes } from "../lib/bytes.ts";
 import { MAX_CHAT_FILE_BYTES, MAX_FILE_BYTES } from "../lib/file-limits.ts";
@@ -8,8 +8,9 @@ import type { PanelController } from "./controller.ts";
 import { previewKind } from "./file-preview.ts";
 import type { ChatRef } from "./session.ts";
 import { t } from "./i18n/index.ts";
+import { MarkdownView } from "./markdown-dom.ts";
 import { codeBlock } from "./tool-highlight.ts";
-import { download, errorMessage, useAction } from "./ui.ts";
+import { errorMessage, toast, useAction } from "./ui.ts";
 
 const context = BACKGROUND_CONTEXT;
 type FileInfo = Awaited<ReturnType<ChatRef["files"]>>[number];
@@ -18,12 +19,14 @@ const MAX_PREVIEW_BYTES = 256 * 1024;
 type PreviewState =
 	| { status: "loading" }
 	| { status: "error"; message: string }
+	| { status: "markdown"; view: MarkdownView; truncated: boolean }
 	| { status: "text"; text: string; language?: string; truncated: boolean }
 	| { status: "image"; url: string }
 	| { status: "binary" };
 
 const FilePreview = defineComponent({
 	props: {
+		controller: { type: Object as PropType<PanelController>, required: true },
 		source: { type: Object as PropType<ChatRef>, required: true }, file: { type: Object as PropType<FileInfo>, required: true },
 	},
 	setup(props) {
@@ -44,7 +47,8 @@ const FilePreview = defineComponent({
 					const text = new TextDecoder().decode(truncated ? bytes.subarray(0, MAX_PREVIEW_BYTES) : bytes);
 					const language = kind.language;
 					const parsed = prettyJson(text);
-					if (parsed !== undefined) state.value = { status: "text", text: parsed, language: "json", truncated };
+					if (/\.(?:md|markdown)$/i.test(props.file.path)) state.value = { status: "markdown", view: new MarkdownView(text), truncated };
+					else if (parsed !== undefined) state.value = { status: "text", text: parsed, language: "json", truncated };
 					else state.value = { status: "text", text, language, truncated };
 				} else {
 					state.value = { status: "binary" };
@@ -53,16 +57,21 @@ const FilePreview = defineComponent({
 				state.value = { status: "error", message: errorMessage(error) };
 			}
 		})());
-		onBeforeUnmount(() => { disposed = true; if (objectUrl) URL.revokeObjectURL(objectUrl); });
+		onBeforeUnmount(() => {
+			disposed = true;
+			if (objectUrl) URL.revokeObjectURL(objectUrl);
+			if (state.value.status === "markdown") state.value.view.dispose();
+		});
 		return () => (
 			<div class="file-preview" data-status={state.value.status}>
 				{state.value.status === "loading" && <div class="file-preview-state"><span class="spinner" /></div>}
 				{state.value.status === "error" && <div class="file-preview-state error" role="alert"><Icon name="alert" size={14} /><span>{state.value.message}</span></div>}
 				{state.value.status === "image" && <img class="file-preview-image" src={state.value.url} alt={props.file.path} />}
-				{state.value.status === "text" && <>
-					<NativeView element={block.value!} />
-					{state.value.truncated && <div class="file-preview-note">{t("truncated")}</div>}
-				</>}
+				{state.value.status === "text" && <NativeView element={block.value!} />}
+				{state.value.status === "markdown" && <div class="file-preview-markdown" onClick={(event) => props.controller.followFileLink(event)}>
+					<NativeView element={state.value.view.element} />
+				</div>}
+				{(state.value.status === "text" || state.value.status === "markdown") && state.value.truncated && <div class="file-preview-note">{t("truncated")}</div>}
 				{state.value.status === "binary" && <div class="file-preview-state">{t("files.noPreview")}</div>}
 			</div>
 		);
@@ -80,10 +89,7 @@ const FileRow = defineComponent({
 	},
 	setup(props) {
 		const { pending: downloading, run: runDownload } = useAction();
-		const save = () => runDownload(async () => {
-			const bytes = await props.source.readFile({ path: props.file.path }, context);
-			download(bytes, props.file.path.split("/").at(-1) || "download");
-		});
+		const save = () => runDownload(() => props.controller.downloadFile(props.file.path));
 		const insert = () => {
 			props.controller.overlays.close(false);
 			props.controller.composer.insertText(`/workspace/${props.file.path}`);
@@ -108,14 +114,14 @@ const FileRow = defineComponent({
 						</button>
 					</div>
 				</div>
-				{props.expanded && <FilePreview source={props.source} file={props.file} />}
+				{props.expanded && <FilePreview controller={props.controller} source={props.source} file={props.file} />}
 			</div>
 		);
 	},
 });
 
 export const FilesSheet = defineComponent({
-	props: { controller: { type: Object as PropType<PanelController>, required: true } },
+	props: { controller: { type: Object as PropType<PanelController>, required: true }, preview: String },
 	setup(props) {
 		const source = props.controller.session.chat;
 		if (!source) throw new Error("The chat is not open.");
@@ -129,7 +135,8 @@ export const FilesSheet = defineComponent({
 		props.controller.overlays.protectSheet(() => false, () => uploading.value);
 		const loading = shallowRef(true);
 		const error = shallowRef("");
-		const previewPath = shallowRef<string>();
+		const previewPath = shallowRef(props.preview);
+		const list = shallowRef<HTMLElement>();
 		let revision = 0;
 		let disposed = false;
 		const refresh = async () => {
@@ -197,7 +204,13 @@ export const FilesSheet = defineComponent({
 				},
 			});
 		};
-		onMounted(() => void refresh());
+		onMounted(async () => {
+			await refresh();
+			if (disposed || error.value || !props.preview) return;
+			if (!files.value.some((file) => file.path === props.preview)) return toast(t("files.missing", props.preview), "error");
+			await nextTick();
+			list.value?.querySelector(`[data-path="${CSS.escape(props.preview)}"]`)?.scrollIntoView({ block: "start" });
+		});
 		onBeforeUnmount(() => { disposed = true; revision++; });
 		watch(props.controller.store.busy, (busy, wasBusy) => { if (wasBusy && !busy) void refresh(); });
 		return () => (
@@ -227,7 +240,7 @@ export const FilesSheet = defineComponent({
 						{t("files.usage", formatBytes(used.value), formatBytes(MAX_CHAT_FILE_BYTES))}
 					</div>}
 					{failures.value.length > 0 && <ul class="files-targets files-warning" role="alert">{failures.value.map((message) => <li>{message}</li>)}</ul>}
-					<div class="file-list" id="file-list" role="list" aria-busy={loading.value}>
+					<div class="file-list" id="file-list" role="list" ref={list} aria-busy={loading.value}>
 						{error.value ? <div class="files-error" role="alert"><Icon name="alert" size={18} /><span>{error.value}</span></div>
 							: files.value.length ? files.value.map((file) => (
 								<FileRow controller={props.controller} source={source} file={file} key={`${file.path}:${file.mtimeMs}:${file.size}`}

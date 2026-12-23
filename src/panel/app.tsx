@@ -39,7 +39,7 @@ export const PanelApp = defineComponent({
 					<ChatsButton controller={controller} />
 					<ChatTitle controller={controller} key={session.id} />
 					<button class="icon-btn" id="new-chat" type="button" title={t("chat.new")} aria-label={t("chat.new")} hidden={session.status === "new"}
-						onClick={() => { void controller.selectChat(undefined); }}><Icon name="compose" size={18} /></button>
+						onClick={() => { void controller.selectChat(undefined); }}><Icon name="plus" size={18} /></button>
 					<button class="icon-btn" id="files-toggle" type="button" title={t("files.title")} aria-label={t("files.title")} hidden={session.status === "new"}
 						disabled={!controller.session.chat} ref={controller.filesButton} onClick={() => controller.openFiles()}><Icon name="folder" size={18} /></button>
 					<button class="icon-btn" id="settings-toggle" type="button" title={t("settings.title")} aria-label={t("settings.title")} ref={controller.settingsButton} onClick={() => controller.openSettings()}><Icon name="sliders" size={18} /></button>
