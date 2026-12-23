@@ -6,25 +6,20 @@ import { RefTable } from "./refs.ts";
 
 export const EDITABLE = "[contenteditable=''], [contenteditable=true], [contenteditable=plaintext-only]";
 export const CAPTIONED = new Set(["submit", "button", "reset"]);
-/** What `<input>` types are to the user; the others keep their type, which says what they take. */
 const INPUT_ROLES: Record<string, string> = {
 	text: "textbox", search: "textbox", email: "textbox", tel: "textbox", url: "textbox",
 	checkbox: "checkbox", radio: "radio", range: "slider", submit: "button", button: "button", reset: "button", image: "button",
 };
-/** Their text is what they hold, not what they are called. */
 const FIELD_ROLES = new Set(["textbox", "searchbox", "combobox", "spinbutton"]);
 
-const refs = new RefTable<Element>(globalThis.__oshawottFrame?.refs ?? "a");
+const refs = new RefTable<Element>(globalThis.__oshawottFrame?.refPrefix ?? "a");
 export const ref = (target: Element) => refs.show(target, label(target));
-/** The element of a ref, whatever became of it: for reading. */
 export const element = (name: string) => refs.resolve(name);
-/** The element of a ref to act on, which must still be what it was shown as. */
 export const actedOn = (name: string) => refs.confirm(name, label);
 export const peek = (name: string) => refs.peek(name);
 
-/** Frame contents come from another realm, so `instanceof` globals fail on them. */
-export const own = (element: Element): Window & typeof globalThis => (element.ownerDocument?.defaultView ?? window) as Window & typeof globalThis;
-export const isHtml = (element: Element): element is HTMLElement => element instanceof own(element).HTMLElement;
+export const realmOf = (element: Element): Window & typeof globalThis => (element.ownerDocument?.defaultView ?? window) as Window & typeof globalThis;
+export const isHtml = (element: Element): element is HTMLElement => element instanceof realmOf(element).HTMLElement;
 export const isInput = (element: Element): element is HTMLInputElement => element.localName === "input" && isHtml(element);
 export const isSelect = (element: Element): element is HTMLSelectElement => element.localName === "select" && isHtml(element);
 export const isTextArea = (element: Element): element is HTMLTextAreaElement => element.localName === "textarea" && isHtml(element);
@@ -35,7 +30,7 @@ export const isTable = (element: Element): element is HTMLTableElement => elemen
 export function visible(element: Element): boolean {
 	const rect = element.getBoundingClientRect();
 	if (rect.width === 0 && rect.height === 0) return false;
-	const style = own(element).getComputedStyle(element);
+	const style = realmOf(element).getComputedStyle(element);
 	return style.visibility !== "hidden" && style.display !== "none";
 }
 
@@ -47,7 +42,6 @@ const isField = (element: Element) => isSelect(element) || isTextArea(element) |
 const attributeOf = (element: Element, name: string) => squash(element.getAttribute(name) ?? "");
 
 function labelledBy(element: Element): string {
-	// Label ids live in the element's own tree: its shadow root or document, not the top one.
 	const root = element.getRootNode() as Document | ShadowRoot;
 	return squash(attributeOf(element, "aria-labelledby").split(" ").map((id) => id && root.getElementById?.(id)?.textContent || "").join(" "));
 }
@@ -57,19 +51,16 @@ function captionOf(element: Element): string {
 	// `labels` searches the whole document each time, and only an id lets a label elsewhere name the element.
 	const label = around?.control === element ? around : element.id ? (element as HTMLInputElement).labels?.[0] : undefined;
 	if (!label) return "";
-	// A label around a dropdown would add its options to its name.
 	const beside = [...label.childNodes].filter((node) => !node.contains(element)).map((node) => node.textContent).join(" ");
 	return squash(beside) || squash(label.textContent ?? "");
 }
 
-/** What the page put into the slots of a component. */
 const slottedIn = (element: Element) =>
 	[...element.querySelectorAll("slot")].flatMap((slot) => slot.assignedNodes({ flatten: true })).map((node) => node.textContent).join(" ");
 
 const contentsOf = (element: Element) => squash(textOf(element)) || squash(element.textContent ?? "") || squash(slottedIn(element))
 	|| squash(element.querySelector("img[alt]")?.getAttribute("alt") ?? "");
 
-/** The name its author gave it, apart from its contents. */
 export const givenName = (element: Element) => clip(attributeOf(element, "aria-label") || labelledBy(element), LIMITS.name);
 
 export function nameOf(element: Element): string {
@@ -98,7 +89,6 @@ function stateOf(element: Element) {
 		|| (type !== undefined && type !== "password" && type !== "checkbox" && type !== "radio" && !CAPTIONED.has(type));
 	const value = squash((isSelect(element) ? element.selectedOptions[0]?.text : typed ? (element as HTMLInputElement).value
 		: type === undefined && isField(element) ? textOf(element) : "") ?? "");
-	// A label stands in for the box it draws in place of the browser's own.
 	const box = element.localName === "label" ? (element as HTMLLabelElement).control ?? element : element;
 	const boxed = inputType(box);
 	const checked = boxed === "checkbox" || boxed === "radio"
@@ -131,7 +121,6 @@ export const textOf = (element: Element) => (isHtml(element) ? element.innerText
 
 export const HIGHLIGHT_TAG = "oshawott-highlight";
 
-/** The elements the DOM lets host a shadow root, besides custom elements. */
 const SHADOW_HOSTS = new Set(["article", "aside", "blockquote", "body", "div", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "main", "nav", "p", "section", "span"]);
 
 // A content script reaches closed shadow roots only through these extension-only accessors, each a costly call
@@ -179,9 +168,8 @@ export const foreignFrame = (element: Element) => (element.localName === "iframe
  * `display: contents` and `content-visibility` skipping.
  */
 function displayNone(element: Element): boolean {
-	const check = (element as { checkVisibility?: () => boolean }).checkVisibility;
-	if (check === undefined || check.call(element)) return false;
-	return own(element).getComputedStyle(element).display === "none";
+	if (element.checkVisibility()) return false;
+	return realmOf(element).getComputedStyle(element).display === "none";
 }
 
 export function* deep(root: Element): Generator<Element> {

@@ -1,16 +1,16 @@
 import type { Point, Spot } from "../contracts/page.ts";
-import { bringIntoView, centerInView, hitAt, inViewport, middleOf, pressPoint } from "./aim.ts";
+import { bringIntoView, centerInView, hitAt, inViewport, middleOf, uncoveredPoint } from "./aim.ts";
 import { HOVER, point } from "./events.ts";
 import { flashBox } from "./highlight.ts";
-import { actedOn, label, own, topRect } from "./tree.ts";
+import { actedOn, label, realmOf, topRect } from "./tree.ts";
 
 function ends(from: Spot, to: Spot) {
 	const source = "ref" in from ? actedOn(from.ref) : undefined;
 	const target = "ref" in to ? actedOn(to.ref) : undefined;
 	if (source) centerInView(source);
 	if (target && !inViewport(middleOf(target))) bringIntoView(target);
-	const at = "ref" in from ? pressPoint(source!) ?? middleOf(source!) : from;
-	const dropAt = "ref" in to ? pressPoint(target!) ?? middleOf(target!) : to;
+	const at = "ref" in from ? uncoveredPoint(source!) ?? middleOf(source!) : from;
+	const dropAt = "ref" in to ? uncoveredPoint(target!) ?? middleOf(target!) : to;
 	if (!inViewport(at) || !inViewport(dropAt)) {
 		throw new Error("Both ends of the drag must be on screen together: scroll so they are, or drag in steps.");
 	}
@@ -23,15 +23,14 @@ function local(target: Element, spot: Point): Point {
 	return { x: spot.x - top.x + box.left, y: spot.y - top.y + box.top };
 }
 
-/** Whether the target took what a draggable source carried; sources that are not draggable follow the pointer events alone. */
 function dragWithEvents(source: Element, target: Element, from: Point, to: Point): boolean {
 	const at = local(source, from);
 	const dropAt = local(target, to);
 	point(source, HOVER, { at });
 	point(source, ["pointerdown", "mousedown"], { at, buttons: 1 });
 	const draggable = source.closest("[draggable=true], a[href], img");
-	const transfer = new (own(source).DataTransfer)();
-	const fire = (each: Element, type: string, spot: Point) => each.dispatchEvent(new (own(each).DragEvent)(type, {
+	const transfer = new (realmOf(source).DataTransfer)();
+	const fire = (each: Element, type: string, spot: Point) => each.dispatchEvent(new (realmOf(each).DragEvent)(type, {
 		bubbles: true, cancelable: true, composed: true, clientX: spot.x, clientY: spot.y, dataTransfer: transfer,
 	}));
 	const started = draggable !== null && fire(draggable, "dragstart", at);

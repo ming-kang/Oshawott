@@ -8,7 +8,6 @@ export const FRAME_MS = 3_000;
 const MAX_FRAMES = 12;
 const REFS = /^[a-z]+(?=\d)/;
 
-/** A document and those around it, from the innermost out to the page itself. */
 export type Frames = readonly [Frame, ...Frame[]];
 
 const PAGE: Frame = { frameId: 0, path: "", url: "" };
@@ -16,7 +15,6 @@ export const PAGE_ONLY: Frames = [PAGE];
 
 const inside = (inner: Frame, outer: Frame) => inner === outer || inner.path.startsWith(`${outer.path}.`);
 
-/** The document `spots` are in: a ref tells its own, a point is in the page's viewport. */
 export async function framesAt(call: BrowserCall, tabId: number, ...spots: (Spot | undefined)[]): Promise<Frames> {
 	const given = spots.filter((spot) => spot !== undefined);
 	const [refs, ...others] = new Set(given.flatMap((spot) => ("ref" in spot ? REFS.exec(spot.ref) ?? [] : [])));
@@ -31,7 +29,6 @@ export async function framesAt(call: BrowserCall, tabId: number, ...spots: (Spot
 	return [own, ...around.sort((a, b) => b.path.length - a.path.length), PAGE];
 }
 
-/** Where the innermost document's viewport begins in the page's; undefined when a press on one of `reach` would not land in it. */
 export async function offsetOf(call: BrowserCall, tabId: number, frames: Frames, reach?: readonly Point[]): Promise<Point | undefined> {
 	let [inner] = frames;
 	let offset: Point = { x: 0, y: 0 };
@@ -46,7 +43,6 @@ export async function offsetOf(call: BrowserCall, tabId: number, frames: Frames,
 	return offset;
 }
 
-/** The outline of the page or a part of it, with what the frames in it show below the lines that stand for them. */
 export async function outlineOf(call: BrowserCall, tabId: number, args: OutlineArgs): Promise<Outline> {
 	const [{ frameId }] = await framesAt(call, tabId, elementOf(args.ref));
 	const whole = await call.read({ tabId, frameId }, (page, context) => page.outline(args, context));
@@ -79,7 +75,6 @@ export async function outlineOf(call: BrowserCall, tabId: number, args: OutlineA
 	return filled(whole);
 }
 
-/** What was inspected in a frame, with its boxes in the page's viewport. */
 export async function inPage(call: BrowserCall, tabId: number, frames: Frames, found: Inspection): Promise<Inspection> {
 	if (frames.length === 1 || !found.elements.some(({ box }) => box)) return found;
 	const [offset, view] = await Promise.all([offsetOf(call, tabId, frames), call.read({ tabId, frameId: 0 }, (page, context) => page.viewport(context))]);

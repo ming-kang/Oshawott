@@ -1,6 +1,6 @@
 import type { Modifiers, MouseButton } from "../contracts/browser.ts";
 import type { Point } from "../contracts/page.ts";
-import { CAPTIONED, inputType, isAnchor, isButton, isHtml, isInput, own } from "./tree.ts";
+import { CAPTIONED, inputType, isAnchor, isButton, isHtml, isInput, realmOf } from "./tree.ts";
 
 interface Press {
 	button?: number;
@@ -23,7 +23,7 @@ export function center(target: Element): Point {
 }
 
 export function point(target: Element, kinds: readonly string[], { button = 0, buttons = 0, detail = 1, at = center(target), modifiers = [] }: Press = {}): boolean {
-	const win = own(target);
+	const win = realmOf(target);
 	const init = {
 		cancelable: true, composed: true, view: win, button, buttons, detail,
 		clientX: at.x, clientY: at.y, ...modifierFlags(modifiers),
@@ -40,7 +40,7 @@ export function point(target: Element, kinds: readonly string[], { button = 0, b
 }
 
 export function key(target: Element, name: string, modifiers: Modifiers = []): boolean {
-	const win = own(target);
+	const win = realmOf(target);
 	const init = {
 		key: name, code: /^[a-z]$/i.test(name) ? `Key${name.toUpperCase()}` : name === " " ? "Space" : name,
 		bubbles: true, cancelable: true, composed: true, view: win, ...modifierFlags(modifiers),
@@ -51,7 +51,6 @@ export function key(target: Element, name: string, modifiers: Modifiers = []): b
 	return pressed;
 }
 
-/** What the browser does for a real Enter or Space, which a scripted key event does not trigger. */
 export function activate(target: Element, name: string) {
 	if (name !== "Enter" && name !== " ") return;
 	const type = inputType(target);
@@ -64,7 +63,7 @@ export function activate(target: Element, name: string) {
 }
 
 export function change(target: Element) {
-	const win = own(target);
+	const win = realmOf(target);
 	target.dispatchEvent(new win.Event("input", { bubbles: true, composed: true }));
 	target.dispatchEvent(new win.Event("change", { bubbles: true }));
 }

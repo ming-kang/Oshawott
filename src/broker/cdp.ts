@@ -11,12 +11,14 @@ type DebuggerApi = NonNullable<typeof ext.debugger>;
 
 const PROTOCOL = "1.3";
 const IDLE_MS = 5 * 60_000;
-/** The debugging bar the extension's first session opens resizes every page; measure after that layout lands. */
-const ATTACH_SETTLE_MS = 150;
+const DEBUGGING_BAR_LAYOUT_MS = 150;
 const COMMAND_TIMEOUT_MS = 10_000;
 const CAPTURE_TIMEOUT_MS = 5_000;
 const DECLINED_KEY = "oshawott-native-declined";
 const MAX_MESSAGE = 500;
+// By default the browser would also keep every response body for this session and send each POST body along
+// with its request.
+const WITHOUT_BODIES = { maxTotalBufferSize: 0, maxResourceBufferSize: 0, maxPostDataSize: 1 };
 const TRACKED = new Set(["XHR", "Fetch"]);
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -139,7 +141,6 @@ export class Debuggers {
 		});
 	}
 
-	/** Code that never yields is ended after `ms`. */
 	async evaluate(tabId: number, expression: string, ms: number): Promise<Evaluated> {
 		this.#require(tabId);
 		this.#touch();
@@ -186,7 +187,6 @@ export class Debuggers {
 		};
 	}
 
-	/** A background tab whose page has no picture to give times out. */
 	async capture(tabId: number): Promise<string> {
 		this.#require(tabId);
 		this.#touch();
@@ -198,11 +198,11 @@ export class Debuggers {
 			return await shoot();
 		} catch {
 			// Chromium has been reported to never finish a background tab's screenshot under focus emulation.
-			await this.#actFocused(tabId, false);
+			await this.#renderInBackground(tabId, false);
 			try {
 				return await shoot();
 			} finally {
-				await this.#actFocused(tabId, true);
+				await this.#renderInBackground(tabId, true);
 			}
 		}
 	}
@@ -215,7 +215,7 @@ export class Debuggers {
 		await Promise.all(tabs.map((tabId) => this.#api?.detach({ tabId }).catch(() => undefined)));
 		if (forget && this.#declined !== false) {
 			this.#declined = false;
-			await ext.storage?.session.set({ [DECLINED_KEY]: false }).catch(() => undefined);
+			await ext.storage.session.set({ [DECLINED_KEY]: false }).catch(() => undefined);
 		}
 	}
 
@@ -232,7 +232,7 @@ export class Debuggers {
 
 	async #isDeclined(): Promise<boolean> {
 		if (this.#declined === undefined) {
-			const stored = await ext.storage?.session.get(DECLINED_KEY).catch(() => undefined);
+			const stored = await ext.storage.session.get(DECLINED_KEY).catch(() => undefined);
 			this.#declined = stored?.[DECLINED_KEY] === true;
 		}
 		return this.#declined;
@@ -258,34 +258,32 @@ export class Debuggers {
 			// A worker that restarted while attached forgot its session, which the browser still holds for this
 			// extension: detaching works only then. Anyone else's session (DevTools) keeps the original error.
 			if (!/already attached/i.test(messageOf(error))) throw error;
-			await api.detach(target).catch(() => { throw error; });
+			const leftByStoppedWorker = await api.detach(target).then(() => true, () => false);
+			if (!leftByStoppedWorker) throw error;
 			await api.attach(target, PROTOCOL);
 		}
 		const barShown = this.#tabs.size > 0;
 		const state = new TabState();
 		this.#tabs.set(tabId, state);
 		try {
-			// One session runs its commands in order: send them together.
 			await Promise.all([
 				this.#send(tabId, "Page.enable"),
-				// By default the browser would also keep every response body for this session and send each POST body along
-				// with its request.
-				this.#send(tabId, "Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0, maxPostDataSize: 1 }),
+				this.#send(tabId, "Network.enable", WITHOUT_BODIES),
 				// A file chooser a trusted click opens would be a native window nothing here can close.
 				this.#send(tabId, "Page.setInterceptFileChooserDialog", { enabled: true }).catch(() => undefined),
-				this.#actFocused(tabId, true),
+				this.#renderInBackground(tabId, true),
 			]);
 		} catch (error) {
 			this.#drop(tabId);
 			await api.detach(target).catch(() => undefined);
 			throw error;
 		}
-		if (!barShown) await sleep(ATTACH_SETTLE_MS);
+		if (!barShown) await sleep(DEBUGGING_BAR_LAYOUT_MS);
 		return state;
 	}
 
 	/** A page in the background otherwise runs no animation frames, so what it draws in them never appears. */
-	async #actFocused(tabId: number, enabled: boolean): Promise<void> {
+	async #renderInBackground(tabId: number, enabled: boolean): Promise<void> {
 		await this.#send(tabId, "Emulation.setFocusEmulationEnabled", { enabled }).catch(() => undefined);
 	}
 
@@ -371,7 +369,7 @@ export class Debuggers {
 		if (tabId !== undefined) this.#drop(tabId);
 		if (reason === "canceled_by_user") {
 			this.#declined = true;
-			void ext.storage?.session.set({ [DECLINED_KEY]: true }).catch(() => undefined);
+			void ext.storage.session.set({ [DECLINED_KEY]: true }).catch(() => undefined);
 			void this.release();
 		}
 	}

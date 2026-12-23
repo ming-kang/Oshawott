@@ -9,14 +9,11 @@ const TIMEOUT_MS = 15_000;
 const MAX_CATALOG_BYTES = 8 * 1024 * 1024;
 
 interface RemoteCatalogOptions {
-	/** When the bundled models were generated; an older remote catalog is ignored. */
 	readonly bundledAt: number;
-	/** Narrows the catalog to what the user's credential may use. */
 	readonly personalize?: (catalog: readonly AnyModel[], context: RefreshModelsContext) => Promise<readonly AnyModel[]>;
 	readonly fetch?: typeof fetch;
 }
 
-/** Catalogs are stored, so one malformed model let through would break the provider list on every start. */
 function isChatModel(value: unknown): value is Model<Api> {
 	if (typeof value !== "object" || value === null) return false;
 	const { type = "chat", id, name, api, baseUrl, input, cost, contextWindow, maxTokens } = value as Partial<Model<Api>>;
@@ -35,7 +32,6 @@ async function readCatalog(provider: string, response: Response): Promise<Models
 	};
 }
 
-/** Keeps a built-in provider's chat models current between releases with the catalog pi.dev publishes for this Pi-AI version. */
 export function withRemoteCatalog(provider: Provider, { bundledAt, personalize, fetch: fetcher = fetch }: RemoteCatalogOptions): Provider {
 	const bundled = provider.getModels();
 	const otherTypes = (provider.getAllModels?.() ?? []).filter((model) => !isModelType(model, "chat"));
@@ -56,14 +52,13 @@ export function withRemoteCatalog(provider: Provider, { bundledAt, personalize, 
 		...provider,
 		getModels: () => current,
 		getAllModels: () => [...current, ...otherTypes],
-		// Only a personal list needs the credential; for pi.dev an expired sign-in must not fail the refresh.
 		refreshModelsAuth: personalize ? "credential" : "configured",
 		refreshModels: async (context) => {
 			const { stored, force, signal } = context;
 			if (!await context.publish({ update: () => show(stored) }) || !context.allowNetwork) return;
 			if (!force && Date.now() - (stored?.checkedAt ?? 0) < CHECK_INTERVAL_MS) return;
-			// A new key forces a refresh. If that fails, the previous key's list must not count as checked.
-			if (personalize && force && stored) await context.publish({ persist: { ...stored, checkedAt: 0 } });
+			const possiblyAnotherKeysList = personalize && force ? stored : undefined;
+			if (possiblyAnotherKeysList) await context.publish({ persist: { ...possiblyAnotherKeysList, checkedAt: 0 } });
 
 			const etag = !personalize && stored?.models.length ? stored.etag : undefined;
 			// A browser cannot set `User-Agent`, where Pi puts its version; without one pi.dev may list models this Pi-AI cannot run.

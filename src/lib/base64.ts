@@ -9,7 +9,7 @@ export function toBase64(bytes: Uint8Array): string {
 }
 
 export function fromBase64(text: string): Uint8Array {
-	const native = (Uint8Array as unknown as { fromBase64?: (text: string) => Uint8Array }).fromBase64;
+	const native = (Uint8Array as Uint8ArrayConstructor & { fromBase64?: (text: string) => Uint8Array }).fromBase64;
 	if (native) return native(text);
 	const binary = atob(text);
 	const bytes = new Uint8Array(binary.length);

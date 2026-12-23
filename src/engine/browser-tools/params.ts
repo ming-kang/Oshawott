@@ -5,7 +5,6 @@ export const tabId = opt(int({ description: "Default: the chat's target tab." })
 
 type Place = string | number[];
 
-/** Where a pointer goes. */
 export const place = (description: string): Schema<Place> => union([
 	str({ description }),
 	arr(num(), { minItems: 2, maxItems: 2, description: "Or a point [x, y] in viewport CSS pixels." }),

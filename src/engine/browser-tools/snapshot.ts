@@ -13,7 +13,6 @@ export interface SnapshotWindow {
 	readonly maxChars?: number | undefined;
 }
 
-/** The lines `text` is in, each with a few around it, and `…` where others were left out. */
 function linesAround(lines: readonly string[], text: string): { lines: string[]; matched: number } {
 	const wanted = squash(text).toLowerCase();
 	const hits = lines.flatMap((line, index) => (squash(line).toLowerCase().includes(wanted) ? [index] : []));
@@ -30,7 +29,6 @@ function linesAround(lines: readonly string[], text: string): { lines: string[];
 	return { lines: found, matched: hits.length };
 }
 
-/** The part of the page's outline that was asked for, cut between lines. */
 export function snapshotOf(outline: Outline, { find, textOffset = 0, maxChars }: SnapshotWindow): Snapshot {
 	const found = find === undefined ? undefined : linesAround(outline.lines, find);
 	const text = (found?.lines ?? outline.lines).join("\n");

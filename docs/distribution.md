@@ -2,34 +2,26 @@
 
 自用的扩展不经过商店，正式版本发布在 [GitHub Releases](https://github.com/ming-kang/Oshawott/releases)
 
-`npm run package` 构建两端的正式版，在 `dist/` 下生成（`<版本>` 取自 `package.json`）：
-
-| 文件 | 用途 |
-|:-:|---|
-| `oshawott-<版本>-chromium.zip` | 解压后在 Chromium 系浏览器中加载 |
-| `oshawott-<版本>-firefox.xpi` | 未签名的 Firefox 扩展包 |
-| `oshawott-<版本>-source.zip` | 已提交代码的源码包，Firefox 签名时提交给 AMO |
-
 ## Chromium 系
 
-1. 从 Release 或 `dist/` 取得 zip，解压到一个长期保留的目录，例如 `%LOCALAPPDATA%\Oshawott\chromium`
+1. 从 Release 下载 zip，或用 `npm run package` 在 `dist/` 下生成，解压到一个长期保留的目录，例如 `%LOCALAPPDATA%\Oshawott\chromium`
 2. 打开 `chrome://extensions`（Edge 为 `edge://extensions`），开启开发者模式，点击“加载已解压的扩展程序”，选择该目录
 3. 更新时用新 zip 覆盖该目录，再在扩展页重新加载 Oshawott
 
-开发者模式需保持开启：从 Chrome 134 起，关闭它会停用所有已解压的扩展。manifest 固定了 `key`，扩展 ID 始终是 `nbemmciikpdicdifcdfapndnmmjcmdaa`，对话、文件和 API Key 都属于这个 ID，更新或移动目录不会丢失，“移除”扩展才会删除。
+开发者模式需保持开启：从 Chrome 134 起，关闭它会停用所有已解压的扩展。更新或移动目录不会丢失对话、文件和 API Key，“移除”扩展才会删除。
 
 ## Firefox
 
-Oshawott 通过 addons.mozilla.org（AMO）unlisted 渠道签名（自动审核约 5 分钟）
+Oshawott 通过 addons.mozilla.org（AMO）unlisted 渠道签名
 
-扩展 ID 为 `oshawott@astralyn`，历史版本在[版本管理页](https://addons.mozilla.org/developers/addon/b56f8e683b5642fd9774/versions)
+历史版本在[版本管理页](https://addons.mozilla.org/developers/addon/b56f8e683b5642fd9774/versions)
 
 ### 安装与更新
 
 1. 从[最新 Release](https://github.com/ming-kang/Oshawott/releases/latest) 下载 `oshawott-<版本>-firefox.xpi`
 2. 在 `about:addons` 的齿轮菜单中选择“从文件安装附加组件”。第一次安装前，先移除 `about:debugging` 中临时加载的 Oshawott
 
-manifest 的 `update_url` 指向最新 Release 中的 `updates.json`，Firefox 通常每天检查一次，下载更高版本并校验 SHA-256；文件须带有 `oshawott@astralyn` 的 AMO 签名
+之后 Firefox 会自动更新。已安装的副本始终使用安装时的更新地址，因此 Release 的地址必须保持不变
 
 ### 准备凭据
 
@@ -66,5 +58,4 @@ web-ext 参数接在 `--` 后，例如 `npm run sign:firefox -- --api-proxy=http
 ### 说明
 
 - **源码包**：构建产物经过 esbuild 打包压缩，AMO 要求附上源码和构建方法（`npm ci && npm run build`）
-- **检查**：`npx web-ext@10 lint --self-hosted --source-dir dist/firefox` 按 AMO 的规则检查构建
 - **不经过 AMO**：Developer Edition、Nightly、ESR 和 [unbranded 构建](https://wiki.mozilla.org/Add-ons/Extension_Signing#Unbranded_Builds)可以在 `about:config` 将 `xpinstall.signatures.required` 设为 `false`，直接安装未签名的 xpi

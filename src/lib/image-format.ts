@@ -65,6 +65,8 @@ function gifBlocks(data: Uint8Array, start: number): { offset: number; bytes: bo
 	return undefined;
 }
 
+const LZW_CODE_SIZE_BYTES = 1;
+
 function completeGif(data: Uint8Array): boolean {
 	if (data.length < 15) return false;
 	const packed = data[10]!;
@@ -83,8 +85,7 @@ function completeGif(data: Uint8Array): boolean {
 		const local = data[offset + 9]!;
 		offset += 10 + (local & 0x80 ? 3 * (1 << ((local & 7) + 1)) : 0);
 		if (offset >= data.length) return false;
-		offset++; // LZW minimum code size.
-		const blocks = gifBlocks(data, offset);
+		const blocks = gifBlocks(data, offset + LZW_CODE_SIZE_BYTES);
 		if (!blocks?.bytes) return false;
 		offset = blocks.offset;
 		images++;

@@ -5,8 +5,7 @@ const STORE = "credentials";
 
 export class IndexedDbCredentialStore implements CredentialStore {
 	#db: Promise<IDBDatabase>;
-	/** Writes one after another: an OAuth refresh runs inside `modify`, so a rotated token is never exchanged twice. */
-	#line: Promise<unknown> = Promise.resolve();
+	#writes: Promise<unknown> = Promise.resolve();
 
 	constructor(name = "oshawott-credentials") {
 		this.#db = openDatabase(name, (db) => db.createObjectStore(STORE));
@@ -26,11 +25,11 @@ export class IndexedDbCredentialStore implements CredentialStore {
 	}
 
 	#queue<T>(work: () => Promise<T>, options?: AuthOperationOptions): Promise<T> {
-		const run = this.#line.then(() => {
+		const run = this.#writes.then(() => {
 			options?.signal?.throwIfAborted();
 			return work();
 		});
-		this.#line = run.catch(() => {});
+		this.#writes = run.catch(() => {});
 		return run;
 	}
 

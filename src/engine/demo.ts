@@ -6,15 +6,14 @@ const DEMO_PROVIDER = "demo";
 
 const CJK = /\p{Script=Han}/u;
 
-/** `role "name" [ref]`, as an outline writes an element. */
-const ELEMENT = /(\S+)(?: "((?:[^"\\]|\\.)*)")? \[([a-z]+\d+)\]/g;
+const OUTLINE_ELEMENT = /(\S+)(?: "((?:[^"\\]|\\.)*)")? \[([a-z]+\d+)\]/g;
 
 const textOf = (result: ToolResultMessage) => result.content.map((block) => (block.type === "text" ? block.text : "")).join("");
 
 function answer(snapshot: Extract<ToolDetails, { kind: "page_snapshot" }> | undefined, error: string | undefined, zh: boolean) {
 	if (!snapshot) return zh ? `没能读取页面：${error ?? "没有结果"}。` : `I could not read the page: ${error ?? "no result"}.`;
 	const { text } = snapshot;
-	const elements = [...text.matchAll(ELEMENT)].slice(0, 5);
+	const elements = [...text.matchAll(OUTLINE_ELEMENT)].slice(0, 5);
 	const rows = elements.map(([, role, name = "", ref]) => `| \`${ref}\` | ${role} | ${name.replace(/\|/g, "\\|") || "—"} |`).join("\n");
 	const size = zh ? `${[...text.replace(/\s+/g, "")].length} 个字符` : `${text.split(/\s+/).filter(Boolean).length} words`;
 	const host = new URL(snapshot.url).host || (zh ? "这个页面" : "this page");

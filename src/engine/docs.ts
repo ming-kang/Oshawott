@@ -3,7 +3,6 @@ import type { ChatFork } from "../contracts/chat.ts";
 import type { ModelRef, ProviderProfile, ThinkingLevel } from "../contracts/providers.ts";
 import { type BusyMode, DEFAULT_BUSY_MODE, PREFERENCE_DEFAULTS, type Preferences } from "../contracts/settings.ts";
 
-/** `id` is the version's Durable conversation. */
 export type VersionRecord = {
 	id: number;
 	createdAt: number;
@@ -11,7 +10,6 @@ export type VersionRecord = {
 	fork: (ChatFork & { requestId: string }) | null;
 };
 
-/** `name` hides `firstInput`; a blank one keeps showing it but still counts as the user's decision. */
 export type ChatRecord = {
 	id: number;
 	firstInput: string | null;
@@ -35,7 +33,6 @@ export type SettingsState = {
 	defaultThinkingLevel: ThinkingLevel;
 	busyMode: BusyMode;
 	preferences: Preferences;
-	/** Null means the built-in instructions. */
 	instructions: string | null;
 };
 
@@ -61,7 +58,6 @@ export const ProvidersDoc = defineDoc<{ custom: ProviderProfile[] }>({
 	checkpointWhen: () => true,
 });
 
-/** `conversation` is a chat version's id, which also names its files. */
 export type FileDelete =
 	| { kind: "conversation"; id: string; conversation: number }
 	| { kind: "attachments"; id: string; conversation: number; paths: string[] };

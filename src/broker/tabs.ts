@@ -5,7 +5,7 @@ import { dialogBlocks } from "./dialogs.ts";
 
 const LOAD_TIMEOUT_MS = 15_000;
 /** A navigation an action starts reaches the extension within ~70 ms in Chromium and Firefox. */
-const SETTLE_WINDOW_MS = 200;
+const NAVIGATION_START_MS = 200;
 const GROUP_TITLE = "Oshawott";
 const GROUP_COLOR = "purple";
 
@@ -66,10 +66,9 @@ async function loadEnded(tabId: number, { trigger, assumeLoading = false, giveUp
 	}
 }
 
-export const loadStartingSoon = (tabId: number) => loadEnded(tabId, { giveUpUnlessStartedMs: SETTLE_WINDOW_MS, closedTabEndsWait: true });
+export const loadStartingSoon = (tabId: number) => loadEnded(tabId, { giveUpUnlessStartedMs: NAVIGATION_START_MS, closedTabEndsWait: true });
 export const loadInProgress = (tabId: number) => loadEnded(tabId, { assumeLoading: true, closedTabEndsWait: true });
 
-/** Fails when the page asks whether to leave it instead of loading. */
 export async function loadUnlessDialog(native: Debuggers, tabId: number, loaded: Promise<Tab>): Promise<Tab> {
 	loaded.catch(() => {});
 	const stop = new AbortController();
@@ -87,7 +86,6 @@ export async function loadUnlessDialog(native: Debuggers, tabId: number, loaded:
 	}
 }
 
-/** Puts the tab in `group` when it still exists, else in this extension's own group. */
 export async function groupTab(tabId: number, group: number | undefined, windowId: number | undefined): Promise<number | undefined> {
 	const groupApi = ext.tabs.group;
 	if (!groupApi) return undefined;

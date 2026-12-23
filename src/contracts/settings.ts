@@ -33,7 +33,7 @@ export const Settings = remote("oshawott.settings", {
 		setDefaultConfiguration: method(ChatConfiguration),
 		setBusyMode: method(BusyMode),
 		setPreference: method(obj({ key: Preference, enabled: bool() })),
-		/** Blank text restores the built-in instructions; both return the instructions now in effect. */
+		/** Blank restores the built-in instructions; returns those now in effect. */
 		setInstructions: method(obj({ instructions: str({ max: MAX_INSTRUCTIONS_CHARS }) }), str()),
 		resetInstructions: method(undefined, str()),
 		exportToolErrors: method(undefined, ToolErrorReport),

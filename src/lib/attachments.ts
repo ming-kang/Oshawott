@@ -5,8 +5,8 @@ import { problem } from "./problems.ts";
 export const ATTACHMENTS_DIR = "/workspace/attachments";
 export const MAX_ATTACHMENTS = 8;
 export const MAX_TEXT_ATTACHMENT_BYTES = 5 * 1024 * 1024;
-/** Pi's inline-image ceiling is 4.5 MiB after base64 encoding. */
-const MAX_IMAGE_ATTACHMENT_BYTES = Math.floor(4.5 * 1024 * 1024) / 4 * 3;
+const PI_INLINE_IMAGE_BASE64_CHARS = 4.5 * 1024 * 1024;
+const MAX_IMAGE_ATTACHMENT_BYTES = PI_INLINE_IMAGE_BASE64_CHARS / 4 * 3;
 export const MAX_MESSAGE_ATTACHMENT_BYTES = 24 * 1024 * 1024;
 export const MAX_IMAGE_DIMENSION = 2000;
 export const ATTACHMENT_ACCEPT = [...IMAGE_MIME_TYPES, "text/*", ...[...TEXT_EXTENSIONS].map((extension) => `.${extension}`)].join(",");

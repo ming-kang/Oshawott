@@ -10,6 +10,7 @@ const QUIET_MS = 150;
 const LISTED = 5;
 const MAX_URL = 200;
 const WATCH_MS = 60_000;
+const XHR_AND_FETCH = "xmlhttprequest";
 
 interface Tracked { seq: number; method: string; url: string; status?: number; error?: string; done: boolean; lastChangedAt: number }
 
@@ -129,8 +130,7 @@ export class WebRequests {
 		const api = this.#api;
 		if (!api) return undefined;
 		if (this.#tabs.size === 0) {
-			// fetch() counts as xmlhttprequest in both browsers.
-			const filter = { urls: ["<all_urls>"], types: ["xmlhttprequest"] };
+			const filter = { urls: ["<all_urls>"], types: [XHR_AND_FETCH] };
 			api.onBeforeRequest.addListener(this.#began, filter);
 			api.onCompleted.addListener(this.#completed, filter);
 			api.onErrorOccurred.addListener(this.#failed, filter);

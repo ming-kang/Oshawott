@@ -39,7 +39,6 @@ export function transaction<T>(
 			try {
 				tx.abort();
 			} catch {
-				// The transaction may already have completed or aborted.
 			}
 		};
 		request.onerror = () => fail(request.error ?? tx.error ?? aborted());

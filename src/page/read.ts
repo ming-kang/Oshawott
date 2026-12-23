@@ -7,7 +7,7 @@ import { sleep } from "../lib/time.ts";
 import { hitAt } from "./aim.ts";
 import { controlsOf, indented, lineText, outline } from "./outline.ts";
 import { scrollPast } from "./scroll.ts";
-import { actedOn, element, matching, nameOf, onscreen, own, pageElement, ref, roleOf, tagOf, textOf, topRect, visible } from "./tree.ts";
+import { actedOn, element, matching, nameOf, onscreen, realmOf, pageElement, ref, roleOf, tagOf, textOf, topRect, visible } from "./tree.ts";
 
 const DEFAULT_STYLES = [
 	"display", "visibility", "opacity", "position", "z-index", "width", "height", "margin", "padding", "overflow",
@@ -47,7 +47,6 @@ const isPassword = (element: Element) => element.tagName === "INPUT" && element.
 
 const templateContent = (element: Element) => element.tagName === "TEMPLATE" ? (element as HTMLTemplateElement).content.children : [];
 
-/** Selectors do not reach inside `<template>` contents. */
 function* everyElement(root: Element): Generator<Element> {
 	for (const each of [root, ...root.querySelectorAll("*")]) {
 		yield each;
@@ -93,7 +92,7 @@ function inspectOne(target: Element, include: ReadonlySet<InspectPart>, styles: 
 		};
 	}
 	if (include.has("styles")) {
-		const computed = own(target).getComputedStyle(target);
+		const computed = realmOf(target).getComputedStyle(target);
 		result.styles = Object.fromEntries(styles.map((name) => [name, clip(computed.getPropertyValue(name), LIMITS.attributeValue)]));
 	}
 	if (include.has("html")) {
@@ -138,9 +137,8 @@ function fieldOf(item: Element, field: string): string | undefined {
 }
 
 const LOAD_STEP_MS = 100;
-/** How long new items may take to show after a scroll, and at the bottom of the list, where only loading brings more. */
-const SETTLE_MS = 500;
-const LOAD_MS = 3_000;
+const NEW_ITEMS_MS = 500;
+const LOAD_AT_BOTTOM_MS = 3_000;
 
 export async function extract({ selector, fields, ref: scope, limit, scroll, key }: ExtractArgs): Promise<Extraction> {
 	const named = fields === undefined ? undefined : Object.entries(fields);
@@ -173,18 +171,16 @@ export async function extract({ selector, fields, ref: scope, limit, scroll, key
 	const items: Extraction["items"] = [];
 	const places = new Map<string, number>();
 	let full = false;
-	/** Reads what is there now; whether that brought new items. */
 	const collect = (shown: readonly Element[]) => {
 		const before = items.length;
-		const alike = new Map<string, number>();
+		const alikeInThisLook = new Map<string, number>();
 		for (const each of shown) {
 			if (full) break;
 			const item = read(each);
 			const identity = key === undefined ? undefined : item.fields?.[key];
 			const content = JSON.stringify(identity ?? item.fields ?? item.text);
-			// Equal items on the page together are distinct ones; an equal one in a later look is the same again.
-			const nth = identity === undefined ? (alike.get(content) ?? 0) : 0;
-			alike.set(content, nth + 1);
+			const nth = identity === undefined ? (alikeInThisLook.get(content) ?? 0) : 0;
+			alikeInThisLook.set(content, nth + 1);
 			const id = `${nth}:${content}`;
 			const place = places.get(id);
 			if (place !== undefined) items[place] = item.fields ? { ref: item.ref, fields: { ...items[place]!.fields, ...item.fields } } : item;
@@ -208,7 +204,7 @@ export async function extract({ selector, fields, ref: scope, limit, scroll, key
 	for (let screen = 0; screen < screens && !full && !ended && Date.now() < deadline; screen++) {
 		const last = shown.at(-1);
 		const moved = scrollPast(last ?? (root instanceof Element ? root : document.documentElement));
-		const until = Date.now() + (moved ? SETTLE_MS : LOAD_MS);
+		const until = Date.now() + (moved ? NEW_ITEMS_MS : LOAD_AT_BOTTOM_MS);
 		let more = false;
 		for (;;) {
 			shown = matched();

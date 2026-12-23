@@ -12,10 +12,8 @@ import { renderReceipt } from "./render.ts";
 const Receipt = obj({
 	...pageChanges,
 	...tabEvents,
-	/** The tab's URL changed; `reloaded` when a new document took the page's place, which ends its refs. */
 	navigated: bool(),
 	reloaded: opt(bool()),
-	/** The frame the action was in no longer holds the document that saw it. */
 	frameLeft: opt(bool()),
 	newTabs: opt(arr(obj({ tabId: int(), url: str(), title: str() }))),
 });
@@ -46,7 +44,6 @@ async function newTabs(call: BrowserCall, before: readonly Tab[] | undefined): P
 	return opened;
 }
 
-/** What changed in the document an action was in and in those around it, innermost first, as one. */
 function together(changes: readonly PageChanges[]): Partial<PageChanges> {
 	const inOrder = changes.toReversed();
 	const appeared = inOrder.flatMap((each) => each.appeared ?? []);
@@ -55,7 +52,6 @@ function together(changes: readonly PageChanges[]): Partial<PageChanges> {
 	return { ...changes[0], ...(appeared.length ? { appeared } : {}), ...(appearedMore ? { appearedMore } : {}), ...(errors.length ? { errors } : {}) };
 }
 
-/** What an action changed. A failure here never fails the action, which already happened. */
 export async function receiptOf(call: BrowserCall, { tab, isTarget }: LocatedTab, before: Before): Promise<{ page: Receipt; lines: string[] } | undefined> {
 	const { context } = call;
 	const { tabId } = tab;
@@ -75,7 +71,6 @@ export async function receiptOf(call: BrowserCall, { tab, isTarget }: LocatedTab
 				return frame.path === "" ? seen : within(FRAME_MS, seen, () => undefined);
 			}));
 		const answer = answers.at(-1);
-		// Only the document that saw the action begin knows its receipt.
 		const seen = answers.map((each) => each && "value" in each ? each.value : undefined);
 		const reloaded = seen.at(-1) === null || (navigated && !seen.at(-1));
 		const page: Receipt = {

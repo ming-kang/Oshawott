@@ -27,8 +27,7 @@ type OldWorkspace = Partial<Preferences> & {
 	pendingFileDeletes?: number[];
 };
 
-/** Releases up to 0.3.1 kept every chat and setting here. */
-const OldWorkspaceDoc = defineDoc<OldWorkspace>({
+const WorkspaceDocUpTo0_3_1 = defineDoc<OldWorkspace>({
 	kind: "oshawott.workspace",
 	version: 3,
 	scope: "session",
@@ -93,7 +92,7 @@ function settingsOf(old: OldWorkspace): SettingsState {
 
 export async function adoptLegacyDocs(harness: Harness, context: Context) {
 	const [workspace, deletes] = await Promise.all([
-		harness.snapshot(OldWorkspaceDoc, context), harness.snapshot(OldFileDeletesDoc, context),
+		harness.snapshot(WorkspaceDocUpTo0_3_1, context), harness.snapshot(OldFileDeletesDoc, context),
 	]);
 	if (!workspace && !deletes) return;
 	const pending: FileDelete[] = [
@@ -106,7 +105,7 @@ export async function adoptLegacyDocs(harness: Harness, context: Context) {
 		if (workspace) {
 			(await tx.doc(ChatsDoc)).chats = chatsOf(workspace.chats);
 			Object.assign(await tx.doc(SettingsDoc), settingsOf(workspace));
-			await tx.retireDoc(OldWorkspaceDoc);
+			await tx.retireDoc(WorkspaceDocUpTo0_3_1);
 		}
 		if (deletes) await tx.retireDoc(OldFileDeletesDoc);
 		if (pending.length) (await tx.doc(FileDeletesDoc)).pending.push(...pending);

@@ -1,3 +1,4 @@
+import type { JsonValue } from "@earendil-works/chord/json";
 import { defineTool } from "@earendil-works/pi-durable";
 import { bool, int, obj, opt, type Schema, str } from "@earendil-works/pi-schema";
 import { type ExtractArgs, extractArgs, Extraction, type InspectArgs, inspectArgs, type InspectedElement, Inspection, MAX_SCROLL_MS, type OutlineArgs, Snapshot } from "../../contracts/page.ts";
@@ -16,7 +17,6 @@ interface ReadTool<Args, Result> {
 	readonly parameters: Schema<Args & { tabId?: number }>;
 	readonly result: Schema<Result>;
 	prepare?(args: object): object;
-	/** Durable's tool `callers`: by default the model and code mode scripts. */
 	readonly callers?: readonly ("model" | "tools")[];
 	read(call: BrowserCall, tabId: number, args: Args): Promise<Result>;
 	render(result: Result): string;
@@ -36,7 +36,7 @@ function readTool<Args, Result>(options: BrowserToolsOptions, { name, descriptio
 			const { tab, note } = await call.locate(named);
 			requirePage(tab);
 			const found = await read(call, tab.tabId, args as Args);
-			return { output: reply(note, render(found)), structuredOutput: found as never, details: details(found) };
+			return { output: reply(note, render(found)), structuredOutput: found as JsonValue, details: details(found) };
 		},
 	});
 }

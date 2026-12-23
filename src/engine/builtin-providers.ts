@@ -5,7 +5,6 @@ import { isHttpUrl } from "../lib/urls.ts";
 import type { OAuthSetups } from "./oauth.ts";
 import { withRemoteCatalog } from "./remote-catalog.ts";
 
-/** The Pi-AI sign-ins that need no loopback callback server. */
 export const BROWSER_OAUTH: OAuthSetups = {
 	anthropic: { select: "copy_code" },
 	"openai-codex": { select: "device_code" },
@@ -15,8 +14,7 @@ export const BROWSER_OAUTH: OAuthSetups = {
 	xai: {},
 };
 
-/** A browser WebSocket cannot carry the providers' authorization headers. */
-function overSse(provider: Provider): Provider {
+function withAuthHeadersOverSse(provider: Provider): Provider {
 	const { stream, streamSimple } = provider;
 	return {
 		...provider,
@@ -33,7 +31,7 @@ export function browserBuiltinProviders(): Provider[] {
 		const oauth = BROWSER_OAUTH[provider.id] ? provider.auth.oauth : undefined;
 		if (!apiKey && !oauth) return [];
 		const browser = { ...provider, auth: { ...(apiKey ? { apiKey } : {}), ...(oauth ? { oauth } : {}) } };
-		return [oauth ? overSse(browser) : browser];
+		return [oauth ? withAuthHeadersOverSse(browser) : browser];
 	});
 }
 

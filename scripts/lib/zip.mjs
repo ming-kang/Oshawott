@@ -4,8 +4,8 @@ import { crc32, deflateRawSync } from "node:zlib";
 
 const ZIP_VERSION_2_0 = 20;
 const UTF8_NAMES_FLAG = 0x0800;
+const CREATOR_VERSION_BYTES = 2;
 
-/** An MS-DOS date and time, the only timestamp a plain zip entry has (local time, two-second steps). */
 function dosTime(date) {
 	return {
 		time: (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1),
@@ -43,9 +43,8 @@ export async function zipDirectory(dir) {
 		};
 		const local = fields(Buffer.alloc(30));
 		local.writeUInt32LE(0x04034b50, 0);
-		// The central record has two more leading bytes (the creating version), so its fields sit two bytes later.
 		const central = Buffer.alloc(46);
-		fields(central.subarray(2));
+		fields(central.subarray(CREATOR_VERSION_BYTES));
 		central.writeUInt32LE(0x02014b50, 0);
 		central.writeUInt16LE(ZIP_VERSION_2_0, 4);
 		central.writeUInt32LE(offset, 42);

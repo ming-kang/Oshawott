@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { manifestFor } from "../src/manifest.ts";
 
-/** Chromium derives an extension's ID from its public key; without one, an unpacked copy's ID follows its folder. */
 const chromiumId = (key: string) => [...createHash("sha256").update(Buffer.from(key, "base64")).digest("hex").slice(0, 32)]
 	.map((digit) => String.fromCharCode("a".charCodeAt(0) + Number.parseInt(digit, 16))).join("");
 

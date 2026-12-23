@@ -46,7 +46,6 @@ export const blankPage = { url: "https://example.com/", title: "Example" };
 export const pageShowing = (...lines: string[]): Outline =>
 	({ ...blankPage, viewport: { height: 800, scrollY: 0, scrollHeight: 800 }, lines, elements: [], frames: [], truncated: false });
 
-/** Performs every action with page events. */
 export function fakePage(overrides: Partial<PageMembers> = {}): PageMembers {
 	const performed = async () => ({ detail: "" });
 	const done = async () => ({ done: { detail: "" } });

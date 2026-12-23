@@ -1,4 +1,3 @@
-/** Resolves early when `signal` aborts. */
 export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 	return new Promise((resolve) => {
 		const done = () => {
@@ -12,7 +11,6 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 	});
 }
 
-/** `work`, or what `late` returns or throws when `work` takes longer than `ms`. */
 export async function within<T, L>(ms: number, work: Promise<T>, late: () => L): Promise<T | L> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {

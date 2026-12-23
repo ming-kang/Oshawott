@@ -3,7 +3,6 @@ import { bool, obj } from "@earendil-works/pi-schema";
 import type { ApprovalDecision, ApprovalView } from "../contracts/chat.ts";
 import type { Context } from "../lib/chord.ts";
 
-/** With `origin`, the user may allow it for that whole site. */
 type ApprovalRequest = Omit<ApprovalView, "id">;
 type ApprovalItem = ApprovalView & { taskId: number };
 
@@ -27,7 +26,6 @@ export const ApprovalsDoc = defineDoc<{ items: ApprovalItem[]; origins?: string[
 const hasQueuedUserMessage = async (tx: Tx, conversationId: ConversationId) =>
 	(await tx.doc(InboxDoc, conversationId)).items.some((item) => item.mode !== "write");
 
-/** Once the signal arrives, Durable runs `execute()` again from the top to here. */
 export async function approval(api: ToolExecutionApi, ask: boolean, { origin, ...request }: ApprovalRequest, context: Context, note?: string): Promise<ToolPark | undefined> {
 	if (!ask && api.wake === undefined) return undefined;
 	const place = origin ?? request.site;

@@ -82,9 +82,8 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 		},
 		context,
 	);
-	// Durable arms its first wake while it opens, before the host has loaded; Chord refuses a hold until then.
-	const loaded = Promise.withResolvers<void>();
-	const browser = <T>(fn: (browser: Reference<typeof Browser>) => Promise<T>) => loaded.promise.then(() => withBrowser(host, context, fn));
+	const hostLoaded = Promise.withResolvers<void>();
+	const browser = <T>(fn: (browser: Reference<typeof Browser>) => Promise<T>) => hostLoaded.promise.then(() => withBrowser(host, context, fn));
 
 	const registry = createRegistry();
 	const confirmActions = () => preferences.confirmActions;
@@ -170,7 +169,7 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 		name: "oshawott.panel",
 		facet: panelFacet({ harness, models, providers, logins, files, fileDeletes, chats: new Chats(harness), now, activity, titles, onError }),
 	}], context);
-	loaded.resolve();
+	hostLoaded.resolve();
 	harness.resume();
 
 	return {

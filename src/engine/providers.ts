@@ -113,7 +113,6 @@ export class Providers {
 		});
 	}
 
-	/** The connection never waits for the models: until the refresh ends, or if it fails, the known ones serve. */
 	async connected(provider: string): Promise<void> {
 		await this.#publish();
 		void this.#check(provider, true).catch(this.#services.onError);
@@ -285,7 +284,6 @@ export class Providers {
 		});
 	}
 
-	/** False when the source failed; the provider keeps the models it had. */
 	async #discover(id: string, force: boolean): Promise<boolean> {
 		const { models, onError } = this.#services;
 		const error = (await models.refresh({ providers: [id], force })).errors.get(id);

@@ -67,7 +67,6 @@ Object.assign(browserGlobal, {
 	scripting: { executeScript: async ({ target }: { target: { tabId: number } }) => {
 		injections++;
 		if (injectionError) throw new Error(injectionError);
-		// file: tabs fail without the browser's local-file grant, like a missing host permission.
 		if (tabs.get(target.tabId)?.url.startsWith("file:") && !fileSchemeGranted) {
 			throw new Error("Missing host permission for the tab");
 		}
@@ -383,7 +382,6 @@ test("native input stops at a dialog it opens, page tools refuse the frozen page
 		tabs.set(21, tab(21));
 		onCommand = async (tabId, method, params) => {
 			if (method === "Input.dispatchMouseEvent" && params?.type === "mouseReleased") {
-				// The click handler calls confirm(): the release returns only once the dialog closes.
 				emit(tabId, "Page.javascriptDialogOpening", { type: "confirm", message: "Delete it?" });
 				await held.promise;
 			}

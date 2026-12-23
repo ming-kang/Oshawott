@@ -4,7 +4,6 @@ interface Connected {
 
 const REF = /^([a-z]+)([1-9]\d*)$/;
 
-/** Short names for the elements of one document, which `prefix` tells apart from every other document's. */
 export class RefTable<T extends object & Connected> {
 	readonly #prefix: string;
 	readonly #targets: WeakRef<T>[] = [];
@@ -15,7 +14,6 @@ export class RefTable<T extends object & Connected> {
 		this.#prefix = prefix;
 	}
 
-	/** The target's ref, for a reader who is told it is `what`. */
 	show(target: T, what: string): string {
 		let ref = this.#refs.get(target);
 		if (ref === undefined) {
@@ -40,7 +38,6 @@ export class RefTable<T extends object & Connected> {
 		return target;
 	}
 
-	/** Refuses, once, a target that is not what the reader was told: pages reuse an element for something else. */
 	confirm(ref: string, now: (target: T) => string): T {
 		const target = this.resolve(ref);
 		const before = this.#shown.get(ref);

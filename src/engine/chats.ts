@@ -24,7 +24,6 @@ export async function touchVersion(tx: Tx, id: number, at: number) {
 	if (found && found.version.updatedAt < at) found.version.updatedAt = at;
 }
 
-/** Everything that changes a chat or its files runs in one line per chat, shared by all its versions. */
 export class Chats {
 	readonly #harness: Harness;
 	readonly #lines = new KeyedSerial<number>();

@@ -8,8 +8,7 @@ const ANSWER_MS = 2_000;
 
 type Target = { tabId: number; allFrames?: boolean };
 
-/** `outer` is false for a frame its parent can read: the parent's page script speaks for it. */
-const ownState = () => ({ outer: window.frameElement === null, url: location.href, refs: globalThis.__oshawottFrame?.refs });
+const ownState = () => ({ unreadableByParent: window.frameElement === null, url: location.href, refs: globalThis.__oshawottFrame?.refPrefix });
 
 async function read(target: Target): Promise<Frame[]> {
 	const [paths, states] = await Promise.all([
@@ -20,7 +19,7 @@ async function read(target: Target): Promise<Frame[]> {
 	return states.flatMap(({ frameId = 0, result }) => {
 		const path = pathOf.get(frameId);
 		const state = result as ReturnType<typeof ownState> | undefined;
-		return path !== undefined && state?.outer ? [{ frameId, path, url: state.url, ...(state.refs === undefined ? {} : { refs: state.refs }) }] : [];
+		return path !== undefined && state?.unreadableByParent ? [{ frameId, path, url: state.url, ...(state.refs === undefined ? {} : { refs: state.refs }) }] : [];
 	});
 }
 

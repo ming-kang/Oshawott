@@ -22,7 +22,6 @@ import { ChatFiles } from "./files.ts";
 import { retarget } from "./target.ts";
 import { titleOf } from "./titles.ts";
 
-/** Returns whether it was the chat's first input. */
 async function noteFirstInput(tx: Tx, id: number, title: string): Promise<boolean> {
 	const chat = findVersion(await tx.doc(ChatsDoc), id)?.chat;
 	if (!chat || chat.firstInput !== null) return false;
@@ -48,13 +47,12 @@ export function serveChat(host: FacetHost<Principal>, services: EngineServices) 
 			return withdrawn.length > 0;
 		}, ctx);
 		const view = self.follow((observer, ctx) => harness.observeConversation(conversationId, observer, ctx));
-		/** Durable follows only an existing document. */
-		const followDoc = <T extends JsonObject>(token: ConversationDocToken<T>) => self.follow(async (observer, ctx) => {
+		const createAndFollowDoc = <T extends JsonObject>(token: ConversationDocToken<T>) => self.follow(async (observer, ctx) => {
 			await harness.commit(async (tx) => { await tx.doc(token, conversationId); }, ctx);
 			return harness.observeDoc(token, conversationId, observer, ctx);
 		});
-		const target = followDoc(TargetDoc);
-		const approvals = followDoc(ApprovalsDoc);
+		const target = createAndFollowDoc(TargetDoc);
+		const approvals = createAndFollowDoc(ApprovalsDoc);
 		const files = new ChatFiles(services.files, id, services.now);
 		const inWorkspace = (path: string) => {
 			const resolved = resolvePath(WORKSPACE, path);

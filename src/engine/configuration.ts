@@ -5,7 +5,6 @@ import { problem } from "../lib/problems.ts";
 import { requireContentVision } from "./attachments.ts";
 import type { SettingsState } from "./docs.ts";
 
-/** An omitted thinking level is clamped from `previous`. */
 function resolved(models: MutableModels, input: ChatConfiguration, previous: ThinkingLevel): Required<ChatConfiguration> {
 	const model = models.getModel(input.model.provider, input.model.modelId);
 	if (!model) throw problem("problem.model", input.model.modelId);

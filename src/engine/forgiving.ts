@@ -3,7 +3,6 @@ import type { ToolRegistration } from "@earendil-works/pi-durable";
 type Args = Record<string, unknown>;
 type Tool = ToolRegistration<any, any, any>;
 
-/** Names models carry over from a neighbouring tool, or from other browser drivers, for what a tool calls otherwise. */
 const ALIASES: Record<string, Record<string, string>> = {
 	page_snapshot: { limit: "maxChars", offset: "textOffset" },
 	page_type: { at: "ref" },
@@ -14,10 +13,8 @@ const ALIASES: Record<string, Record<string, string>> = {
 	read_text: { maxChars: "limit" },
 };
 const PLACES = new Set(["at", "ref", "from", "to"]);
-/** Where 0 can only stand for an argument left out. */
-const NEVER_ZERO = new Set(["tabId", "pixels", "count"]);
-/** Left out, these make an action land on whatever has the focus, or accept a prompt's default: too much to infer from "". */
-const TELLING = new Set(["ref", "text"]);
+const ZERO_MEANS_OMITTED = new Set(["tabId", "pixels", "count"]);
+const EMPTY_DIFFERS_FROM_OMITTED = new Set(["ref", "text"]);
 
 function placeOf(value: unknown): unknown {
 	if (typeof value === "string") return /^\s*\[([a-z]+\d+)\]\s*$/.exec(value)?.[1] ?? value;
@@ -27,12 +24,8 @@ function placeOf(value: unknown): unknown {
 }
 
 const isFiller = (name: string, value: unknown) =>
-	value === null || value === "" || (Array.isArray(value) && !value.length) || (value === 0 && NEVER_ZERO.has(name));
+	value === null || value === "" || (Array.isArray(value) && !value.length) || (value === 0 && ZERO_MEANS_OMITTED.has(name));
 
-/**
- * The tool, reading arguments as they were meant where that is plain: other names for the same thing, and values that models
- * fill optional arguments with. What is left unknown is refused with the names there are, so that the next call can be right.
- */
 export function forgiving<T extends Tool>(tool: T): T {
 	const { properties = {}, required = [] } = tool.parameters as { properties?: Args; required?: readonly string[] };
 	const aliases = ALIASES[tool.name] ?? {};
@@ -48,7 +41,7 @@ export function forgiving<T extends Tool>(tool: T): T {
 				unknown.push(name);
 				continue;
 			}
-			const mayFill = !required.includes(known) && (tool.replay === "safe" || !TELLING.has(known));
+			const mayFill = !required.includes(known) && (tool.replay === "safe" || !EMPTY_DIFFERS_FROM_OMITTED.has(known));
 			if (!mayFill || !isFiller(known, value)) read[known] = PLACES.has(known) ? placeOf(value) : value;
 		}
 		if (unknown.length) {

@@ -7,8 +7,7 @@ import { BrowserCall, type BrowserToolsOptions, reply } from "./call.ts";
 import { tabId } from "./params.ts";
 import { ActionResult, receiptOf } from "./receipt.ts";
 
-/** A debugger that just attached reports a dialog already open a moment later. */
-const REPORT_MS = 300;
+const ALREADY_OPEN_DIALOG_REPORT_MS = 300;
 
 function noDialog(native: boolean, reason: NativeUnavailable | undefined, tabId: number): string {
 	if (!native) return "Dialogs are answered through native input, which the user switched off: ask the user to answer it.";
@@ -40,7 +39,7 @@ export const dialogTool = (options: BrowserToolsOptions) => defineTool({
 		const { tabId } = tab;
 		const native = options.nativeInput();
 		const { cursor, reason } = await call.browser((browser) => browser.watch({ tabId, native }, context));
-		const dialog = await call.browser((browser) => browser.dialog({ tabId, waitMs: REPORT_MS }, context));
+		const dialog = await call.browser((browser) => browser.dialog({ tabId, waitMs: ALREADY_OPEN_DIALOG_REPORT_MS }, context));
 		if (!dialog) throw new Error(noDialog(native, reason, tabId));
 		const asked = askedBy(dialog);
 		const answer = !accept ? "Cancel" : dialog.type === "prompt" && text !== undefined ? `OK with “${text.slice(0, 80)}”` : "OK";

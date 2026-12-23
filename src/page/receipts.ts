@@ -11,7 +11,6 @@ const TTL_MS = 120_000;
 
 const pageLines = () => outline(document.body ?? document.documentElement, LIMITS.receiptScan).lines;
 
-/** How often the page shows each line. */
 function census(): Map<string, number> {
 	const counts = new Map<string, number>();
 	for (const line of pageLines()) {
@@ -21,7 +20,6 @@ function census(): Map<string, number> {
 	return counts;
 }
 
-/** The most telling of `lines` that fit, as they stand on the page: what dialogs and alerts say comes before the rest. */
 function shownOf(lines: readonly Line[]): string[] {
 	const picked = new Set<Line>();
 	let room: number = LIMITS.appearedChars;
@@ -35,7 +33,6 @@ function shownOf(lines: readonly Line[]): string[] {
 	return shown.map((line) => indented(line.depth - margin, clip(lineText(line), LIMITS.appearedLine)));
 }
 
-/** Lines the page shows now and did not `before`, but for one that only shows the target, which the receipt gives by itself. */
 function appearedSince(before: ReadonlyMap<string, number>, target: Element | undefined): Pick<PageChanges, "appeared" | "appearedMore"> {
 	const left = new Map(before);
 	const appeared = pageLines().filter((line) => {
@@ -62,7 +59,6 @@ export class Receipts {
 	#errorSeq = 0;
 	readonly #pending = new Map<string, { receipt: Receipt; expiry: ReturnType<typeof setTimeout> }>();
 
-	/** Errors reach this world as events named `eventName`, sent by a script in the page's own. */
 	watchErrors(eventName: string) {
 		document.addEventListener(eventName, (event) => {
 			this.#errors.push({ seq: ++this.#errorSeq, message: clip(squash(String((event as CustomEvent).detail)), LIMITS.errorMessage) });

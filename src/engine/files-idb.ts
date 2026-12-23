@@ -7,8 +7,8 @@ const CHARACTER_AFTER_SLASH = "0";
 const startingWith = (chat: number, prefix: `${string}/`) =>
 	IDBKeyRange.bound([chat, prefix], [chat, `${prefix.slice(0, -1)}${CHARACTER_AFTER_SLASH}`], false, true);
 
-/** Arrays sort after strings, so `[chat, []]` is past every `[chat, path]`. */
-const allOf = (chat: number) => IDBKeyRange.bound([chat], [chat, []]);
+const AFTER_EVERY_PATH: IDBValidKey = [];
+const allOf = (chat: number) => IDBKeyRange.bound([chat], [chat, AFTER_EVERY_PATH]);
 
 export class IndexedDbFileBackend implements FileBackend {
 	readonly #db: IDBDatabase;
@@ -37,7 +37,6 @@ export class IndexedDbFileBackend implements FileBackend {
 				try {
 					tx.abort();
 				} catch {
-					// If the callback awaited non-transaction work, the transaction may already have ended.
 					reject(error);
 				}
 			};

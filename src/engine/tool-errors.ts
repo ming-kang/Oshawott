@@ -9,6 +9,7 @@ const MESSAGE_CHARS = 600;
 const VALUE_CHARS = 200;
 const ENTRIES = 30;
 const DEPTH = 4;
+const SCRIPT_ERROR_AFTER_OUTPUT = "Script error:\n";
 
 export const ToolErrorsDoc = defineDoc<{ total: number; errors: ToolError[] }>({
 	kind: "oshawott.tool-errors",
@@ -18,20 +19,17 @@ export const ToolErrorsDoc = defineDoc<{ total: number; errors: ToolError[] }>({
 	checkpointWhen: () => true,
 });
 
-/** Arguments that say which element or how, in the model's words: an error is hard to understand without them. */
-const PLAIN = new Set(["at", "ref", "from", "to", "selector", "fields", "method", "history", "button", "include"]);
-/** Arguments that may hold what the user told or typed, also as a number. */
-const PRIVATE = new Set(["text", "option", "value", "key", "body", "headers", "content"]);
-/** A stop, and calls skipped because of an earlier failure, say nothing about a tool. */
-const NOT_ERRORS = new Set(["aborted", "abandoned", "blocked"]);
+const NEEDED_TO_DIAGNOSE = new Set(["at", "ref", "from", "to", "selector", "fields", "method", "history", "button", "include"]);
+const MAY_HOLD_USER_INPUT = new Set(["text", "option", "value", "key", "body", "headers", "content"]);
+const NOT_THE_TOOLS_FAULT = new Set(["aborted", "abandoned", "blocked"]);
 
 const withoutQuotes = (text: string) => text.replace(/"[^"\n]*"/g, '"…"');
 const originsOnly = (text: string) => text.replace(/\b(https?:\/\/)(?:[^\s/?#"'@]*@)?([^\s/?#"')]+)[^\s"')]*/g, "$1$2").replace(/\bfile:\/\/[^\s"')]+/g, "file://…");
 
 function shapeOf(name: string, value: unknown, depth = 0): JsonValue {
-	if (typeof value === "string") return PLAIN.has(name) ? clip(originsOnly(withoutQuotes(value)), VALUE_CHARS) : `string(${value.length})`;
+	if (typeof value === "string") return NEEDED_TO_DIAGNOSE.has(name) ? clip(originsOnly(withoutQuotes(value)), VALUE_CHARS) : `string(${value.length})`;
 	if (value === null) return null;
-	if (typeof value !== "object") return PRIVATE.has(name) ? typeof value : value as JsonValue;
+	if (typeof value !== "object") return MAY_HOLD_USER_INPUT.has(name) ? typeof value : value as JsonValue;
 	if (depth >= DEPTH) return Array.isArray(value) ? "array" : "object";
 	if (Array.isArray(value)) return value.slice(0, ENTRIES).map((each) => shapeOf(name, each, depth + 1));
 	return Object.fromEntries(Object.entries(value).slice(0, ENTRIES)
@@ -39,7 +37,7 @@ function shapeOf(name: string, value: unknown, depth = 0): JsonValue {
 }
 
 function textsIn(name: string, value: unknown): string[] {
-	if (typeof value === "string") return PLAIN.has(name) || value.length < 3 ? [] : [value];
+	if (typeof value === "string") return NEEDED_TO_DIAGNOSE.has(name) || value.length < 3 ? [] : [value];
 	if (value === null || typeof value !== "object") return [];
 	return Object.entries(value).flatMap(([key, each]) => textsIn(name || key, each));
 }
@@ -54,12 +52,10 @@ function failureOf(result: Parameters<ToolHooks["afterTool"]>[1]): { code: strin
 	const diagnostic = result.diagnostics?.findLast(({ severity }) => severity === "error");
 	if (diagnostic) return { code: diagnostic.code ?? "tool_error", message: diagnostic.message };
 	const text = (result.output ?? []).flatMap((part) => part.type === "text" ? [part.text] : []).join("\n");
-	// What the script printed before it failed is content, not the error.
-	const start = text.lastIndexOf("Script error:\n");
-	return start < 0 ? { code: "tool_error", message: "" } : { code: "script_error", message: text.slice(start + "Script error:\n".length) };
+	const start = text.lastIndexOf(SCRIPT_ERROR_AFTER_OUTPUT);
+	return start < 0 ? { code: "tool_error", message: "" } : { code: "script_error", message: text.slice(start + SCRIPT_ERROR_AFTER_OUTPUT.length) };
 }
 
-/** Notes each failed tool call through `record`, which the call does not wait for. */
 export function toolErrorsExtension(record: (error: ToolError) => void): Extension {
 	return defineExtension({
 		name: "oshawott.tool-errors",
@@ -67,7 +63,7 @@ export function toolErrorsExtension(record: (error: ToolError) => void): Extensi
 			afterTool: async (call, result, api, context) => {
 				if (!result.isError) return undefined;
 				const { code, message } = failureOf(result);
-				if (NOT_ERRORS.has(code) || message.includes(DECLINED)) return undefined;
+				if (NOT_THE_TOOLS_FAULT.has(code) || message.includes(DECLINED)) return undefined;
 				const model = (await api.snapshot(AgentDoc, api.conversationId, context).catch(() => undefined))?.model;
 				record({
 					at: api.now(), tool: call.name, code, message: messageOf(message, call.arguments),

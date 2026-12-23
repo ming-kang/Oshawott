@@ -66,8 +66,7 @@ export class ChatTitles {
 		if (!model || this.#closing.signal.aborted) return;
 
 		const timeoutMs = this.#options.timeoutMs ?? TITLE_TIMEOUT_MS;
-		// A thinking level different from the agent's would invalidate some providers' message cache.
-		const thinking = agent?.thinkingLevel ?? "off";
+		const cachePreservingThinking = agent?.thinkingLevel ?? "off";
 		const result = await this.#options.models.completeSimple(model, {
 			messages: [...view.messages, { role: "user", timestamp: Date.now(), content: TITLE_REQUEST }],
 		}, {
@@ -75,7 +74,7 @@ export class ChatTitles {
 			timeoutMs,
 			maxRetries: 0,
 			...(provider?.sessionId === undefined ? {} : { sessionId: provider.sessionId }),
-			...(thinking === "off" ? { maxTokens: TITLE_MAX_TOKENS } : { reasoning: thinking }),
+			...(cachePreservingThinking === "off" ? { maxTokens: TITLE_MAX_TOKENS } : { reasoning: cachePreservingThinking }),
 		});
 		if (this.#closing.signal.aborted || result.stopReason !== "stop" || result.content.some((block) => block.type === "toolCall")) return;
 		const title = generatedTitle(result.content.filter((block) => block.type === "text").map((block) => block.text).join(" "));

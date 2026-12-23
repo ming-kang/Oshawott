@@ -2,7 +2,7 @@ import { LIMITS } from "../contracts/page-limits.ts";
 import { elementLine } from "../lib/element-line.ts";
 import { clip, squash } from "../lib/text.ts";
 import {
-	described, EDITABLE, foreignFrame, frameDoc, givenName, HIGHLIGHT_TAG, isInput, isSelect, isTextArea, nameOf, own, ref, shadowOf, topRect, visible,
+	described, EDITABLE, foreignFrame, frameDoc, givenName, HIGHLIGHT_TAG, isInput, isSelect, isTextArea, nameOf, realmOf, ref, shadowOf, topRect, visible,
 } from "./tree.ts";
 
 const INTERACTIVE = [
@@ -16,16 +16,13 @@ const REGION_ROLES = new Set([
 	"navigation", "main", "complementary", "contentinfo", "banner", "search", "dialog", "alertdialog", "alert", "status",
 	"menu", "listbox", "tablist", "toolbar", "radiogroup",
 ]);
-/** A region only when it has a name. */
 const NAMED_REGIONS: Record<string, string> = { form: "form", section: "region" };
 const URGENT = "dialog, [role=dialog], [role=alertdialog], [role=alert], [role=status], output, [aria-live=polite], [aria-live=assertive]";
 const SECTIONING = "article, aside, main, nav, section";
-/** Cells with more than this many lines are a page laid out as a table, not data. */
-const CELL_LINES = 3;
+const MAX_DATA_CELL_LINES = 3;
 const MIN_FRAME_PX = 10;
 const MAX_INDENT = 8;
 
-/** An element to act on: `text` is what it shows; `open` when the lines after it, or the rest of its line, are its contents. */
 interface Control {
 	readonly element: Element;
 	readonly text: string;
@@ -38,24 +35,18 @@ type Part = string | Control | Image;
 
 export interface Line {
 	readonly depth: number;
-	/** What starts the line: `# ` of a heading, `- ` of a list item. */
 	readonly mark: string;
 	readonly parts: readonly Part[];
-	/** Of a dialog, an alert or another live region. */
 	readonly urgent: boolean;
-	/** Its spacing is the page's, as in code. */
-	readonly kept: boolean;
-	/** The line stands for a frame whose document cannot be read from here. */
+	readonly keepsSpacing: boolean;
 	readonly frame?: HTMLIFrameElement;
 }
 
 const bare = (text: string) => text.replace(/\s+|…$/g, "").toLowerCase();
-/** Spacing aside, which depends on how the text was read. */
 const says = (text: string, part: string) => bare(text).includes(bare(part));
 
 function controlText({ element, text, open }: Control, name: string | undefined, links: boolean): string {
 	const { href, ...all } = described(element);
-	// An open control's contents follow, so what only repeats them is left out.
 	const shown = open ? { ...all, name: says(text, all.name) ? "" : all.name, ...(all.value !== undefined && says(text, all.value) ? { value: undefined } : {}) } : all;
 	const line = elementLine({ ...shown, ...(name === undefined ? {} : { ref: name }), ...(links && href !== undefined ? { href: shortLink(href) } : {}) });
 	if (open) return `${line}:`;
@@ -66,7 +57,6 @@ function shortLink(href: string): string {
 	return href.startsWith(`${location.origin}/`) ? href.slice(location.origin.length) : href;
 }
 
-/** The line's text with its controls and images, a space around each but none before the punctuation after it. */
 function joined(parts: readonly Part[], control: (part: Control) => string): string {
 	let line = "";
 	let after = false;
@@ -82,7 +72,6 @@ function joined(parts: readonly Part[], control: (part: Control) => string): str
 const plainText = (lines: readonly Line[]) =>
 	squash(lines.map((line) => line.parts.map((part) => typeof part === "string" ? part : "text" in part ? ` ${part.text} ` : "").join("")).join(" "));
 
-/** The line as a reader sees it, naming its controls. */
 export function lineText(line: Line, links = false): string {
 	if (line.frame) {
 		const { x, y, width, height } = topRect(line.frame);
@@ -91,7 +80,6 @@ export function lineText(line: Line, links = false): string {
 	return line.mark + joined(line.parts, (part) => controlText(part, ref(part.element), links));
 }
 
-/** The line without its place on the page and its refs: the same for the same content. */
 export function lineKey(line: Line): string {
 	return line.frame ? frameLabel(line.frame) : line.mark + joined(line.parts, (part) => controlText(part, undefined, false));
 }
@@ -109,10 +97,8 @@ class Outliner {
 	#parts: Part[] = [];
 	#mark = "";
 	#urgent = false;
-	/** Inside a control, where an image's words are the control's. */
 	#inControl = false;
-	/** The current line has text whose spacing the page keeps, such as code. */
-	#kept = false;
+	#keepsSpacing = false;
 
 	constructor(max: number) {
 		this.#max = max;
@@ -126,31 +112,30 @@ class Outliner {
 		return this.#inside(() => this.#element(root, undefined));
 	}
 
-	/** The lines `walk` gives, kept apart from those around it. */
 	#inside(walk: () => void): Line[] {
-		const outer = { lines: this.#lines, parts: this.#parts, mark: this.#mark, kept: this.#kept };
+		const outer = { lines: this.#lines, parts: this.#parts, mark: this.#mark, keepsSpacing: this.#keepsSpacing };
 		this.#lines = [];
 		this.#parts = [];
 		this.#mark = "";
-		this.#kept = false;
+		this.#keepsSpacing = false;
 		walk();
 		this.#flush();
 		const lines = this.#lines;
 		this.#lines = outer.lines;
 		this.#parts = outer.parts;
 		this.#mark = outer.mark;
-		this.#kept = outer.kept;
+		this.#keepsSpacing = outer.keepsSpacing;
 		return lines;
 	}
 
 	#flush() {
-		const kept = this.#kept;
-		const parts = kept ? this.#parts : tidy(this.#parts);
+		const keepsSpacing = this.#keepsSpacing;
+		const parts = keepsSpacing ? this.#parts : tidy(this.#parts);
 		const mark = this.#mark;
 		this.#parts = [];
 		this.#mark = "";
-		this.#kept = false;
-		if (parts.some((part) => typeof part !== "string" || part.trim())) this.#line({ depth: 0, mark, parts, urgent: this.#urgent, kept });
+		this.#keepsSpacing = false;
+		if (parts.some((part) => typeof part !== "string" || part.trim())) this.#line({ depth: 0, mark, parts, urgent: this.#urgent, keepsSpacing });
 	}
 
 	#line(line: Line) {
@@ -165,16 +150,14 @@ class Outliner {
 		for (const line of lines) this.#lines.push(deeper ? { ...line, depth: line.depth + deeper } : line);
 	}
 
-	/** Goes on with a single plain line's parts where the current line is; other lines come after it. */
 	#continue(lines: readonly Line[]) {
 		const [only] = lines;
 		if (!only || lines.length > 1 || only.mark || only.frame) return this.#adopt(lines);
 		this.#count--;
-		this.#kept ||= only.kept;
+		this.#keepsSpacing ||= only.keepsSpacing;
 		this.#parts.push(...only.parts);
 	}
 
-	/** `head`, then `lines` as what it holds: on its own line when they are a single plain one, else below it. */
 	#under(head: Part, lines: readonly Line[]) {
 		this.#flush();
 		const [only] = lines;
@@ -182,7 +165,7 @@ class Outliner {
 			this.#lines.push({ ...only, parts: [head, ...(typeof head === "string" ? [" "] : []), ...only.parts] });
 			return;
 		}
-		this.#line({ depth: 0, mark: "", parts: [head], urgent: this.#urgent, kept: false });
+		this.#line({ depth: 0, mark: "", parts: [head], urgent: this.#urgent, keepsSpacing: false });
 		this.#adopt(lines, 1);
 	}
 
@@ -198,7 +181,7 @@ class Outliner {
 			if (index > 0) this.#flush();
 			if (!piece) continue;
 			this.#parts.push(piece);
-			this.#kept = true;
+			this.#keepsSpacing = true;
 		}
 	}
 
@@ -207,16 +190,15 @@ class Outliner {
 		if (this.full) return;
 		if (tag === "svg" || element.getAttribute("role") === "img" || tag === "img") return this.#image(element);
 		if (SKIPPED.has(tag)) return;
-		const style = own(element).getComputedStyle(element);
+		const style = realmOf(element).getComputedStyle(element);
 		const { display } = style;
 		const boxless = display === "contents";
-		if (display === "none" || (!boxless && (element as { checkVisibility?: () => boolean }).checkVisibility?.() === false)) return;
+		if (display === "none" || (!boxless && !element.checkVisibility())) return;
 		if (tag === "br" || tag === "hr") return this.#flush();
 		if (foreignFrame(element)) return this.#foreign(element as HTMLIFrameElement);
 
 		const besides = around !== undefined && /flex$/.test(around.display) && around.flexDirection.startsWith("row") && element.childElementCount === 0;
 		const inline = boxless || besides || display.startsWith("inline");
-		// An inline box is set apart from the text beside it; inline text runs on.
 		const gap = () => { if (inline && display !== "inline" && !boxless) this.#parts.push(" "); };
 		if (!inline) this.#flush();
 		gap();
@@ -226,7 +208,6 @@ class Outliner {
 		if (!inline) this.#flush();
 	}
 
-	/** Something to act on: by its markup, or because the pointer says so over it and there is nothing inside that is. */
 	#acts(element: Element, style: CSSStyleDeclaration, around: CSSStyleDeclaration | undefined): boolean {
 		if (element.localName === "body" || !visible(element)) return false;
 		if (element.matches(INTERACTIVE)) return true;
@@ -250,7 +231,6 @@ class Outliner {
 		this.#parts.push({ element, text, open: false });
 	}
 
-	/** Headings, regions, items and labels; false for an element that is just its contents. */
 	#structure(element: Element, style: CSSStyleDeclaration, inline: boolean): boolean {
 		const tag = element.localName;
 		const role = element.getAttribute("role");
@@ -312,11 +292,11 @@ class Outliner {
 	#row(element: Element, style: CSSStyleDeclaration) {
 		const cells: Line[][] = [];
 		for (const child of childrenOf(element)) {
-			if (child.nodeType === Node.ELEMENT_NODE && own(child as Element).getComputedStyle(child as Element).display === "none") continue;
+			if (child.nodeType === Node.ELEMENT_NODE && realmOf(child as Element).getComputedStyle(child as Element).display === "none") continue;
 			if (child.nodeType === Node.ELEMENT_NODE || (child.nodeValue ?? "").trim()) cells.push(this.#inside(() => this.#node(child, style)));
 		}
 		while (cells.length && !cells.at(-1)!.length) cells.pop();
-		if (cells.some((lines) => lines.length > CELL_LINES || lines.some((line) => line.frame))) {
+		if (cells.some((lines) => lines.length > MAX_DATA_CELL_LINES || lines.some((line) => line.frame))) {
 			for (const lines of cells) this.#adopt(lines);
 			return;
 		}
@@ -324,7 +304,7 @@ class Outliner {
 			if (index > 0) this.#parts.push(" | ");
 			for (const [at, line] of lines.entries()) {
 				this.#parts.push(...(at > 0 ? [" "] : []), ...line.parts);
-				this.#kept ||= line.kept;
+				this.#keepsSpacing ||= line.keepsSpacing;
 			}
 			this.#count -= lines.length;
 		}
@@ -339,7 +319,7 @@ class Outliner {
 		const { width, height } = frame.getBoundingClientRect();
 		if (width < MIN_FRAME_PX || height < MIN_FRAME_PX || !visible(frame)) return;
 		this.#flush();
-		this.#line({ depth: 0, mark: "", parts: [], urgent: this.#urgent, kept: false, frame });
+		this.#line({ depth: 0, mark: "", parts: [], urgent: this.#urgent, keepsSpacing: false, frame });
 	}
 }
 
@@ -353,7 +333,6 @@ function regionOf(element: Element, tag: string, role: string | null): string | 
 	return region && (name ? `${region} ${JSON.stringify(name)}` : region);
 }
 
-/** As drawn: a shadow root in place of its host's children, and what a slot was given in place of the slot's own. */
 function childrenOf(element: Element): Iterable<Node> {
 	const shadow = shadowOf(element);
 	if (shadow) return shadow.childNodes;
@@ -361,7 +340,6 @@ function childrenOf(element: Element): Iterable<Node> {
 	return given.length ? given : element.childNodes;
 }
 
-/** Text as it is laid out: runs of space are one, none at either end. */
 function tidy(parts: readonly Part[]): Part[] {
 	const tidied: Part[] = [];
 	for (const part of parts) {
@@ -377,7 +355,6 @@ function tidy(parts: readonly Part[]): Part[] {
 	}).filter((part) => part !== "");
 }
 
-/** What the subtree of `root` shows, in reading order, and whether that is all of it. */
 export function outline(root: Element, max: number = LIMITS.outlineLines): { lines: Line[]; truncated: boolean } {
 	const outliner = new Outliner(max);
 	const lines = outliner.read(root);

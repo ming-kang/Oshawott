@@ -23,19 +23,13 @@ interface NativeInput {
 	input(...steps: InputStep[]): Promise<{ dialog?: Dialog | undefined }>;
 }
 
-/** `points`: where in its document it presses. */
 type Started = { done: Performed } | { points: readonly Point[]; drive(native: NativeInput): Promise<Performance> };
 
 interface PageAction {
-	/** What it acts on, named to the user and in the result's details. */
 	readonly on?: Spot | undefined;
-	/** Where it ends, when that is elsewhere. */
 	readonly to?: Spot;
-	/** What it does there, for the question to the user. */
 	readonly does?: string;
-	/** The code it runs, which the user is shown and asked about every time. */
 	readonly code?: string;
-	/** How long the page may be busy with it, beyond what any action takes. */
 	readonly busyMs?: number;
 	start(page: PageRef, start: { native: boolean; receiptId: string }, context: Context, tabId: number): Promise<Started>;
 }
@@ -56,7 +50,6 @@ interface ActionTool<Args extends { tabId?: number }> {
 	readonly description: string;
 	readonly parameters: Schema<Args>;
 	prepare?(args: Readonly<Record<string, unknown>>): object;
-	/** Safe actions replay after an interruption and need no confirmation. */
 	readonly safe?: true;
 	plan(args: Args, call: BrowserCall): PageAction | Promise<PageAction>;
 }
@@ -103,19 +96,19 @@ export function actionTool<Args extends { tabId?: number }>(options: BrowserTool
 			const element = on && await call.read(at, (page, context) => page.describe(on, context));
 			if (!safe) {
 				const target = element ? `${element.name || element.role} (${element.role})` : tab.title;
+				const documentActedOn = frames.length > 1 ? frames[0].url : tab.url;
 				const park = await call.approve(action.code !== undefined || options.confirmActions(), {
 					tool: name, target: action.does === undefined ? target : `${target}: ${action.does}`,
-					// Allowing a site does not cover what others put on its pages.
-					url: frames.length > 1 ? frames[0].url : tab.url, note,
+					url: documentActedOn, note,
 					...(action.code === undefined ? {} : { code: action.code, once: true }),
 				});
 				if (park) return park;
 			}
 			const native = options.nativeInput();
-			// Attach before the page measures anything: the debugging bar that attaching opens moves the page.
+			const attachDebuggerBeforeMeasuring = () => call.browser((browser) => browser.watch({ tabId, native }, context));
 			const [tabs, { cursor, reason }] = await Promise.all([
 				call.browser((browser) => browser.listTabs(context)).catch(() => undefined),
-				call.browser((browser) => browser.watch({ tabId, native }, context)),
+				attachDebuggerBeforeMeasuring(),
 			]);
 			const receiptId = crypto.randomUUID();
 			await Promise.all(frames.slice(1).map(({ frameId }) =>

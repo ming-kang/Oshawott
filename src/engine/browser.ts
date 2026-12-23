@@ -18,6 +18,7 @@ import { IndexedDbFileBackend } from "./files-idb.ts";
 import { type FrameId, withBrowser, withPage } from "./remotes.ts";
 
 const ATTACH_TIMEOUT_MS = 10_000;
+const SCRIPT_ONLY_TOOL_DECLARATION_TOKENS = 1000;
 const pageLate = (tabId: number) => `The page in tab ${tabId} did not take Oshawott's page script within ${ATTACH_TIMEOUT_MS / 1000} s: ` +
 	"it may still be loading, or show a dialog (an alert, confirm or prompt) waiting on an answer. page_dialog answers a " +
 	"dialog or says it cannot; otherwise retry shortly, or ask the user to look at the tab.";
@@ -96,8 +97,7 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 			tab: (frame, ctx) =>
 				tabs.obtain(frameKey(frame), ATTACH_TIMEOUT_MS, ctx, () =>
 					withBrowser(engine!.host, ctx, (browser) => browser.attach(frame, ctx)), pageLate(frame.tabId)),
-			// Room for the declarations of the script-only tools; by default the model sees only their names and guesses arguments.
-			extensions: [createCodemodeExtension({ sandbox, inlineBudget: 1000 })],
+			extensions: [createCodemodeExtension({ sandbox, inlineBudget: SCRIPT_ONLY_TOOL_DECLARATION_TOKENS })],
 		},
 		context,
 	);

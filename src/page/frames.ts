@@ -2,7 +2,7 @@ import type { Point } from "../contracts/page.ts";
 import { sleep } from "../lib/time.ts";
 import { inViewport } from "./aim.ts";
 import { scrollChain } from "./scroll.ts";
-import { atPoint, deepMatching, own, topRect } from "./tree.ts";
+import { atPoint, deepMatching, realmOf, topRect } from "./tree.ts";
 
 const DRAW_MS = 100;
 
@@ -19,11 +19,10 @@ const drawn = () => Promise.race([new Promise((resolve) => requestAnimationFrame
 
 function contentOrigin(frame: HTMLIFrameElement): Point {
 	const { x, y } = topRect(frame);
-	const { paddingLeft, paddingTop } = own(frame).getComputedStyle(frame);
+	const { paddingLeft, paddingTop } = realmOf(frame).getComputedStyle(frame);
 	return { x: x + frame.clientLeft + parseFloat(paddingLeft), y: y + frame.clientTop + parseFloat(paddingTop) };
 }
 
-/** What shows of a scroller, in top-viewport coordinates. */
 function viewOf(scroller: Element): { y: number; height: number } {
 	if (scroller !== scroller.ownerDocument.scrollingElement) return topRect(scroller);
 	const around = scroller.ownerDocument.defaultView?.frameElement;

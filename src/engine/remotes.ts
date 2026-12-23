@@ -5,7 +5,6 @@ import type { Context, Contract, GetOptions, Host, ParamsOf, Reference } from ".
 
 type EngineHost = Host<Principal>;
 
-/** A document of a tab: the page itself is frame 0. */
 export interface FrameId {
 	readonly tabId: number;
 	readonly frameId: number;

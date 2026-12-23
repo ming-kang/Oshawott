@@ -1,16 +1,15 @@
 import type { Modifiers, MouseButton } from "../contracts/browser.ts";
 import type { Point, Spot } from "../contracts/page.ts";
-import { centerInView, hitAt, middleOf, nativeWidget, pressPoint } from "./aim.ts";
+import { centerInView, hitAt, middleOf, nativeWidget, uncoveredPoint } from "./aim.ts";
 import { BUTTONS, center, HOVER, point } from "./events.ts";
 import { flashBox, flashPoint } from "./highlight.ts";
-import { actedOn, isDisabled, isHtml, label, own, tagOf, topRect } from "./tree.ts";
+import { actedOn, isDisabled, isHtml, label, realmOf, tagOf, topRect } from "./tree.ts";
 
 const CONTEXT_MENU_MS = 2_000;
 const VERBS: Record<MouseButton, string> = { left: "Clicked", right: "Right-clicked", middle: "Middle-clicked" };
 
-/** A trusted right press opens the browser's own menu unless the page draws one; nothing here could close it again. */
-function guardContextMenu(target: Element) {
-	for (const win of new Set<Window>([window, own(target)])) {
+function suppressBrowserContextMenu(target: Element) {
+	for (const win of new Set<Window>([window, realmOf(target)])) {
 		const guard = (event: Event) => event.preventDefault();
 		win.addEventListener("contextmenu", guard);
 		setTimeout(() => win.removeEventListener("contextmenu", guard), CONTEXT_MENU_MS);
@@ -25,7 +24,7 @@ function coveringElement(target: Element, { x, y }: Point): Element | undefined 
 
 function clickOnce(target: Element) {
 	if (isHtml(target)) target.click();
-	else target.dispatchEvent(new (own(target).MouseEvent)("click", { bubbles: true, cancelable: true, composed: true }));
+	else target.dispatchEvent(new (realmOf(target).MouseEvent)("click", { bubbles: true, cancelable: true, composed: true }));
 }
 
 function pressSecondary(target: Element, button: "right" | "middle", press: { at: Point | undefined; modifiers: Modifiers }) {
@@ -37,7 +36,6 @@ function pressSecondary(target: Element, button: "right" | "middle", press: { at
 }
 
 function pressPrimary(target: Element, count: number, press: { at: Point | undefined; modifiers: Modifiers }): Element | undefined {
-	// Widgets that open on press (menus, comboboxes) listen for these, not for `click`.
 	point(target, HOVER, press);
 	let coveredBy: Element | undefined;
 	for (let tap = 1; tap <= count; tap++) {
@@ -63,9 +61,9 @@ export function click({ at, button, count, modifiers, native }: { at: Spot; butt
 	if ("ref" in at) flashBox(topRect(target));
 	else flashPoint(at);
 	const detail = `${VERBS[button]} ${label(target)}${button === "left" && count > 1 ? ` ${count} times` : ""}.`;
-	const aimed = native && !nativeWidget(target) ? ("ref" in at ? pressPoint(target) : at) : undefined;
+	const aimed = native && !nativeWidget(target) ? ("ref" in at ? uncoveredPoint(target) : at) : undefined;
 	if (aimed) {
-		if (button === "right") guardContextMenu(target);
+		if (button === "right") suppressBrowserContextMenu(target);
 		return { aim: { detail, at: aimed } };
 	}
 	const press = { at: hit && { x: hit.localX, y: hit.localY }, modifiers };
@@ -84,7 +82,7 @@ export function hover({ at, native }: { at: Spot; native: boolean }) {
 	if ("ref" in at) flashBox(topRect(target));
 	else flashPoint(at);
 	const detail = `Hovering ${label(target)}.`;
-	if (native) return { aim: { detail, at: "ref" in at ? pressPoint(target) ?? middleOf(target) : at } };
+	if (native) return { aim: { detail, at: "ref" in at ? uncoveredPoint(target) ?? middleOf(target) : at } };
 	point(target, HOVER, { at: hit && { x: hit.localX, y: hit.localY } });
 	return { done: { detail } };
 }

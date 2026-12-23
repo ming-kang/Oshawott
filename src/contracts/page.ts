@@ -33,21 +33,16 @@ const shown = {
 const OutlineArgs = obj({ ref: opt(str()), selector: opt(str()), links: opt(bool()) });
 export type OutlineArgs = Static<typeof OutlineArgs>;
 
-/**
- * What the page shows, line by line in reading order; `elements` are those the lines name. `frames` tells which lines stand
- * for frames that only a page script of their own can read, by their `framePath`.
- */
+/** `frames` are the lines standing for frames only their own page script can read, by `framePath`. */
 const Outline = obj({ ...shown, lines: arr(str()), frames: arr(obj({ line: int(), path: str() })) });
 export type Outline = Static<typeof Outline>;
 
-/** The part of an outline a reader asked for: `truncated` when more follows. */
 export const Snapshot = obj({
 	...shown,
 	text: str(),
 	textOffset: int(),
 	totalChars: int(),
 	elementsTruncated: bool(),
-	/** Lines that `find` matched. */
 	matched: opt(int()),
 });
 export type Snapshot = Static<typeof Snapshot>;
@@ -55,7 +50,6 @@ export type Snapshot = Static<typeof Snapshot>;
 const InspectPart = choice(["html", "attributes", "styles", "box"]);
 export type InspectPart = Static<typeof InspectPart>;
 
-/** Also the parameters of page_inspect. */
 export const inspectArgs = {
 	ref: opt(about(str(), "The element, by its ref.")),
 	selector: opt(about(str(), "Or the elements this CSS selector matches in the top document; page components and frames are reached by ref.")),
@@ -87,7 +81,6 @@ export const Inspection = obj({
 });
 export type Inspection = Static<typeof Inspection>;
 
-/** Also the parameters of page_extract. */
 export const extractArgs = {
 	selector: about(str({ min: 1 }), "CSS selector of the items, in the top document."),
 	ref: opt(about(str(), "Only items inside this element.")),
@@ -108,12 +101,12 @@ export const Extraction = obj({
 	matched: int(),
 	truncated: bool(),
 	items: arr(obj({ ref: str(), text: opt(str()), fields: opt(map(str())) })),
-	/** With `scroll`: whether the list ended, rather than the screens, the time or `limit`. Never known of a background tab. */
+	/** False also in a background tab, where the end cannot be told. */
 	ended: opt(bool()),
 });
 export type Extraction = Static<typeof Extraction>;
 
-/** In CSS pixels of the viewport, which for a frame from another site is that frame's own. */
+/** In CSS pixels of the viewport of the document the page script runs in. */
 const Point = obj({ x: num(), y: num() });
 export type Point = Static<typeof Point>;
 
@@ -128,17 +121,12 @@ const start = { native: bool(), receiptId: str() };
 const Performed = obj({ detail: str(), value: opt(str()) });
 export type Performed = Static<typeof Performed>;
 
-/**
- * An action performed with page events (`done`), or readied for native input (`aim`). Page events act where native input was
- * not asked for, or cannot do it: a native widget a trusted press would open out of reach (a dropdown, a date or file
- * picker), a target covered everywhere, a key it has no definition of.
- */
+/** `done` with page events, or `aim` for the caller to perform with native input. */
 const outcome = <const A extends Properties>(aim: A) => union([obj({ done: Performed }), obj({ aim: obj(aim) })]);
 
 export const pageChanges = {
 	url: str(),
 	title: str(),
-	/** Lines of the page's outline that were not there before, and how many more there are. */
 	appeared: opt(arr(str())),
 	appearedMore: opt(int()),
 	target: opt(PageElement),
@@ -162,17 +150,13 @@ export const Page = remote("oshawott.page", {
 		extract: method(ExtractArgs, Extraction),
 		describe: method(Spot, obj({ role: str(), name: str() })),
 		viewport: method(undefined, obj({ width: num(), height: num(), dpr: num() })),
-		/**
-		 * Where the content of the frame at `path` begins in this viewport. With `reach`, points in the frame, first brings
-		 * them into view; `covered` when a press on one would not land in the frame.
-		 */
+		/** The frame's content origin; `reach` first scrolls those points of it into view, `covered` if one still cannot be pressed. */
 		frame: method(obj({ path: str(), reach: opt(arr(Point)) }), obj({ x: num(), y: num(), covered: opt(bool()) })),
-		/** Until `expected` is on the page or, with `gone`, no longer is. */
 		wait: method(obj({ expected: Expected, gone: bool(), timeoutMs: int({ min: 0, max: MAX_WAIT_MS }) }), obj({ ok: bool(), detail: str() })),
 
 		click: method(obj({ at: Spot, button: MouseButton, count: ClickCount, modifiers: Modifiers, ...start }), outcome({ detail: str(), at: Point })),
 		hover: method(obj({ at: Spot, ...start }), outcome({ detail: str(), at: Point })),
-		/** Without `ref`, into the field that has the keyboard focus. `selectAll`: the page could not select what the text replaces. */
+		/** Without `ref`, the focused field; `selectAll` when the caller must select what the text replaces. */
 		type: method(obj({ ref: opt(str()), text: str(), submit: bool(), ...start }), outcome({ detail: str(), selectAll: bool() })),
 		press: method(obj({ ref: opt(str()), key: str({ max: 32 }), modifiers: Modifiers, ...start }), outcome({ detail: str() })),
 		drag: method(obj({ from: Spot, to: Spot, ...start }), outcome({ detail: str(), from: Point, to: Point })),
@@ -181,11 +165,10 @@ export const Page = remote("oshawott.page", {
 		select: method(obj({ ref: str(), option: str(), receiptId: str() }), Performed),
 		upload: method(obj({ ref: str(), files: arr(Upload, { min: 1, max: 10 }), receiptId: str() }), Performed),
 
-		/** What the field holds after native typing, unless it is a password field; `note` is set when the page did not keep `text`. */
+		/** Omits the `value` of a password field; `note` says the page did not keep `text`. */
 		field: method(obj({ ref: str(), text: str() }), obj({ value: opt(str()), note: opt(str()) })),
-		/** An action begins in another document of the tab, whose `changes` here are wanted too. */
+		/** Starts a receipt here for an action performed in another document of the tab. */
 		begin: method(obj({ receiptId: str() })),
-		/** What changed since the action with this `receiptId` began. */
 		changes: method(obj({ receiptId: str(), ref: opt(str()) }), union([PageChanges, nul()])),
 	},
 });

@@ -1,3 +1,4 @@
+import type { JsonValue } from "@earendil-works/chord/json";
 import type { Observation, Observer } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT, type Context } from "../lib/chord.ts";
 
@@ -22,7 +23,7 @@ export class Published<T> {
 	set(value: T, context: Context = BACKGROUND_CONTEXT) {
 		if (this.#closed) return;
 		this.#value = value;
-		for (const observer of this.#observers) observer.advance({ kind: "value", value, ops: [["r", value as never]], retired: false }, context);
+		for (const observer of this.#observers) observer.advance({ kind: "value", value, ops: [["r", value as JsonValue]], retired: false }, context);
 	}
 
 	close() {

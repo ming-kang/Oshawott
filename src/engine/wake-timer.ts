@@ -1,4 +1,3 @@
-/** With `onWake`, Durable arms no timer of its own for sleeping tasks, and an alarm wakes only a stopped document. */
 export class WakeTimer {
 	readonly #now: () => number;
 	readonly #wake: () => void;

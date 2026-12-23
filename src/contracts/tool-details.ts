@@ -3,9 +3,10 @@ import type { Inspection, PageElement } from "./page.ts";
 
 export const TOOL_PREVIEW_CHARS = 12_000;
 
+type OnlyInOlderChats<T> = Partial<T>;
+
 export type ToolDetails =
-	/** `elements` only in chats from before the text named them in place. */
-	| { kind: "page_snapshot"; url: string; title: string; text: string; elementCount: number; firstButtonRef?: string; elements?: PageElement[] }
+	| ({ kind: "page_snapshot"; url: string; title: string; text: string; elementCount: number; firstButtonRef?: string } & OnlyInOlderChats<{ elements: PageElement[] }>)
 	| ({ kind: "page_inspect"; previewTruncated?: true } & Inspection)
 	| { kind: "page_wait"; ok: boolean; detail: string }
 	| { kind: "page_extract"; url: string; matched: number; count: number; truncated?: true }

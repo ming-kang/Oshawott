@@ -19,9 +19,9 @@ declare global {
 
 const context = BACKGROUND_CONTEXT;
 
-async function start({ tabId, frameId, errors }: InjectedFrame) {
+async function start({ tabId, frameId, errorEvent }: InjectedFrame) {
 	const receipts = new Receipts();
-	receipts.watchErrors(errors);
+	receipts.watchErrors(errorEvent);
 	const host = createHost<Principal>({
 		address: TabHost({ tabId, frameId }),
 		principal: { kind: "tab", tabId },
@@ -70,7 +70,8 @@ async function start({ tabId, frameId, errors }: InjectedFrame) {
 	// A document entering the back-forward cache is frozen but, in Firefox, keeps its port: the Engine would keep calling
 	// it until the link times out.
 	addEventListener("pagehide", (event) => {
-		if (event.persisted) link?.close();
+		const entersBackForwardCache = event.persisted;
+		if (entersBackForwardCache) link?.close();
 	});
 	globalThis.__oshawottPage = { connect };
 	connect();

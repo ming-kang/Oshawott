@@ -1,7 +1,6 @@
 import type { Context } from "../lib/chord.ts";
 import type { PortLink } from "../link/port-link.ts";
 
-/** Port events are not buffered, so incoming ports become links immediately. */
 export class Arrivals<K> {
 	#links = new Map<K, PortLink>();
 	#waiters = new Map<K, Set<(link: PortLink) => void>>();

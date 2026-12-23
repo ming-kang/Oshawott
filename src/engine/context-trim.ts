@@ -2,7 +2,7 @@ import type { Message, ToolCall } from "@earendil-works/pi-ai";
 import { readToolDetails } from "../contracts/tool-details.ts";
 
 const KEEP_SCREENSHOTS = 3;
-const SCREENSHOT_CHUNK = 3;
+const CACHE_STABLE_SCREENSHOT_CHUNK = 3;
 
 const canonical = (value: unknown): string =>
 	JSON.stringify(value, (_key, each) =>
@@ -10,7 +10,6 @@ const canonical = (value: unknown): string =>
 			? Object.fromEntries(Object.keys(each as Record<string, unknown>).sort().map((key) => [key, (each as Record<string, unknown>)[key]]))
 			: each);
 
-/** Screenshots are removed in chunks for prompt-cache stability. */
 export function trimPageReads(messages: readonly Message[]): readonly Message[] {
 	const calls = new Map<string, ToolCall>();
 	for (const message of messages) {
@@ -34,7 +33,7 @@ export function trimPageReads(messages: readonly Message[]): readonly Message[] 
 	const latest = new Map(reads.map((read) => [read.key, read.index]));
 	const stubs = new Map(reads.filter((read) => latest.get(read.key) !== read.index).map((read) => [read.index, read.head]));
 	const dropShots = new Set(
-		screenshots.slice(0, Math.floor(Math.max(0, screenshots.length - KEEP_SCREENSHOTS) / SCREENSHOT_CHUNK) * SCREENSHOT_CHUNK)
+		screenshots.slice(0, Math.floor(Math.max(0, screenshots.length - KEEP_SCREENSHOTS) / CACHE_STABLE_SCREENSHOT_CHUNK) * CACHE_STABLE_SCREENSHOT_CHUNK)
 			.map((shot) => `${shot.index}:${shot.part}`),
 	);
 	if (!stubs.size && !dropShots.size) return messages;

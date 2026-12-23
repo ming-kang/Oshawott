@@ -23,9 +23,7 @@ type BrowserRef = Reference<typeof Browser>;
 
 export interface LocatedTab {
 	readonly tab: Tab;
-	/** Whether it is the chat's target tab, whose moves the chat follows. */
 	readonly isTarget: boolean;
-	/** For the model: the target moved without it. */
 	readonly note?: string | undefined;
 }
 
@@ -36,7 +34,6 @@ export const UNANSWERED = `The page did not answer within ${PAGE_ANSWER_MS / 100
 export const reply = (...parts: (string | undefined)[]) =>
 	[{ type: "text" as const, text: parts.filter((part) => part !== undefined).join("\n") }];
 
-/** Durable's `prepareArguments` for arguments that chats from before gave otherwise; anything else is left to validation. */
 export const prepared = (prepare: (args: Record<string, unknown>) => object) => (args: unknown) =>
 	(typeof args === "object" && args !== null && !Array.isArray(args) ? prepare(args as Record<string, unknown>) : args) as never;
 
@@ -58,7 +55,6 @@ export function requirePage(tab: Tab, tools = "Page tools") {
 	}
 }
 
-/** One execution of a browser tool. */
 export class BrowserCall {
 	readonly api: ToolExecutionApi;
 	readonly context: Context;
@@ -93,7 +89,6 @@ export class BrowserCall {
 		return this.api.commit(async (tx) => { edit(await tx.doc(TargetDoc, this.api.conversationId)); }, this.context);
 	}
 
-	/** The named tab, else the chat's target, else the active tab. */
 	async locate(named: number | undefined): Promise<LocatedTab> {
 		const bound = await this.target();
 		const tabId = named ?? bound?.tabId ?? undefined;
@@ -117,13 +112,11 @@ export class BrowserCall {
 			: `Note: the target tab is now on ${origin} (it was ${before}); the user or the page moved it. Check it is still the page this task is about.`;
 	}
 
-	/** `once`: allowing the whole site does not cover it. */
 	approve(ask: boolean, { tool, target, url, code, once = false, note }: { tool: string; target: string; url: string; code?: string; once?: boolean; note?: string | undefined }): Promise<ToolPark | undefined> {
 		const origin = once ? undefined : httpOrigin(url);
 		return approval(this.api, ask, { tool, target, site: siteOf(url), ...(origin ? { origin } : {}), ...(code === undefined ? {} : { code }) }, this.context, note);
 	}
 
-	/** What a page call gives within `ms`; it is dropped once that passed, or, with `watchDialog`, once a dialog froze the page. */
 	async answer<R>(tabId: number, ms: number, watchDialog: boolean, call: (context: Context) => Promise<R>): Promise<{ value: R } | { dialog: Dialog } | { silent: true }> {
 		const lost = new AbortController();
 		const context = withAbortSignal(AbortSignal.any([lost.signal, ...(this.context.abortSignal ? [this.context.abortSignal] : [])]), this.context);

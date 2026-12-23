@@ -8,7 +8,7 @@ import { BusyMode } from "./settings.ts";
 
 export const PANEL_LINK_LIMITS = { part: 256 * 1024 * 1024, decoded: 512 * 1024 * 1024 } as const;
 
-/** `allowSite`: allow eligible actions on this exact HTTP(S) origin until the user's next message. */
+/** `allowSite` covers eligible actions on that exact origin until the user's next message. */
 export const ApprovalDecision = oneOf("allow", "deny", "allowSite");
 export type ApprovalDecision = Static<typeof ApprovalDecision>;
 export const ApprovalView = obj({ id: str(), tool: str(), target: str(), site: str(), origin: opt(str()), code: opt(str()) });
@@ -34,38 +34,30 @@ const AttachmentInputs = arr(AttachmentInput, { max: MAX_ATTACHMENTS });
 
 export const ChatStatus = oneOf("idle", "running", "retrying", "waiting", "failed", "approval");
 export type ChatStatus = Static<typeof ChatStatus>;
-/**
- * Where a version branched: the version it was made from, the last entry of that history it keeps (null when it keeps
- * none), and the original user input it is another version of.
- */
+/** `at` is the last entry kept of `parent`, null for none; `slot` is the original user input this is another version of. */
 export const ChatFork = obj({ parent: int(), at: union([int(), nul()]), slot: obj({ version: int(), entry: int() }) });
 export type ChatFork = Static<typeof ChatFork>;
-/** One conversation, opened with `Chat({ id })`. */
 export const ChatVersion = obj({
 	id: int(), createdAt: num(), updatedAt: num(), status: ChatStatus, fork: union([ChatFork, nul()]),
 });
 export type ChatVersion = Static<typeof ChatVersion>;
-/** Editing or regenerating a message adds a version to its chat; `current` is the version the chat opens. */
 export const ChatSummary = obj({ id: int(), title: str(), current: int(), versions: arr(ChatVersion) });
 export type ChatSummary = Static<typeof ChatSummary>;
 
-/** In these methods `id` is a chat's and `version` one of its versions'. */
+/** `id` is a chat's; `version` is one of its versions', which is what `Chat({ id })` opens. */
 export const Chats = remote("oshawott.chats", {
 	version: 1,
 	params: {},
 	hostAddress: () => EngineHost(),
 	state: { chats: arr(ChatSummary) },
 	methods: {
-		/** Returns the new chat's first version. A given configuration also becomes the default. */
+		/** Returns the first version's id; a given configuration also becomes the default. */
 		createChat: method(obj({ configuration: opt(ChatConfiguration) }), int()),
-		/** Stops the runs of every version and deletes their files; their records stay in storage. */
+		/** Deletes the files; the conversation records stay in storage. */
 		deleteChat: method(obj({ id: int() })),
-		/** An empty title restores the first message's beginning but still counts as the user's decision. */
+		/** A blank title shows the first message's beginning and still stops automatic titles. */
 		renameChat: method(obj({ id: int(), title: str({ max: 500 }) })),
-		/**
-		 * Starts a new version from `version`'s history before the user entry `entry`, resends that input (its text replaced
-		 * by `text` when given), makes the new version current and returns it. The original version is unchanged.
-		 */
+		/** Resends the user input `entry` in a new version, makes that version current and returns its id. */
 		forkChat: method(
 			obj({ version: int(), entry: uncheckedAs<EntryId>(int()), text: opt(str({ max: 1_000_000 })), requestId: str({ min: 1, max: 200 }), tabId: opt(int()) }),
 			int(),
@@ -84,17 +76,13 @@ export const Chat = remote("oshawott.chat", {
 	params: { id: int() },
 	hostAddress: () => EngineHost(),
 	state: {
-		/** Null until Durable produces its first conversation view. */
 		view: uncheckedAs<ConversationView | null>(unknown()),
 		/** The tab the page tools act on; null before the first message and after that tab is closed. */
 		target: union([int(), nul()]),
 		approvals: arr(ApprovalView),
 	},
 	methods: {
-		/**
-		 * Admits the user's text. `requestId` makes a retried send land once; `tabId` is the tab the panel shows,
-		 * the page tools' default target from now on; `whenBusy` steers the running run or queues a follow-up.
-		 */
+		/** A repeated `requestId` returns the first submission; `tabId` becomes the page tools' target. */
 		send: method(
 			obj({
 				text: str({ max: 1_000_000 }),
@@ -105,7 +93,6 @@ export const Chat = remote("oshawott.chat", {
 			}),
 			int(),
 		),
-		/** Removed attachment paths must belong to that queued message. */
 		updateQueued: method(
 			obj({
 				id: int(), text: opt(str({ max: 1_000_000 })), whenBusy: opt(BusyMode),
@@ -115,13 +102,13 @@ export const Chat = remote("oshawott.chat", {
 			QueueUpdateResult,
 		),
 		cancelQueued: method(obj({ id: int() }), QueueCancelResult),
-		/** Continue an idle failed run: tries again from where it stopped, placing any inputs left queued. */
+		/** Retries a failed run from where it stopped, even with nothing queued. */
 		continueQueued: method(undefined, int()),
 		decide: method(obj({ id: str(), decision: ApprovalDecision })),
 		abort: method(),
-		/** Cancel the old run and its queued inputs, then start a new context without deleting this chat's files. */
+		/** Also cancels the run and its queued inputs; keeps the chat's files. */
 		reset: method(),
-		/** Updates both in one transaction; an omitted thinking level is clamped from this chat's current level. */
+		/** An omitted thinking level is clamped from the current one. */
 		configure: method(ChatConfiguration),
 		entries: method(
 			obj({ query: PanelEntryQuery, limit: int({ min: 1, max: 200 }), cursor: opt(uncheckedAs<Cursor>(unknown())) }),
@@ -131,7 +118,7 @@ export const Chat = remote("oshawott.chat", {
 		files: method(undefined, arr(ChatFile)),
 		readFile: method(obj({ path: str() }), bytes({ max: MAX_FILE_BYTES })),
 		uploadFile: method(obj({ name: str({ min: 1, max: 500 }), data: bytes({ max: MAX_FILE_BYTES }) }), UploadResult),
-		/** False if any selected file changed or disappeared; nothing is deleted in that case. */
+		/** False, with nothing deleted, if any of the files changed or disappeared. */
 		removeFiles: method(obj({ files: arr(ChatFile, { min: 1 }) }), bool()),
 	},
 });

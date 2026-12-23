@@ -20,7 +20,6 @@ function expectedOf({ selector, text }: { selector?: string | undefined; text?: 
 	return selector !== undefined ? { selector } : text !== undefined ? { text } : undefined;
 }
 
-/** Asks the page in slices, so that a page that reloads meanwhile is asked again. */
 async function watchPage(call: BrowserCall, tabId: number, expected: Expected, gone: boolean, until: number) {
 	const { api, context } = call;
 	for (let slice = 0; ; slice++) {

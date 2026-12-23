@@ -9,11 +9,7 @@ export function formatBytes(bytes: number): string {
 	return `${Number(value.toFixed(1))} ${units[unit]}`;
 }
 
-/**
- * A Blob copies its parts synchronously at construction, so wrapping the view in another
- * `new Uint8Array` first is a full extra copy of the bytes.
- */
-export const blobPart = (bytes: Uint8Array): BlobPart => bytes as unknown as BlobPart;
+export const blobPart = (bytes: Uint8Array): BlobPart => bytes as Uint8Array<ArrayBuffer>;
 
 export async function readBody(
 	response: Response, limit: number, tooLarge = () => new Error(`The response is larger than ${limit / 1024 / 1024} MiB.`),

@@ -1,6 +1,5 @@
 // Chromium JSON-serializes Port messages, so bytes travel as base64. `disconnect()` emits no local
 // `onDisconnect`, hence the explicit close notification below.
-
 import { fromBase64, toBase64 } from "../lib/base64.ts";
 import type { Link } from "../lib/chord.ts";
 import type { RuntimePort } from "../platform/webext.ts";
@@ -8,13 +7,12 @@ import type { RuntimePort } from "../platform/webext.ts";
 export interface PortLink extends Link {
 	readonly closed: boolean;
 	readonly reason: string | undefined;
-	/** Chord owns the one `onClose` listener of a link it was given, so code that reconnects waits on this instead. */
 	readonly done: Promise<string | undefined>;
 }
 
 const FRAGMENT = "oshawott:fragment:v1:";
-/** Chromium rejects whole Port messages around 64 MiB. */
-const FRAGMENT_BYTES = 8 * 1024 * 1024;
+const CHROMIUM_PORT_MESSAGE_BYTES = 64 * 1024 * 1024;
+const FRAGMENT_BYTES = CHROMIUM_PORT_MESSAGE_BYTES / 8;
 const MAX_MESSAGE_BYTES = 512 * 1024 * 1024;
 
 type Assembly = { id: string; count: number; chunks: Uint8Array[]; bytes: number };

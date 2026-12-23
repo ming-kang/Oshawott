@@ -81,7 +81,6 @@ export const EXTRACT_PAGE = `<!doctype html><title>Extract fixture</title>
 <section><div class="card"><h3>Elsewhere</h3></div></section>
 <script>document.querySelector(".qty").value = "3"</script>`;
 
-/** A list that loads 15 rows at a time and keeps only those in view, in elements it reuses. */
 export const FEED_PAGE = `<!doctype html><title>Feed fixture</title><div id="feed" style="height:400px;overflow:auto"><div id="rows" style="position:relative"></div></div>
 <script>
 let loaded = 15, loading = false;

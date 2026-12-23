@@ -1,5 +1,5 @@
 import {
-	AgentDoc, configure, type Conversation, type ConversationId, type ConversationInit, type Cursor, type EntryId, type EntryRecord,
+	AgentDoc, configure, type Conversation, type ConversationId, type ConversationInit, type Cursor, type EntryId, type EntryRecord, type Tx,
 } from "@earendil-works/pi-durable";
 import type { ChatFork } from "../contracts/chat.ts";
 import { USER_ENTRY } from "../lib/user-message.ts";
@@ -45,9 +45,13 @@ async function inputAt(conversation: Conversation, entry: EntryId, text: string 
 	}, text, [], new Set());
 }
 
+async function copyCurrentModelSelection(tx: Tx, from: ConversationId, to: ConversationId) {
+	const { model, thinkingLevel } = await tx.doc(AgentDoc, from);
+	await configure(tx, to, { model, thinkingLevel });
+}
+
 interface ForkRequest { version: number; entry: EntryId; text?: string; requestId: string; tabId?: number }
 
-/** Retrying a `requestId` resumes the fork it began: its version, the file copy and the resent input each land once. */
 export function forkChat(services: EngineServices, { version: parentId, entry, text, requestId, tabId }: ForkRequest, ctx: Context): Promise<number> {
 	const { harness, chats, files, fileDeletes, models, now } = services;
 	return chats.exclusive(parentId, ctx, async ({ chat, version }) => {
@@ -60,9 +64,7 @@ export function forkChat(services: EngineServices, { version: parentId, entry, t
 			const slot = await forkSlot(parent, chat.versions, version, entry, ctx);
 			const createdAt = now();
 			const init: ConversationInit = async (tx, id) => {
-				// Override the as-of copy with the parent's selection in this commit.
-				const agent = await tx.doc(AgentDoc, parent.id);
-				await configure(tx, id, { model: agent.model, thinkingLevel: agent.thinkingLevel });
+				await copyCurrentModelSelection(tx, parent.id, id);
 				const target = findVersion(await tx.doc(ChatsDoc), parentId)?.chat;
 				if (!target) throw gone(parentId);
 				target.versions.push({ id, createdAt, updatedAt: createdAt, fork: { parent: parentId, at: earlier?.id ?? null, slot, requestId } });

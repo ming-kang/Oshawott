@@ -7,7 +7,7 @@ import { clip, squash, take } from "../lib/text.ts";
 import { centerInView, nativeWidget } from "./aim.ts";
 import { activate, change, key } from "./events.ts";
 import { flashBox } from "./highlight.ts";
-import { actedOn, deepMatching, EDITABLE, focusedElement, foreignFrame, isDisabled, isHtml, isInput, isSelect, isTextArea, label, own, peek, textOf, topRect } from "./tree.ts";
+import { actedOn, deepMatching, EDITABLE, focusedElement, foreignFrame, isDisabled, isHtml, isInput, isSelect, isTextArea, label, realmOf, peek, textOf, topRect } from "./tree.ts";
 
 const UNTYPABLE = new Set(["checkbox", "radio", "file", "submit", "button", "reset", "image", "range", "color", "hidden"]);
 const FIELDS = `input:not([type=hidden]), textarea, ${EDITABLE}`;
@@ -50,20 +50,22 @@ function focusedField(focused: Element | null): HTMLElement {
 
 function selectContent(target: HTMLElement) {
 	if (isInput(target) || isTextArea(target)) target.select();
-	else own(target).getSelection()?.selectAllChildren(target);
+	else realmOf(target).getSelection()?.selectAllChildren(target);
+}
+
+function setValuePastFrameworks(target: HTMLInputElement | HTMLTextAreaElement, text: string) {
+	Object.getOwnPropertyDescriptor(Object.getPrototypeOf(target), "value")?.set?.call(target, text);
 }
 
 function replaceContent(target: HTMLElement, text: string) {
-	const win = own(target);
+	const win = realmOf(target);
 	const typed = () => target.dispatchEvent(new win.InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
 	if (isInput(target) || isTextArea(target)) {
-		// The native setter, so frameworks that track the value see the change.
-		Object.getOwnPropertyDescriptor(Object.getPrototypeOf(target), "value")?.set?.call(target, text);
+		setValuePastFrameworks(target, text);
 		typed();
 		target.dispatchEvent(new win.Event("change", { bubbles: true }));
 		return;
 	}
-	// Through the editing command: rich-text editors keep their own model and ignore a replaced `textContent`.
 	selectContent(target);
 	if (target.ownerDocument.execCommand("insertText", false, text)) return;
 	target.textContent = text;
@@ -87,10 +89,9 @@ export function typeText({ ref, text, submit, native }: { ref?: string; text: st
 		return { aim: { detail, selectAll: false } };
 	}
 	replaceContent(target, text);
-	// Read back before the Enter: a form that clears the field on submit must not read as a rejection.
-	const done = isPassword(target) ? { detail } : withReadback(detail, readback(fieldValue(target), text));
+	const heldBeforeSubmit = fieldValue(target);
 	if (submit && key(target, "Enter")) activate(target, "Enter");
-	return { done };
+	return { done: isPassword(target) ? { detail } : withReadback(detail, readback(heldBeforeSubmit, text)) };
 }
 
 export function field({ ref, text }: { ref: string; text: string }): { value?: string; note?: string } {
@@ -155,7 +156,7 @@ export function upload({ ref, files }: { ref: string; files: Upload[] }): Perfor
 	const input = fileInputOf(actedOn(ref));
 	if (isDisabled(input)) throw new Error(`${label(input)} is disabled.`);
 	if (!input.multiple && files.length > 1) throw new Error(`${label(input)} takes a single file: pass just one.`);
-	const win = own(input);
+	const win = realmOf(input);
 	const transfer = new win.DataTransfer();
 	const missed = files.filter((file) => !accepts(input, file)).map((file) => file.name);
 	for (const file of files) transfer.items.add(new win.File([blobPart(file.data)], file.name, { type: file.type }));

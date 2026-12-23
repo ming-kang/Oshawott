@@ -6,12 +6,10 @@ interface BadgeOptions {
 	readonly onError: (error: unknown) => void;
 }
 
-/** Keeps the toolbar badge at the latest text, one write at a time, retrying until the browser takes it. */
 export class Badge {
 	readonly #options: BadgeOptions;
 	#wanted = "";
-	/** Undefined until a write succeeds: the badge may still show an earlier Engine's text. */
-	#written: string | undefined;
+	#confirmed: string | undefined;
 	#writing = false;
 	#retry: ReturnType<typeof setTimeout> | undefined;
 	#delay = FIRST_RETRY_MS;
@@ -33,19 +31,19 @@ export class Badge {
 	}
 
 	async #flush() {
-		if (this.#closed || this.#writing || this.#written === this.#wanted) return;
+		if (this.#closed || this.#writing || this.#confirmed === this.#wanted) return;
 		clearTimeout(this.#retry);
 		this.#retry = undefined;
 		this.#writing = true;
 		try {
-			while (!this.#closed && this.#written !== this.#wanted) {
+			while (!this.#closed && this.#confirmed !== this.#wanted) {
 				const text = this.#wanted;
 				await this.#options.write(text);
-				this.#written = text;
+				this.#confirmed = text;
 				this.#delay = FIRST_RETRY_MS;
 			}
 		} catch (error) {
-			this.#written = undefined;
+			this.#confirmed = undefined;
 			if (this.#closed) return;
 			if (this.#delay === FIRST_RETRY_MS) this.#options.onError(error);
 			this.#retry = setTimeout(() => void this.#flush(), this.#delay);

@@ -36,7 +36,6 @@ async function connectToEngine() {
 	host.accept(link, { principal: { kind: "engine" } }, context);
 }
 
-// Listeners at the top level, synchronously: they are what wakes this worker.
 ext.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 	const type = (message as { type?: unknown } | null)?.type;
 	const job = type === MESSAGES.ensureEngine ? ensureEngine() : type === MESSAGES.wakeBroker ? connectToEngine() : undefined;

@@ -1,9 +1,5 @@
 import { hook, LiveDoc, type ToolRegistration, ToolTask } from "@earendil-works/pi-durable";
 
-/**
- * Calls of one turn run in order when one of them is sequential. An action then stands on the ones before it: after one that
- * failed, the rest of the turn's actions would act on a page the model did not expect.
- */
 export function stopAfterFailure(tools: readonly ToolRegistration<any, any, any>[]) {
 	const actions = new Set(tools.filter((tool) => tool.executionMode === "sequential").map((tool) => tool.name));
 	return hook(ToolTask, {

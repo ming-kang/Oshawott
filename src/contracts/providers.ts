@@ -53,7 +53,7 @@ export const ProviderSummary = obj({
 	api: union([ModelApi, nul()]),
 	configured: bool(),
 	auth: union([oneOf("api_key", "oauth"), nul()]),
-	/** Whether an API key can be entered for this provider. */
+	/** Whether the provider accepts an API key, not whether it has one. */
 	apiKey: bool(),
 	oauth: union([obj({ label: str() }), nul()]),
 	models: arr(ModelSummary),
@@ -79,7 +79,6 @@ export const LoginView = obj({
 	id: str(),
 	provider: str(),
 	status: oneOf("pending", "done", "failed", "cancelled"),
-	/** The HTTPS authorization or verification page, opened only by the user's click. */
 	url: union([str(), nul()]),
 	userCode: union([str(), nul()]),
 	expiresAt: union([num(), nul()]),
@@ -93,14 +92,13 @@ export type LoginView = Static<typeof LoginView>;
 export const ChatConfiguration = obj({ model: ModelRef, thinkingLevel: opt(ThinkingLevel) });
 export type ChatConfiguration = Static<typeof ChatConfiguration>;
 
-/** `chats` lists the versions whose model is the provider's, under the chat they belong to. */
 export const ProviderUsage = obj({
 	defaultModel: union([str(), nul()]),
 	chats: arr(obj({ id: int(), title: str(), versions: arr(obj({ id: int(), modelId: str() })) })),
 });
 export type ProviderUsage = Static<typeof ProviderUsage>;
 
-/** `expected` is the usage the user reviewed; a change since then refuses the removal. */
+/** Refused when the usage is no longer `expected`; without `replacement` the default is cleared. */
 const ProviderRemoval = obj({
 	provider: str(), replacement: opt(ModelRef),
 	expected: obj({ defaultModel: union([str(), nul()]), versions: arr(obj({ id: int(), modelId: str() })) }),
@@ -114,24 +112,17 @@ export const Providers = remote("oshawott.providers", {
 	state: { providers: arr(ProviderSummary), logins: arr(LoginView) },
 	methods: {
 		setApiKey: method(obj({ provider: str(), key: str({ min: 1 }) })),
-		/**
-		 * Signs out or forgets the API key: cancels any pending sign-in and deletes the provider's stored credential. The
-		 * default and the chats using the provider move to `replacement`; without one the default is cleared.
-		 */
 		removeCredential: method(ProviderRemoval),
-		/** Starts an account sign-in, or returns the one already pending for this provider. */
+		/** Returns the sign-in already pending for this provider, if any. */
 		startLogin: method(obj({ provider: str() }), str()),
 		answerLogin: method(obj({ id: str(), promptId: str(), value: str({ max: 8192 }) })),
 		cancelLogin: method(obj({ id: str() })),
 		dismissLogin: method(obj({ id: str() })),
-		/** A chat whose model the profile no longer lists keeps it, unavailable until the user chooses another. */
 		saveProvider: method(obj({ profile: ProviderProfile, key: opt(str({ min: 1 })) })),
-		/** The default and the chats using the provider move to `replacement`; without one the default is cleared. */
 		deleteProvider: method(ProviderRemoval),
 		providerUsage: method(obj({ provider: str() }), ProviderUsage),
-		/** Fetches the models now; a failure keeps the current ones and sets `discoveryFailed`. */
+		/** A failure does not reject: it keeps the current models and sets `discoveryFailed`. */
 		refreshProvider: method(obj({ provider: str() })),
-		/** Quietly checks the connected built-in providers whose models have not been checked recently. */
 		refreshCatalogs: method(),
 		probeModels: method(
 			obj({ provider: opt(str()), baseUrl: str({ min: 1, max: 2048 }), api: ModelApi, key: opt(str({ min: 1 })) }),

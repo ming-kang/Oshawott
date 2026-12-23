@@ -10,10 +10,6 @@ interface FileDeletesOptions {
 	readonly onError: (error: unknown) => void;
 }
 
-/**
- * Durable and the file store cannot commit together: a transaction records what to delete, and the deletion that
- * follows it is retried on the next start until it succeeds.
- */
 export class FileDeletes {
 	readonly #options: FileDeletesOptions;
 
@@ -30,7 +26,6 @@ export class FileDeletes {
 		return this.#finishEach((intent) => intent.kind === "attachments" && intent.conversation === conversation, context);
 	}
 
-	/** Stops the conversations' runs and deletes their files once `remove` has taken them off the chat list. */
 	async deleteConversations(ids: readonly number[], remove: (state: ChatsState) => void, context: Context) {
 		const intents = ids.map((conversation): FileDelete => ({ kind: "conversation", id: crypto.randomUUID(), conversation }));
 		await this.#options.harness.commit(async (tx) => {
