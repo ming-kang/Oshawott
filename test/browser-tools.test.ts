@@ -643,6 +643,33 @@ test("site approval covers this origin only, including later calls, and expires 
 	}
 });
 
+test("page_evaluate exists only while switched on, shows its code and asks each time, and runs only on the site it asked for", async () => {
+	const target = tab(7, "example.com");
+	const ran: string[] = [];
+	const f = await fixture([target], { browser: { evaluate: async ({ code }) => { ran.push(code); return { value: "[1,2]" }; } } });
+	const code = "return [1, 2]";
+	try {
+		const off = await f.call("page_evaluate", { code }, 7);
+		assert.match(off.content[0]?.text ?? "", /not available/);
+		await f.settings.setPreference({ key: "pageCode", enabled: true }, context);
+		await until(() => f.settings.preferences.value.pageCode || undefined, "the preference");
+		for (const runs of [1, 2]) {
+			const result = await f.call("page_evaluate", { code }, 7, () => f.decide("allow", (asked) => {
+				assert.deepEqual({ ...asked, id: "" }, { id: "", tool: "page_evaluate", target: "example.com", site: "example.com", code });
+				assert.equal(ran.length, runs - 1);
+			}));
+			assert.equal(result.content[0]?.text, "[1,2]");
+			assert.equal(ran.length, runs);
+		}
+		const moved = await f.call("page_evaluate", { code }, 7, () => f.decide("allow", () => { target.url = "https://bank.example/"; }));
+		assert.equal(moved.isError, true);
+		assert.match(moved.content[0]?.text ?? "", /another site/);
+		assert.equal(ran.length, 2);
+	} finally {
+		await f.close();
+	}
+});
+
 test("a fork has independent approvals, but its pending version shares the toolbar count", async () => {
 	const badges: string[] = [];
 	const f = await fixture([tab(7, "example.com")], { browser: { badge: async ({ text }) => { badges.push(text); return null; } } });

@@ -11,7 +11,7 @@ export const PANEL_LINK_LIMITS = { part: 256 * 1024 * 1024, decoded: 512 * 1024 
 /** `allowSite`: allow eligible actions on this exact HTTP(S) origin until the user's next message. */
 export const ApprovalDecision = oneOf("allow", "deny", "allowSite");
 export type ApprovalDecision = Static<typeof ApprovalDecision>;
-export const ApprovalView = obj({ id: str(), tool: str(), target: str(), site: str(), origin: opt(str()) });
+export const ApprovalView = obj({ id: str(), tool: str(), target: str(), site: str(), origin: opt(str()), code: opt(str()) });
 export type ApprovalView = Static<typeof ApprovalView>;
 
 const QueueUpdateResult = oneOf("updated", "not_found");

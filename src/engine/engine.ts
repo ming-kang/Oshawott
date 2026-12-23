@@ -87,7 +87,8 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 
 	const registry = createRegistry();
 	const confirmActions = () => preferences.confirmActions;
-	registry.install(browserExtension({ host, confirmActions, nativeInput: () => preferences.nativeInput, models }));
+	const installBrowser = () => registry.install(browserExtension({ host, confirmActions, nativeInput: () => preferences.nativeInput, models }, preferences));
+	installBrowser();
 	registry.install(filesExtension({ fetch: options.fetch ?? ((input, init) => fetch(input, init)), confirmActions }));
 	for (const extension of options.extensions ?? []) registry.install(extension);
 
@@ -148,10 +149,11 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 			badge.show(waiting ? String(Math.min(waiting, 99)) : "");
 		}, () => {}, context),
 		follow<SettingsState>((observer) => harness.observeDoc(SettingsDoc, observer, context), (settings) => {
-			const before = preferences.nativeInput;
+			const before = preferences;
 			preferences = settings.preferences;
-			const { nativeInput } = preferences;
-			if (nativeInput !== before) void browser((browser) => browser.releaseNative({ forget: nativeInput }, context)).catch(reportOpen);
+			const { nativeInput, pageCode } = preferences;
+			if (pageCode !== before.pageCode) installBrowser();
+			if (nativeInput !== before.nativeInput) void browser((browser) => browser.releaseNative({ forget: nativeInput }, context)).catch(reportOpen);
 		}, reportEnd, context),
 		follow<ChatsState>((observer) => harness.observeDoc(ChatsDoc, observer, context), ({ chats }, ctx) => activity.setChats(chats, ctx), reportEnd, context),
 	]);

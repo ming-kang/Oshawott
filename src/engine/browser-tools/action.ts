@@ -33,9 +33,11 @@ interface PageAction {
 	readonly to?: Spot;
 	/** What it does there, for the question to the user. */
 	readonly does?: string;
+	/** The code it runs, which the user is shown and asked about every time. */
+	readonly code?: string;
 	/** How long the page may be busy with it, beyond what any action takes. */
 	readonly busyMs?: number;
-	start(page: PageRef, start: { native: boolean; receiptId: string }, context: Context): Promise<Started>;
+	start(page: PageRef, start: { native: boolean; receiptId: string }, context: Context, tabId: number): Promise<Started>;
 }
 
 export function aimed<Aim extends { detail?: string; at?: Point; from?: Point; to?: Point }>(
@@ -61,7 +63,7 @@ interface ActionTool<Args extends { tabId?: number }> {
 
 async function perform(call: BrowserCall, page: PageRef, tabId: number, frames: Frames, action: PageAction, { native, receiptId }: { native: boolean; receiptId: string }): Promise<Performance> {
 	const { context } = call;
-	const begin = (native: boolean) => call.answer(tabId, STALL_MS + (action.busyMs ?? 0), native, (context) => action.start(page, { native, receiptId }, context));
+	const begin = (native: boolean) => call.answer(tabId, STALL_MS + (action.busyMs ?? 0), native, (context) => action.start(page, { native, receiptId }, context, tabId));
 	let answer = await begin(native);
 	let offset: Point | undefined;
 	if ("value" in answer && "drive" in answer.value) {
@@ -101,10 +103,11 @@ export function actionTool<Args extends { tabId?: number }>(options: BrowserTool
 			const element = on && await call.read(at, (page, context) => page.describe(on, context));
 			if (!safe) {
 				const target = element ? `${element.name || element.role} (${element.role})` : tab.title;
-				const park = await call.approve(options.confirmActions(), {
+				const park = await call.approve(action.code !== undefined || options.confirmActions(), {
 					tool: name, target: action.does === undefined ? target : `${target}: ${action.does}`,
 					// Allowing a site does not cover what others put on its pages.
 					url: frames.length > 1 ? frames[0].url : tab.url, note,
+					...(action.code === undefined ? {} : { code: action.code, once: true }),
 				});
 				if (park) return park;
 			}
@@ -121,7 +124,7 @@ export function actionTool<Args extends { tabId?: number }>(options: BrowserTool
 				perform(call, page, tabId, frames, action, { native: native && reason === undefined, receiptId }));
 			const receipt = await receiptOf(call, located, { frames, receiptId, ref: on && "ref" in on ? on.ref : undefined, tabs, cursor, dialog, stalled });
 			const result: ActionResult = { ok: true, ...performed, ...(receipt ? { page: receipt.page } : {}) };
-			const unavailable = reason && UNAVAILABLE_NOTES[reason];
+			const unavailable = reason && action.code === undefined ? UNAVAILABLE_NOTES[reason] : undefined;
 			const lines = [performed.detail, ...(receipt?.lines ?? []), unavailable].filter(Boolean).join("\n");
 			return {
 				output: reply(note, lines || JSON.stringify(result)),

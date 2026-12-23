@@ -30,7 +30,7 @@ flowchart LR
     Engine -- "oshawott:broker<br/>Browser" --> Broker
     Engine -- "oshawott:tab<br/>Page" --> Page
     Broker -. "注入 page.js" .-> Tab
-    Broker -. "chrome.debugger（仅 Chromium）<br/>输入 · 对话框 · 网络 · 截图" .-> Tab
+    Broker -. "chrome.debugger（仅 Chromium）<br/>输入 · 对话框 · 网络 · 截图 · 页面代码" .-> Tab
     Engine --- DB
 ```
 

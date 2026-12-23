@@ -4,6 +4,7 @@ import { type Context, createHost, defineFacet, type Host } from "../lib/chord.t
 import { ext } from "../platform/webext.ts";
 import { Debuggers } from "./cdp.ts";
 import { dialogBlocks } from "./dialogs.ts";
+import { evaluateInPage } from "./evaluate.ts";
 import { framesOf } from "./frames.ts";
 import { injectPage } from "./inject.ts";
 import { refPrefixes } from "./ref-prefixes.ts";
@@ -90,6 +91,7 @@ const browserFacet = defineFacet<Principal>((self) => {
 				const cursor = debuggers.attached(tabId) ? debuggers.cursor(tabId) : requests.watch(tabId);
 				return { cursor, reason };
 			},
+			evaluate: ({ tabId, code }) => evaluateInPage(debuggers, tabId, code),
 			input: ({ tabId, steps }) => debuggers.input(tabId, steps),
 			dialog: ({ tabId, waitMs }, context) => debuggers.dialog(tabId, waitMs, context.abortSignal),
 			answerDialog: async ({ tabId, accept, text }) => {

@@ -48,7 +48,7 @@ test("documents of the first releases migrate on first open, losing no state", a
 		]);
 		assert.deepEqual(await engine.harness.snapshot(SettingsDoc, context), {
 			defaultModel: null, defaultThinkingLevel: "off", busyMode: "steer", instructions: null,
-			preferences: { autoTitle: true, autoCompaction: true, autoRetry: false, confirmActions: false, nativeInput: true },
+			preferences: { autoTitle: true, autoCompaction: true, autoRetry: false, confirmActions: false, nativeInput: true, pageCode: false },
 		});
 		assert.deepEqual(await engine.harness.snapshot(TargetDoc, first as never, context), { tabId: 3, opened: [{ tabId: 3, session: "s" }] });
 	} finally {
@@ -93,7 +93,7 @@ test("version groups, settings and pending file deletions of 0.3 migrate once", 
 			] },
 		]);
 		assert.deepEqual(await engine.harness.snapshot(SettingsDoc, context), {
-			defaultModel: null, defaultThinkingLevel: "high", busyMode: "followUp", instructions: "Mine", preferences: { ...preferences, nativeInput: true },
+			defaultModel: null, defaultThinkingLevel: "high", busyMode: "followUp", instructions: "Mine", preferences: { ...preferences, nativeInput: true, pageCode: false },
 		});
 		assert.deepEqual((await engine.harness.snapshot(FileDeletesDoc, context))?.pending, []);
 		for (const id of [root, deleted]) assert.deepEqual(getOrThrow(await new ChatFiles(files, id).workspaceFiles(context)), []);

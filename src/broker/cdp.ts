@@ -4,6 +4,7 @@ import { KeyedSerial } from "../lib/serial.ts";
 import { clip } from "../lib/text.ts";
 import { sleep, within } from "../lib/time.ts";
 import { type Debuggee, ext } from "../platform/webext.ts";
+import type { Evaluated } from "./evaluate.ts";
 import { RequestLog } from "./requests.ts";
 
 type DebuggerApi = NonNullable<typeof ext.debugger>;
@@ -136,6 +137,17 @@ export class Debuggers {
 			}
 			return {};
 		});
+	}
+
+	/** Code that never yields is ended after `ms`. */
+	async evaluate(tabId: number, expression: string, ms: number): Promise<Evaluated> {
+		this.#require(tabId);
+		this.#touch();
+		const params = { expression, awaitPromise: true, returnByValue: true, userGesture: true, timeout: ms };
+		const { result, exceptionDetails } = await this.#send(tabId, "Runtime.evaluate", params, ms) as
+			{ result: { value?: Evaluated }; exceptionDetails?: { text: string; exception?: { description?: string } } };
+		if (!exceptionDetails) return result.value ?? {};
+		return { error: (exceptionDetails.exception?.description ?? exceptionDetails.text).split("\n")[0]! };
 	}
 
 	async dialog(tabId: number, waitMs = 0, signal?: AbortSignal): Promise<Dialog | null> {

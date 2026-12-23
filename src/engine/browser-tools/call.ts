@@ -118,9 +118,9 @@ export class BrowserCall {
 	}
 
 	/** `once`: allowing the whole site does not cover it. */
-	approve(ask: boolean, { tool, target, url, once = false, note }: { tool: string; target: string; url: string; once?: boolean; note?: string | undefined }): Promise<ToolPark | undefined> {
+	approve(ask: boolean, { tool, target, url, code, once = false, note }: { tool: string; target: string; url: string; code?: string; once?: boolean; note?: string | undefined }): Promise<ToolPark | undefined> {
 		const origin = once ? undefined : httpOrigin(url);
-		return approval(this.api, ask, { tool, target, site: siteOf(url), ...(origin ? { origin } : {}) }, this.context, note);
+		return approval(this.api, ask, { tool, target, site: siteOf(url), ...(origin ? { origin } : {}), ...(code === undefined ? {} : { code }) }, this.context, note);
 	}
 
 	/** What a page call gives within `ms`; it is dropped once that passed, or, with `watchDialog`, once a dialog froze the page. */

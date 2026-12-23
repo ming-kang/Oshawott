@@ -133,6 +133,7 @@ export const SettingsSheet = defineComponent({
 						<section class="settings-group" aria-label={t("settings.safety")}>
 							{preference("confirmActions")}
 							{ext.debugger && preference("nativeInput")}
+							{preference("pageCode")}
 						</section>
 						<section class="settings-group" aria-label={t("settings.conversation")}>
 							{preference("autoTitle")}

@@ -219,6 +219,21 @@
 	line-clamp: 3;
 }
 
+.approval-code {
+	flex: none;
+	max-height: 128px;
+	margin: 0;
+	padding: var(--space-2);
+	overflow-y: auto;
+	border: var(--border-width) solid var(--line);
+	border-radius: var(--radius-s);
+	background: var(--surface);
+	font: var(--font-mono);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	scrollbar-width: thin;
+}
+
 .approval-actions [data-decision="allowSite"] {
 	margin-right: auto;
 }

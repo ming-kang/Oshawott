@@ -1,10 +1,12 @@
 import { defineExtension, type Extension, GenerationTask, hook, type PromptSection, section } from "@earendil-works/pi-durable";
+import type { Preferences } from "../../contracts/settings.ts";
 import { trimPageReads } from "../context-trim.ts";
 import { TargetDoc } from "../docs.ts";
 import { withBrowser } from "../remotes.ts";
 import { pageActions } from "./actions.ts";
 import type { BrowserToolsOptions } from "./call.ts";
 import { dialogTool } from "./dialog.ts";
+import { evaluateTool } from "./evaluate.ts";
 import { stopAfterFailure } from "./order.ts";
 import { pageReads } from "./reads.ts";
 import { screenshotTool } from "./screenshot.ts";
@@ -43,8 +45,11 @@ const environment = ({ host }: BrowserToolsOptions): PromptSection["render"] => 
 	return lines.join("\n");
 };
 
-export function browserExtension(options: BrowserToolsOptions): Extension {
-	const tools = [...pageReads(options), ...pageActions(options), waitTool(options), screenshotTool(options), dialogTool(options), ...tabTools(options)];
+export function browserExtension(options: BrowserToolsOptions, { pageCode }: Pick<Preferences, "pageCode">): Extension {
+	const tools = [
+		...pageReads(options), ...pageActions(options), waitTool(options), screenshotTool(options), dialogTool(options), ...tabTools(options),
+		...(pageCode ? [evaluateTool(options)] : []),
+	];
 	return defineExtension({
 		name: "oshawott.browser",
 		sections: [section("browser", () => GUIDE, { tag: false }), section("environment", environment(options), { tag: true })],

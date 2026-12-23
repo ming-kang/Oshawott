@@ -134,6 +134,8 @@ export const Browser = remote("oshawott.browser", {
 		 * absent where the browser cannot watch them.
 		 */
 		watch: method(obj({ tabId: int(), native: opt(bool()) }), obj({ cursor: opt(int()), reason: opt(NativeUnavailable) })),
+		/** Runs the body of an async function in the page's own world. `value` is what it returned, as JSON. */
+		evaluate: method(obj({ tabId: int(), code: str() }), obj({ value: opt(str()), error: opt(str()) })),
 		/** Stops early, reporting it, when a dialog opens. */
 		input: method(obj({ tabId: int(), steps: arr(InputStep, { min: 1, max: 64 }) }), obj({ dialog: opt(DialogSchema) })),
 		dialog: method(obj({ tabId: int(), waitMs: opt(int({ min: 0, max: 120_000 })) }), union([DialogSchema, nul()])),

@@ -80,6 +80,15 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 			await pageActions((method, args) => call(saving.id!, method, args)).click(save);
 			const { requests } = await background.oshawott.browser("settle", { tabId: saving.id!, cursor });
 			step("webRequest reports the request an action started", requests?.length === 1 && requests[0].status === 500, JSON.stringify(requests));
+			const evaluate = (code: string) => background.oshawott.browser("evaluate", { tabId: saving.id!, code });
+			const ran = [await evaluate("return [typeof log, await document.querySelector('#save')]"), await evaluate("log.nothing.here"), await evaluate("location.href = '/inspect-csp'")];
+			await until(async () => {
+				const now = await ext.tabs.get(saving.id!);
+				return now.url?.endsWith("/inspect-csp") && now.status === "complete";
+			});
+			ran.push(await evaluate("return 1"));
+			step("page code runs in the page's own world and tells what it returned or threw, or that the page's policy forbids it",
+				/^\["function","<button id=/.test(ran[0].value) && /^TypeError: /.test(ran[1].error) && !ran[2].error && /security policy/.test(ran[3].error), JSON.stringify(ran));
 		} finally {
 			await ext.tabs.remove(saving.id!);
 		}

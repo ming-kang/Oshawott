@@ -9,6 +9,8 @@ type ApprovalItem = ApprovalView & { taskId: number };
 
 export const DECLINED = "The user declined this action. Do not retry it or reach the same result another way; ask what they want instead.";
 
+const MOVED = "Nothing was done: the tab went to another site while the user was being asked. Look at the page as it is now before you go on.";
+
 const Answer = defineSignal({ name: "oshawott.approval", version: 1, schema: obj({ allow: bool() }) });
 const ANSWER = "answer";
 
@@ -28,11 +30,13 @@ const hasQueuedUserMessage = async (tx: Tx, conversationId: ConversationId) =>
 /** Once the signal arrives, Durable runs `execute()` again from the top to here. */
 export async function approval(api: ToolExecutionApi, ask: boolean, { origin, ...request }: ApprovalRequest, context: Context, note?: string): Promise<ToolPark | undefined> {
 	if (!ask && api.wake === undefined) return undefined;
+	const place = origin ?? request.site;
 	const answer = await api.readSignal(Answer, ANSWER, context);
 	if (answer?.kind === "value") {
-		const parked = api.checkpoint as { origin?: string } | undefined;
-		if (answer.value.allow && (!parked?.origin || parked.origin === origin)) return undefined;
-		throw new Error(DECLINED);
+		if (!answer.value.allow) throw new Error(DECLINED);
+		const asked = (api.checkpoint as { place?: string } | undefined)?.place;
+		if (asked !== undefined && asked !== place) throw new Error(MOVED);
+		return undefined;
 	}
 	const id = String(api.taskId);
 	const allowed = await api.commit(async (tx) => {
@@ -44,7 +48,7 @@ export async function approval(api: ToolExecutionApi, ask: boolean, { origin, ..
 		return false;
 	}, context);
 	if (allowed) return undefined;
-	return { kind: "sleep", signals: [Answer.key(ANSWER)], checkpoint: { ...(note ? { note } : {}), ...(origin ? { origin } : {}) } };
+	return { kind: "sleep", signals: [Answer.key(ANSWER)], checkpoint: { ...(note ? { note } : {}), place } };
 }
 
 export async function withdrawApproval(_args: unknown, api: ToolExecutionApi, context: Context): Promise<void> {

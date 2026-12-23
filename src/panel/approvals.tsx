@@ -27,6 +27,7 @@ const ApprovalItem = defineComponent({
 					<div class="approval-head"><span class="tool-icon"><Icon name={look.icon} size={14} /></span>
 						<strong>{t("approval.ask", look.label)}</strong><span class="approval-site">{props.item.origin ?? props.item.site}</span></div>
 					<div class="approval-target" title={props.item.target}>{props.item.target}</div>
+					{props.item.code !== undefined && <pre class="approval-code" tabindex={0} aria-label={t("approval.code")}>{props.item.code}</pre>}
 					<div class="approval-actions">
 						{props.item.origin && <button class="btn small" type="button" data-decision="allowSite"
 							disabled={pending.value} onClick={() => decide("allowSite")}>{t("approval.site")}</button>}

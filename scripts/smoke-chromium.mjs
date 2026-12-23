@@ -355,6 +355,11 @@ try {
 	const arrived = await until("the navigation after leaving", async () => nativeTab.url().endsWith("/extract") || undefined, 5_000).catch(() => false);
 	step("a leave-page question ends tab_navigate's wait, and answering it lets the navigation go on", left.includes("page_dialog") && waited < 5_000 && arrived, `${left} after ${waited} ms`);
 
+	await nativeTab.goto(`${site.url}inspect-csp`);
+	await call("watch", { native: true });
+	const evaluated = await call("evaluate", { code: "return [document.title, document.querySelectorAll('#inside')] // done" });
+	step("page code runs through the debugger where the page's policy forbids it", evaluated.value === '["Inspect fixture",["<button id=\\"inside\\">Inside</button>"]]', JSON.stringify(evaluated));
+
 	await nativeTab.goto(`${site.url}scroll`);
 	await nativeTab.bringToFront();
 	const pane = (await page("inspect", { selector: "#pane" })).elements[0].ref;
