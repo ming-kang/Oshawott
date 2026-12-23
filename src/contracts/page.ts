@@ -21,49 +21,30 @@ export const PageElement = obj({
 });
 export type PageElement = Static<typeof PageElement>;
 
-const Table = obj({
-	ref: str(),
-	caption: opt(str()),
-	headers: arr(str()),
-	rows: arr(arr(str())),
-	truncated: bool(),
-});
-
-const List = obj({
-	ref: str(),
-	kind: oneOf("ul", "ol", "dl"),
-	items: arr(str()),
-	truncated: bool(),
-});
-
-const Structure = obj({ tables: arr(Table), lists: arr(List), truncated: bool() });
-export type Structure = Static<typeof Structure>;
-
-const Frame = obj({ url: str(), x: num(), y: num(), width: num(), height: num() });
-export type Frame = Static<typeof Frame>;
-
-export const snapshotArgs = {
-	maxChars: opt(int({ min: 200, max: 200_000 })),
-	ref: opt(str()),
-	selector: opt(str()),
-	structure: opt(bool()),
-	textOffset: opt(int({ min: 0 })),
-};
-const SnapshotArgs = obj(snapshotArgs);
-export type SnapshotArgs = Static<typeof SnapshotArgs>;
-
-export const Snapshot = obj({
+const shown = {
 	url: str(),
 	title: str(),
-	text: str(),
+	viewport: obj({ height: int(), scrollY: int(), scrollHeight: int() }),
+	elements: arr(PageElement),
 	truncated: bool(),
+};
+
+const OutlineArgs = obj({ ref: opt(str()), selector: opt(str()), links: opt(bool()) });
+export type OutlineArgs = Static<typeof OutlineArgs>;
+
+/** What the page shows, line by line in reading order; `elements` are those the lines name, in the same order. */
+const Outline = obj({ ...shown, lines: arr(str()) });
+export type Outline = Static<typeof Outline>;
+
+/** The part of an outline a reader asked for: `truncated` when more follows. */
+export const Snapshot = obj({
+	...shown,
+	text: str(),
 	textOffset: int(),
 	totalChars: int(),
-	elements: arr(PageElement),
 	elementsTruncated: bool(),
-	structure: opt(Structure),
-	frames: opt(arr(Frame)),
-	viewport: opt(obj({ height: int(), scrollY: int(), scrollHeight: int() })),
+	/** Lines that `find` matched. */
+	matched: opt(int()),
 });
 export type Snapshot = Static<typeof Snapshot>;
 
@@ -143,9 +124,9 @@ const outcome = <const A extends Properties>(aim: A) => union([obj({ done: Perfo
 export const pageChanges = {
 	url: str(),
 	title: str(),
-	opened: arr(str()),
-	appeared: opt(arr(PageElement)),
-	appearedMore: opt(bool()),
+	/** Lines of the page's outline that were not there before, and how many more there are. */
+	appeared: opt(arr(str())),
+	appearedMore: opt(int()),
 	target: opt(PageElement),
 	targetGone: opt(bool()),
 	errors: opt(arr(str())),
@@ -158,11 +139,11 @@ const Upload = obj({ name: str(), type: str(), data: bytes({ max: MAX_FILE_BYTES
 export type Upload = Static<typeof Upload>;
 
 export const Page = remote("oshawott.page", {
-	version: 11,
+	version: 12,
 	params: { tabId: int() },
 	hostAddress: ({ tabId }) => TabHost({ tabId }),
 	methods: {
-		snapshot: method(SnapshotArgs, Snapshot),
+		outline: method(OutlineArgs, Outline),
 		inspect: method(InspectArgs, Inspection),
 		extract: method(ExtractArgs, Extraction),
 		describe: method(Spot, obj({ role: str(), name: str() })),
@@ -171,13 +152,13 @@ export const Page = remote("oshawott.page", {
 		wait: method(obj({ expected: Expected, gone: bool(), timeoutMs: int({ min: 0, max: MAX_WAIT_MS }) }), obj({ ok: bool(), detail: str() })),
 
 		click: method(obj({ at: Spot, button: MouseButton, count: ClickCount, modifiers: Modifiers, ...start }), outcome({ detail: str(), at: Point })),
-		hover: method(obj({ ref: str(), ...start }), outcome({ detail: str(), at: Point })),
+		hover: method(obj({ at: Spot, ...start }), outcome({ detail: str(), at: Point })),
 		/** Without `ref`, into the field that has the keyboard focus. `selectAll`: the page could not select what the text replaces. */
 		type: method(obj({ ref: opt(str()), text: str(), submit: bool(), ...start }), outcome({ detail: str(), selectAll: bool() })),
 		press: method(obj({ ref: opt(str()), key: str({ max: 32 }), modifiers: Modifiers, ...start }), outcome({ detail: str() })),
 		drag: method(obj({ from: Spot, to: Spot, ...start }), outcome({ detail: str(), from: Point, to: Point })),
-		/** With neither `ref` nor `pixels`, a screenful down. */
-		scroll: method(obj({ ref: opt(str()), pixels: opt(int()), ...start }), outcome({ at: Point, deltaY: num() })),
+		/** Without `pixels`, brings `at` into view, or scrolls a screenful down. */
+		scroll: method(obj({ at: opt(Spot), pixels: opt(int()), ...start }), outcome({ at: Point, deltaY: num() })),
 		select: method(obj({ ref: str(), option: str(), receiptId: str() }), Performed),
 		upload: method(obj({ ref: str(), files: arr(Upload, { min: 1, max: 10 }), receiptId: str() }), Performed),
 

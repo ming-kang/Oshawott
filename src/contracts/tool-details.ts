@@ -1,11 +1,11 @@
 import type { Dialog, Tab } from "./browser.ts";
-import type { Inspection, Snapshot } from "./page.ts";
+import type { Inspection, PageElement } from "./page.ts";
 
 export const TOOL_PREVIEW_CHARS = 12_000;
-export const SNAPSHOT_PREVIEW_ELEMENTS = 40;
 
 export type ToolDetails =
-	| ({ kind: "page_snapshot"; elementCount: number; firstButtonRef?: string } & Pick<Snapshot, "url" | "title" | "text" | "elements">)
+	/** `elements` only in chats from before the text named them in place. */
+	| { kind: "page_snapshot"; url: string; title: string; text: string; elementCount: number; firstButtonRef?: string; elements?: PageElement[] }
 	| ({ kind: "page_inspect"; previewTruncated?: true } & Inspection)
 	| { kind: "page_wait"; ok: boolean; detail: string }
 	| { kind: "page_extract"; url: string; matched: number; count: number; truncated?: true }

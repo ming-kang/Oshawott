@@ -8,3 +8,5 @@ export function cut(text: string, max: number): [string, boolean] {
 }
 
 export const clip = (text: string, max: number) => text.length <= max ? text : `${cut(text, max - 1)[0]}…`;
+
+export const take = <T>(items: readonly T[], max: number): [T[], boolean] => [items.slice(0, max), items.length > max];

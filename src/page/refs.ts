@@ -1,61 +1,52 @@
-import { withoutHash } from "../lib/urls.ts";
-
 interface Connected {
 	readonly isConnected: boolean;
 }
 
-const REF = /^([a-z0-9]+)\.e(\d+)$/;
-const PAGE_LOAD_CHARS = 6;
+const REF = /^([a-z]+)([1-9]\d*)$/;
 
-function pageLoadId(): string {
-	return [...crypto.getRandomValues(new Uint8Array(PAGE_LOAD_CHARS))].map((byte) => (byte % 36).toString(36)).join("");
-}
-
+/** Short names for the elements of one document, which `prefix` tells apart from every other document's. */
 export class RefTable<T extends object & Connected> {
-	readonly pageLoad: string;
-	#url: string | undefined;
-	#next = 1;
-	#retired = 0;
-	#byRef = new Map<string, WeakRef<T>>();
-	#byTarget = new WeakMap<T, string>();
+	readonly #prefix: string;
+	readonly #targets: WeakRef<T>[] = [];
+	readonly #refs = new WeakMap<T, string>();
+	readonly #shown = new Map<string, string>();
 
-	constructor(pageLoad = pageLoadId()) {
-		this.pageLoad = pageLoad;
+	constructor(prefix: string) {
+		this.#prefix = prefix;
 	}
 
-	observe(url: string) {
-		const current = withoutHash(url);
-		if (this.#url === current) return;
-		this.#url = current;
-		if (this.#retired === 0 && this.#byRef.size === 0) return;
-		this.#retired = this.#next - 1;
-		this.#byRef = new Map();
-		this.#byTarget = new WeakMap();
-	}
-
-	add(target: T, url: string): string {
-		this.observe(url);
-		const known = this.#byTarget.get(target);
-		if (known) return known;
-		const ref = `${this.pageLoad}.e${this.#next++}`;
-		this.#byRef.set(ref, new WeakRef(target));
-		this.#byTarget.set(target, ref);
+	/** The target's ref, for a reader who is told it is `what`. */
+	show(target: T, what: string): string {
+		let ref = this.#refs.get(target);
+		if (ref === undefined) {
+			ref = `${this.#prefix}${this.#targets.push(new WeakRef(target))}`;
+			this.#refs.set(target, ref);
+		}
+		this.#shown.set(ref, what);
 		return ref;
 	}
 
-	peek(ref: string, url: string): T | undefined {
-		this.observe(url);
-		return this.#byRef.get(ref)?.deref();
+	peek(ref: string): T | undefined {
+		const [, prefix, number] = REF.exec(ref) ?? [];
+		return prefix === this.#prefix ? this.#targets[Number(number) - 1]?.deref() : undefined;
 	}
 
-	resolve(ref: string, url: string): T {
-		this.observe(url);
-		const match = REF.exec(ref);
-		if (!match) throw new Error(`"${ref}" is not an element ref: use a ref from a page_snapshot.`);
-		if (match[1] !== this.pageLoad) throw new Error(`${ref} is from an earlier page load: take a new snapshot.`);
-		if (Number(match[2]) <= this.#retired) throw new Error(`The page navigated since ${ref} was issued: take a new snapshot.`);
-		const found = this.#byRef.get(ref)?.deref();
-		if (!found?.isConnected) throw new Error(`${ref} is no longer on the page: take a new snapshot.`);
-		return found;
+	resolve(ref: string): T {
+		const prefix = REF.exec(ref)?.[1];
+		if (prefix === undefined) throw new Error(`"${ref}" is not an element ref: use one from a page_snapshot.`);
+		if (prefix !== this.#prefix) throw new Error(`${ref} is from another page, or from before this one loaded: take a new snapshot.`);
+		const target = this.peek(ref);
+		if (!target?.isConnected) throw new Error(`${ref}${this.#shown.has(ref) ? ` (${this.#shown.get(ref)})` : ""} is no longer on the page: take a new snapshot.`);
+		return target;
+	}
+
+	/** Refuses, once, a target that is not what the reader was told: pages reuse an element for something else. */
+	confirm(ref: string, now: (target: T) => string): T {
+		const target = this.resolve(ref);
+		const before = this.#shown.get(ref);
+		const what = now(target);
+		if (what === before) return target;
+		this.#shown.set(ref, what);
+		throw new Error(`Nothing was done: ${ref} was ${before} and is now ${what}. If that is what you mean, repeat the call; otherwise take a new snapshot.`);
 	}
 }

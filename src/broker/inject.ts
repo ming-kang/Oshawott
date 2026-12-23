@@ -9,25 +9,27 @@ function watchPageErrors(name: string) {
 	addEventListener("unhandledrejection", (event) => send(`Unhandled rejection: ${describe(event.reason)}`));
 }
 
-export async function injectPage(tabId: number) {
+const injectable = (func: (...args: any[]) => unknown) => func as (...args: never[]) => unknown;
+
+/** Brings the page script up in the tab's document, or has the one already there connect again. */
+export async function injectPage(tabId: number, nextPrefix: () => Promise<string>) {
+	const target = { tabId };
 	try {
-		const errors = `oshawott-${crypto.randomUUID()}`;
-		const [first] = await ext.scripting.executeScript({
-			target: { tabId },
-			func: ((id: number, name: string) => {
-				const page = globalThis as { __oshawottTabId?: number; __oshawottErrors?: string };
-				page.__oshawottTabId = id;
-				if (page.__oshawottErrors) return false;
-				page.__oshawottErrors = name;
-				return true;
-			}) as (...args: never[]) => unknown,
-			args: [tabId, errors],
-		});
-		await Promise.all([
-			first?.result === true && ext.scripting.executeScript({ target: { tabId }, world: "MAIN", func: watchPageErrors as (...args: never[]) => unknown, args: [errors] })
-				.catch((error: unknown) => console.debug("[oshawott broker] page errors", tabId, error)),
-			ext.scripting.executeScript({ target: { tabId }, files: ["page.js"] }),
-		]);
+		const [found] = await ext.scripting.executeScript({ target, func: () => "__oshawottPage" in globalThis });
+		if (found?.result !== true) {
+			const errors = `oshawott-${crypto.randomUUID()}`;
+			await Promise.all([
+				ext.scripting.executeScript({
+					target, args: [tabId, errors, await nextPrefix()],
+					func: injectable((tab: number, errors: string, refs: string) => {
+						Object.assign(globalThis, { __oshawottTabId: tab, __oshawottErrors: errors, __oshawottRefs: refs });
+					}),
+				}),
+				ext.scripting.executeScript({ target, world: "MAIN", func: injectable(watchPageErrors), args: [errors] })
+					.catch((error: unknown) => console.debug("[oshawott broker] page errors", tabId, error)),
+			]);
+		}
+		await ext.scripting.executeScript({ target, files: ["page.js"] });
 	} catch (error) {
 		if (missingSiteAccess(error)) throw await accessRequired(tabId, error);
 		throw error;

@@ -1,9 +1,10 @@
+import type { Spot } from "../contracts/page.ts";
 import { LIMITS } from "../contracts/page-limits.ts";
 import { clip, squash } from "../lib/text.ts";
 import { sleep } from "../lib/time.ts";
-import { bringIntoView, centerInView, label, middleOf, pressPoint } from "./aim.ts";
+import { bringIntoView, centerInView, hitAt, middleOf, pressPoint } from "./aim.ts";
 import { flashBox } from "./highlight.ts";
-import { atPoint, element, foreignFrame, own, parentOf, ref as refOf, roleOf, topRect } from "./tree.ts";
+import { atPoint, element, foreignFrame, label, own, parentOf, ref as refOf, roleOf, topRect } from "./tree.ts";
 
 const SCREENFUL = 0.8;
 const REST_STEP_MS = 50;
@@ -76,8 +77,9 @@ export class Wheel {
 	}
 }
 
-export function scroll({ ref, pixels, native }: { ref?: string; pixels?: number; native: boolean }, receipt: { wheel?: Wheel }) {
-	const target = ref === undefined ? undefined : element(ref);
+export function scroll({ at: spot, pixels, native }: { at?: Spot; pixels?: number; native: boolean }, receipt: { wheel?: Wheel }) {
+	const target = spot && "ref" in spot ? element(spot.ref) : undefined;
+	const hit = spot && "x" in spot ? hitAt(spot).element : undefined;
 	if (target && pixels === undefined) {
 		centerInView(target);
 		flashBox(topRect(target));
@@ -86,9 +88,9 @@ export function scroll({ ref, pixels, native }: { ref?: string; pixels?: number;
 	const deltaY = pixels ?? Math.round(innerHeight * SCREENFUL);
 	if (deltaY === 0) return { done: { detail: "Nothing scrolled: `pixels` is 0." } };
 	if (target) bringIntoView(target);
-	const middle = target ? middleOf(target) : { x: innerWidth / 2, y: innerHeight / 2 };
+	const middle = target ? middleOf(target) : spot && "x" in spot ? spot : { x: innerWidth / 2, y: innerHeight / 2 };
 	const at = (target && pressPoint(target)) ?? { x: Math.min(Math.max(middle.x, 1), innerWidth - 1), y: Math.min(Math.max(middle.y, 1), innerHeight - 1) };
-	const start = target ?? atPoint(at.x, at.y)?.element ?? document.documentElement;
+	const start = target ?? hit ?? atPoint(at.x, at.y)?.element ?? document.documentElement;
 	const chain = scrollChain(start);
 	if (native) {
 		receipt.wheel = new Wheel(chain, deltaY, foreignFrame(start));

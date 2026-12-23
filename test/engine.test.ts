@@ -5,7 +5,7 @@ import { Chat } from "../src/contracts/chat.ts";
 import { Page } from "../src/contracts/page.ts";
 import { USER_ENTRY, userInput } from "../src/lib/user-message.ts";
 import { until } from "./support/wait.ts";
-import { type ChatRef, connectPanel, context, createNamedChat, fakeBrowser, fakePage, linkTo, openEngine, portPair, serveBrowser, servePage, useModel } from "./support/world.ts";
+import { type ChatRef, connectPanel, context, createNamedChat, fakeBrowser, fakePage, linkTo, openEngine, pageShowing, portPair, serveBrowser, servePage, useModel } from "./support/world.ts";
 
 test("a panel's prompt runs a page tool on its tab and the answer reaches the panel", async () => {
 	const errors: unknown[] = [];
@@ -21,19 +21,11 @@ test("a panel's prompt runs a page tool on its tab and the answer reaches the pa
 	}), onError);
 
 	const snapshots: number[] = [];
+	const lines = ["# Example Domain", "This domain is for use in examples.", 'link "More information" [b1]'];
 	const page = await servePage(7, fakePage({
-		snapshot: async () => {
+		outline: async () => {
 			snapshots.push(Date.now());
-			return {
-				url: "https://example.com/",
-				title: "Example Domain",
-				text: "This domain is for use in examples.",
-				truncated: false,
-				textOffset: 0,
-				totalChars: 37,
-				elements: [{ ref: "e1", role: "link", name: "More information" }],
-				elementsTruncated: false,
-			};
+			return { ...pageShowing(...lines), title: "Example Domain", elements: [{ ref: "b1", role: "link", name: "More information" }] };
 		},
 	}), onError);
 
@@ -95,19 +87,17 @@ test("a panel's prompt runs a page tool on its tab and the answer reaches the pa
 			kind: "page_snapshot",
 			url: "https://example.com/",
 			title: "Example Domain",
-			text: "This domain is for use in examples.",
+			text: lines.join("\n"),
 			elementCount: 1,
-			elements: [{ ref: "e1", role: "link", name: "More information" }],
 		});
 		assert.equal(snapshotMessage.content[0]?.type, "text");
 		if (snapshotMessage.content[0]?.type === "text") {
 			assert.equal(snapshotMessage.content[0].text, [
 				"Title: Example Domain",
 				"URL: https://example.com/",
-				"Elements (1):",
-				`[e1] link "More information"`,
-				"Text:",
-				"This domain is for use in examples.",
+				"Viewport: 800 px tall, scrolled to 0 of 800 px.",
+				"",
+				...lines,
 			].join("\n"));
 		}
 	}

@@ -1,12 +1,12 @@
 import type { Point, Spot } from "../contracts/page.ts";
-import { bringIntoView, centerInView, hitAt, inViewport, label, middleOf, pressPoint } from "./aim.ts";
+import { bringIntoView, centerInView, hitAt, inViewport, middleOf, pressPoint } from "./aim.ts";
 import { HOVER, point } from "./events.ts";
 import { flashBox } from "./highlight.ts";
-import { element, own, topRect } from "./tree.ts";
+import { actedOn, label, own, topRect } from "./tree.ts";
 
 function ends(from: Spot, to: Spot) {
-	const source = "ref" in from ? element(from.ref) : undefined;
-	const target = "ref" in to ? element(to.ref) : undefined;
+	const source = "ref" in from ? actedOn(from.ref) : undefined;
+	const target = "ref" in to ? actedOn(to.ref) : undefined;
 	if (source) centerInView(source);
 	if (target && !inViewport(middleOf(target))) bringIntoView(target);
 	const at = "ref" in from ? pressPoint(source!) ?? middleOf(source!) : from;

@@ -3,7 +3,7 @@ import { MemoryStorage } from "@earendil-works/pi-durable";
 import { Browser } from "../../src/contracts/browser.ts";
 import { Chat, Chats } from "../../src/contracts/chat.ts";
 import { BrokerHost, type Principal, TabHost } from "../../src/contracts/hosts.ts";
-import { Page } from "../../src/contracts/page.ts";
+import { type Outline, Page } from "../../src/contracts/page.ts";
 import { Providers } from "../../src/contracts/providers.ts";
 import { Settings } from "../../src/contracts/settings.ts";
 import { type Engine, type EngineOptions, startEngine } from "../../src/engine/engine.ts";
@@ -43,12 +43,15 @@ export function fakeBrowser(overrides: Partial<BrowserMembers> = {}): BrowserMem
 
 export const blankPage = { url: "https://example.com/", title: "Example" };
 
+export const pageShowing = (...lines: string[]): Outline =>
+	({ ...blankPage, viewport: { height: 800, scrollY: 0, scrollHeight: 800 }, lines, elements: [], truncated: false });
+
 /** Performs every action with page events. */
 export function fakePage(overrides: Partial<PageMembers> = {}): PageMembers {
 	const performed = async () => ({ detail: "" });
 	const done = async () => ({ done: { detail: "" } });
 	return {
-		snapshot: async () => ({ ...blankPage, text: "", truncated: false, textOffset: 0, totalChars: 0, elements: [], elementsTruncated: false }),
+		outline: async () => pageShowing(),
 		inspect: async () => ({ url: blankPage.url, matched: 0, truncated: false, elements: [] }),
 		extract: async () => ({ url: blankPage.url, matched: 0, truncated: false, items: [] }),
 		describe: async () => ({ role: "button", name: "Buy now" }),
@@ -56,7 +59,7 @@ export function fakePage(overrides: Partial<PageMembers> = {}): PageMembers {
 		wait: async () => ({ ok: true, detail: "" }),
 		click: done, hover: done, type: done, press: done, drag: done, scroll: done, select: performed, upload: performed,
 		field: async () => ({}),
-		changes: async () => ({ ...blankPage, opened: [] }),
+		changes: async () => blankPage,
 		...overrides,
 	};
 }

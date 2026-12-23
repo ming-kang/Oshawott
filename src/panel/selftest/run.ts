@@ -51,8 +51,8 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 		const { page: call } = background.oshawott;
 		const page = (method: string, args: object) => call(target!.id!, method, args);
 		const act = pageActions(page);
-		const snap = await page("snapshot", {});
-		const input = snap.elements.find((e: { role: string }) => e.role.startsWith("input"));
+		const snap = await page("outline", {});
+		const input = snap.elements.find((e: { role: string }) => e.role === "textbox");
 		const button = snap.elements.find((e: { name: string }) => e.name === "Go");
 		step(
 			"page_snapshot via Broker injection",
@@ -61,8 +61,8 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 		);
 		await act.type(input.ref, "otters");
 		await act.click(button.ref);
-		const after = await page("snapshot", {});
-		step("page_type + page_click act on the page", after.text.includes("searched: otters"), after.text.split("\n").at(-1));
+		const after = await page("outline", {});
+		step("page_type + page_click act on the page", after.lines.includes("searched: otters"), after.lines.at(-1));
 		const active = (await ext.tabs.get(target!.id!)).active;
 		const { dataUrl } = await background.oshawott.browser("capture", { tabId: target!.id! });
 		step("page_screenshot pictures the target tab", dataUrl.startsWith("data:image/"), `${active ? "active" : "background"} tab; ${dataUrl.length} chars`);
@@ -74,7 +74,7 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 				const now = await ext.tabs.get(saving.id!);
 				return now.url === native && now.status === "complete";
 			});
-			const save = (await call(saving.id!, "snapshot", {})).elements.find((e: { name: string }) => e.name === "Save").ref;
+			const save = (await call(saving.id!, "outline", {})).elements.find((e: { name: string }) => e.name === "Save").ref;
 			const { cursor } = await background.oshawott.browser("watch", { tabId: saving.id! });
 			await pageActions((method, args) => call(saving.id!, method, args)).click(save);
 			const { requests } = await background.oshawott.browser("settle", { tabId: saving.id!, cursor });

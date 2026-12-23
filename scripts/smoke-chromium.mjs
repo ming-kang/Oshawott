@@ -43,8 +43,8 @@ try {
 	const chip = await until("the tab chip", () => panel.$eval("#tab-chip .name", (n) => n.textContent || undefined));
 	const tabId = await panel.evaluate(async (url) => (await chrome.tabs.query({ url: `${url}*` }))[0]?.id, site.url);
 	const callPage = (target, id, method, args) => evaluateIn(target, `oshawott.page(${id}, ${JSON.stringify(method)}, ${JSON.stringify(args)})`);
-	const snap = await callPage(offscreen, tabId, "snapshot", {});
-	const input = snap.elements.find((e) => e.role.startsWith("input"));
+	const snap = await callPage(offscreen, tabId, "outline", {});
+	const input = snap.elements.find((e) => e.role === "textbox");
 	const button = snap.elements.find((e) => e.name === "Go");
 	step("page_snapshot via Broker injection", snap.title === "Oshawott test page" && input && button, `${snap.elements.length} elements; panel targets “${chip}”`);
 	const withEvents = { native: false, receiptId: "smoke" };
@@ -291,7 +291,7 @@ try {
 	const call = (method, args = {}) => evaluateIn(engine, `oshawott.browser(${JSON.stringify(method)}, ${JSON.stringify({ tabId: nativeId, ...args })})`);
 	const page = (method, args) => callPage(engine, nativeId, method, args);
 	const log = () => nativeTab.$eval("#log", (p) => p.textContent);
-	const refs = Object.fromEntries((await page("snapshot", {})).elements.map((e) => [e.name, e.ref]));
+	const refs = Object.fromEntries((await page("outline", {})).elements.map((e) => [e.name, e.ref]));
 	const primary = { button: "left", clickCount: 1 };
 	const press = (at) => [{ kind: "move", ...at }, { kind: "down", ...at, ...primary }, { kind: "up", ...at, ...primary }];
 	const aim = async (method, args) => (await page(method, { native: true, receiptId: "native", ...args })).aim;
@@ -305,13 +305,13 @@ try {
 	step("native click and typing reach the page as trusted input", attached.reason === undefined && typed !== undefined && readBack.value === "otters"
 		&& await log() === "click:true input:true enter:true:otters ", await log());
 
-	const { frames } = await page("snapshot", {});
-	const framed = frames?.find((each) => each.url.includes("/native-frame"));
-	await call("input", { steps: press({ x: framed.x + 20, y: framed.y + framed.height / 2 }) });
+	const framed = (await page("outline", {})).lines.find((line) => line.includes("/native-frame"));
+	const [x, y, , height] = framed.match(/ at \[(\d+), (\d+)\], (\d+)×(\d+)$/).slice(1).map(Number);
+	await call("input", { steps: press({ x: x + 20, y: y + height / 2 }) });
 	const focusInFrame = await aim("type", { text: "4242", submit: false });
 	await call("input", { steps: [{ kind: "key", key: "a", command: "selectAll" }, { kind: "text", text: "4242" }] });
 	const card = await nativeTab.frames().find((each) => each.url().includes("/native-frame")).$eval("#card", (input) => input.value);
-	step("a frame from another site: the snapshot lists it, a native click focuses it, typing without a ref replaces its field", framed.url.startsWith("http://localhost") && focusInFrame.selectAll === true && card === "4242", `${JSON.stringify(framed)}; field “${card}”`);
+	step("a frame from another site: the snapshot lists it, a native click focuses it, typing without a ref replaces its field", framed.startsWith("frame http://localhost") && focusInFrame.selectAll === true && card === "4242", `${framed}; field “${card}”`);
 
 	const confirmed = await click("Ask");
 	const blocked = await call("siteAccess").then(() => "allowed", (error) => error.message.split("\n")[0]);
@@ -343,7 +343,7 @@ try {
 	await nativeTab.goto(`${site.url}scroll`);
 	await nativeTab.bringToFront();
 	const pane = (await page("inspect", { selector: "#pane" })).elements[0].ref;
-	const wheel = await aim("scroll", { ref: pane, pixels: 150, receiptId: "wheel" });
+	const wheel = await aim("scroll", { at: { ref: pane }, pixels: 150, receiptId: "wheel" });
 	await call("input", { steps: [{ kind: "move", ...wheel.at }, { kind: "wheel", ...wheel.at, deltaY: wheel.deltaY }] });
 	const { scrolled } = await page("changes", { receiptId: "wheel" });
 	const pageY = await nativeTab.evaluate(() => scrollY);
@@ -353,11 +353,11 @@ try {
 
 	const hidden = await evaluateIn(engine, `oshawott.browser("openTab", ${JSON.stringify({ url: `${site.url}drawn`, active: false, native: true })})`);
 	const drawn = await until("the background page drawn", async () => {
-		const { text } = await callPage(engine, hidden.tabId, "snapshot", {});
-		return text.includes("Drawn in a frame") && text;
+		const { lines } = await callPage(engine, hidden.tabId, "outline", {});
+		return lines.includes("Drawn in a frame") && lines.join(" ");
 	}, 3_000).catch(() => "nothing");
 	const hiddenShot = await evaluateIn(engine, `oshawott.browser("capture", { tabId: ${hidden.tabId}, native: true })`);
-	step("a tab opened in the background draws its page and gives a screenshot", hidden.active === false && drawn !== "nothing" && hiddenShot.dataUrl.length > 1_000, `${drawn.trim()}; ${hiddenShot.dataUrl.length} chars`);
+	step("a tab opened in the background draws its page and gives a screenshot", hidden.active === false && drawn !== "nothing" && hiddenShot.dataUrl.length > 1_000, `${drawn}; ${hiddenShot.dataUrl.length} chars`);
 	await evaluateIn(engine, `oshawott.browser("closeTab", { tabId: ${hidden.tabId} })`);
 
 	const shot = await call("capture", { native: true });
@@ -367,7 +367,7 @@ try {
 	step("CDP screenshots, then the debugger detaches on release", shot.dataUrl.startsWith("data:image/") && released, `${shot.dataUrl.length} chars`);
 
 	await nativeTab.goto(`${site.url}native`);
-	const plain = Object.fromEntries((await page("snapshot", {})).elements.map((e) => [e.name, e.ref]));
+	const plain = Object.fromEntries((await page("outline", {})).elements.map((e) => [e.name, e.ref]));
 	const { cursor: watched } = await call("watch");
 	await page("click", { at: { ref: plain.Save }, ...plainClick, ...withEvents });
 	const watchedRequests = (await call("settle", { cursor: watched })).requests;

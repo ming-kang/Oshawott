@@ -11,7 +11,7 @@ const result = (id: string, toolName: string, content: ToolResultMessage["conten
 const read = (id: string, args: Record<string, unknown>, text: string): Message[] => [
 	fauxAssistantMessage(fauxToolCall("page_snapshot", args as never, { id })),
 	result(id, "page_snapshot", [{ type: "text", text }], false,
-		{ kind: "page_snapshot", title: "Example", url: "https://a/", text: "", elements: [], elementCount: 0 }),
+		{ kind: "page_snapshot", title: "Example", url: "https://a/", text: "", elementCount: 0 }),
 ];
 
 const shot = (id: string): Message[] => [
@@ -26,11 +26,11 @@ const textOf = (message: Message) =>
 	(message as ToolResultMessage).content.map((part) => (part.type === "text" ? part.text : "<image>")).join("\n");
 
 test("a superseded page read shrinks to a stub; the latest and a different scope stay intact", () => {
-	const first = "The target changed sites.\nTitle: Example\nURL: https://a/\nElements (1):\n[e1] button \"Go\"\n\nfirst body\nURL: https://quoted-page-text/";
+	const first = "The target changed sites.\nTitle: Example\nURL: https://a/\n\nbutton \"Go\" [b1]\nfirst body\nURL: https://quoted-page-text/";
 	const messages: Message[] = [
 		...read("c1", {}, first),
-		...read("c2", { textOffset: 500 }, "Title: Example\nURL: https://a/\nElements (0):\n\ncontinued"),
-		...read("c3", {}, "Title: Example\nURL: https://a/\nElements (1):\n[e1] button \"Go\"\n\nnewer body"),
+		...read("c2", { textOffset: 500 }, "Title: Example\nURL: https://a/\n\ncontinued"),
+		...read("c3", {}, "Title: Example\nURL: https://a/\n\nbutton \"Go\" [b1]\nnewer body"),
 		result("bad", "page_snapshot", [{ type: "text", text: "Title: Example\nURL: https://a/\nblew up" }], true),
 	];
 	const trimmed = trimPageReads(messages);
@@ -50,7 +50,7 @@ test("a superseded page read shrinks to a stub; the latest and a different scope
 test("an inspect is superseded only by the same scope at the same address", () => {
 	const inspect = (id: string, url: string): Message[] => [
 		fauxAssistantMessage(fauxToolCall("page_inspect", { selector: ".article" }, { id })),
-		result(id, "page_inspect", [{ type: "text", text: `URL: ${url}\nMatched: 1\n\n[e1] article visible\nURL: https://in-the-html/` }], false,
+		result(id, "page_inspect", [{ type: "text", text: `URL: ${url}\nMatched: 1\n\n[b1] article visible\nURL: https://in-the-html/` }], false,
 			{ kind: "page_inspect", url, matched: 1, truncated: false, elements: [] }),
 	];
 	const messages = [...inspect("one", "https://a/"), ...inspect("different", "https://b/"), ...inspect("latest", "https://a/")];

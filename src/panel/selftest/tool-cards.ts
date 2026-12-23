@@ -20,8 +20,8 @@ export async function testToolCards() {
 	const malformedHttpIgnored = metaOf(fetched) === "args.example/items.json";
 
 	const snapshot = new ToolCard("page_snapshot", {});
-	const snapshotText = "Title: Output title\nURL: https://example.com/\nElements (0):\nText:\n";
-	snapshot.setResult(snapshotText, false, { kind: "page_snapshot", url: "https://example.com/", title: "UI title", text: "", elements: [], elementCount: 3 });
+	const snapshotText = "Title: Output title\nURL: https://example.com/\n\n";
+	snapshot.setResult(snapshotText, false, { kind: "page_snapshot", url: "https://example.com/", title: "UI title", text: "", elementCount: 3 });
 	const snapshotMeta = metaOf(snapshot);
 	snapshot.setResult(snapshotText, false);
 	const untypedSnapshotIgnored = metaOf(snapshot) === "";

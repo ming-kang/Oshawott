@@ -1,11 +1,9 @@
 import type { Point } from "../contracts/page.ts";
-import { atPoint, inputType, isSelect, nameOf, parentOf, roleOf, topRect } from "./tree.ts";
+import { atPoint, inputType, isSelect, parentOf, topRect } from "./tree.ts";
 
 /** Inputs a trusted press opens a browser-drawn picker for, which nothing here could close again. */
 const PICKERS = new Set(["date", "datetime-local", "month", "week", "time", "color", "file"]);
 const PRESS_SHARES = [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.5, 0.75], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]] as const;
-
-export const label = (target: Element) => `${roleOf(target)} "${nameOf(target)}"`;
 
 export const centerInView = (target: Element) => target.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
 export const bringIntoView = (target: Element) => target.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });

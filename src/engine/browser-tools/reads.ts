@@ -1,11 +1,12 @@
 import { defineTool } from "@earendil-works/pi-durable";
-import { type ExtractArgs, extractArgs, Extraction, type InspectArgs, inspectArgs, type InspectedElement, Inspection, Snapshot, type SnapshotArgs, snapshotArgs } from "../../contracts/page.ts";
+import { type ExtractArgs, extractArgs, Extraction, type InspectArgs, inspectArgs, type InspectedElement, Inspection, type OutlineArgs, Snapshot } from "../../contracts/page.ts";
 import { LIMITS } from "../../contracts/page-limits.ts";
-import { SNAPSHOT_PREVIEW_ELEMENTS, TOOL_PREVIEW_CHARS, type ToolDetails } from "../../contracts/tool-details.ts";
-import { type Context, int, obj, opt, type Schema } from "../../lib/chord.ts";
+import { TOOL_PREVIEW_CHARS, type ToolDetails } from "../../contracts/tool-details.ts";
+import { bool, type Context, int, obj, opt, type Schema, str } from "../../lib/chord.ts";
 import { clip } from "../../lib/text.ts";
 import { BrowserCall, type BrowserToolsOptions, type PageRef, reply, requirePage } from "./call.ts";
 import { renderInspect, renderSnapshot } from "./render.ts";
+import { snapshotOf, type SnapshotWindow } from "./snapshot.ts";
 
 const tabId = opt(int());
 
@@ -41,8 +42,7 @@ function readTool<Args, Result>(options: BrowserToolsOptions, { name, descriptio
 function snapshotDetails({ url, title, text, elements }: Snapshot): ToolDetails {
 	const firstButtonRef = elements.find(({ role }) => role === "button")?.ref;
 	return {
-		kind: "page_snapshot", url, title, text: text.slice(0, TOOL_PREVIEW_CHARS),
-		elements: elements.slice(0, SNAPSHOT_PREVIEW_ELEMENTS), elementCount: elements.length,
+		kind: "page_snapshot", url, title, text: text.slice(0, TOOL_PREVIEW_CHARS), elementCount: elements.length,
 		...(firstButtonRef === undefined ? {} : { firstButtonRef }),
 	};
 }
@@ -75,20 +75,21 @@ function inspectDetails({ elements, ...found }: Inspection): ToolDetails {
 }
 
 export const pageReads = (options: BrowserToolsOptions) => [
-	readTool<SnapshotArgs, Snapshot>(options, {
+	readTool<OutlineArgs & SnapshotWindow, Snapshot>(options, {
 		name: "page_snapshot",
 		description:
-			"Read the page: its URL, title, visible text, and the interactive elements with a `ref` each — " +
-			"reaching into page components and same-origin frames. Refs stay valid for the whole page until it " +
-			"navigates, and a scoped snapshot never invalidates them. `ref` or `selector` (its first match, top " +
-			"document only — selectors never reach into page components or frames, refs do) limits the snapshot to " +
-			"that element's subtree; `structure` adds the visible tables and lists as data; `textOffset` continues a " +
-			"cut page text from that character offset. `offscreen` marks elements outside the viewport: actions scroll to " +
-			"them by themselves. `frames` lists frames from other sites, which no snapshot reads: page_screenshot " +
-			"shows them. A selector that matches nothing is an error.",
-		parameters: obj({ ...snapshotArgs, tabId }),
+			"Read the page as an outline in reading order: its text, headings, lists, table rows (`a | b`) and regions, " +
+			"with what can be acted on in place, as `button \"Add to cart\" [b12]`: `b12` is its ref for the other page " +
+			"tools. It reaches into page components and same-origin frames; `frame` lines stand for frames from other " +
+			"sites, which it does not read. `find` keeps the lines that contain a text, with the ones around them; `links` " +
+			"adds where links lead; `ref` or `selector` (its first match, top document only) reads one part of the page; " +
+			"`textOffset` continues a cut outline. A selector that matches nothing is an error.",
+		parameters: obj({
+			ref: opt(str()), selector: opt(str()), find: opt(str({ min: 1 })), links: opt(bool()),
+			textOffset: opt(int({ min: 0 })), maxChars: opt(int({ min: 200, max: 200_000 })), tabId,
+		}),
 		result: Snapshot,
-		read: (page, args, context) => page.snapshot(args, context),
+		read: async (page, { ref, selector, links, ...window }, context) => snapshotOf(await page.outline({ ref, selector, links }, context), window),
 		render: renderSnapshot,
 		details: snapshotDetails,
 	}),

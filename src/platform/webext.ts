@@ -45,6 +45,11 @@ interface RequestDetails {
 	readonly url: string;
 }
 
+interface StorageArea {
+	get(keys: string): Promise<Record<string, unknown>>;
+	set(items: Record<string, unknown>): Promise<void>;
+}
+
 export interface Debuggee {
 	readonly tabId?: number;
 }
@@ -91,12 +96,10 @@ interface WebExt {
 	readonly tabGroups?: {
 		update(groupId: number, properties: { title?: string; color?: string }): Promise<unknown>;
 	};
-	readonly storage?: {
+	readonly storage: {
+		readonly local: StorageArea;
 		/** In-memory per browser session: survives extension restarts, not browser restarts. */
-		readonly session: {
-			get(keys: string): Promise<Record<string, unknown>>;
-			set(items: Record<string, unknown>): Promise<void>;
-		};
+		readonly session: StorageArea;
 	};
 	readonly scripting: {
 		executeScript(injection: {

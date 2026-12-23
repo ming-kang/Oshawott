@@ -1,9 +1,9 @@
 import type { Modifiers, MouseButton } from "../contracts/browser.ts";
 import type { Point, Spot } from "../contracts/page.ts";
-import { centerInView, hitAt, label, middleOf, nativeWidget, pressPoint } from "./aim.ts";
+import { centerInView, hitAt, middleOf, nativeWidget, pressPoint } from "./aim.ts";
 import { BUTTONS, center, HOVER, point } from "./events.ts";
 import { flashBox, flashPoint } from "./highlight.ts";
-import { element, isDisabled, isHtml, own, tagOf, topRect } from "./tree.ts";
+import { actedOn, isDisabled, isHtml, label, own, tagOf, topRect } from "./tree.ts";
 
 const CONTEXT_MENU_MS = 2_000;
 const VERBS: Record<MouseButton, string> = { left: "Clicked", right: "Right-clicked", middle: "Middle-clicked" };
@@ -57,7 +57,7 @@ function pressPrimary(target: Element, count: number, press: { at: Point | undef
 
 export function click({ at, button, count, modifiers, native }: { at: Spot; button: MouseButton; count: number; modifiers: Modifiers; native: boolean }) {
 	const hit = "ref" in at ? undefined : hitAt(at);
-	const target = "ref" in at ? element(at.ref) : hit!.element;
+	const target = "ref" in at ? actedOn(at.ref) : hit!.element;
 	if (!hit) centerInView(target);
 	if (isDisabled(target)) throw new Error(`${label(target)} is disabled.`);
 	if ("ref" in at) flashBox(topRect(target));
@@ -77,12 +77,14 @@ export function click({ at, button, count, modifiers, native }: { at: Spot; butt
 	return { done: { detail: coveredBy ? `${detail} A ${tagOf(coveredBy)} element covers it: if nothing changed, deal with that one first.` : detail } };
 }
 
-export function hover({ ref, native }: { ref: string; native: boolean }) {
-	const target = element(ref);
-	centerInView(target);
-	flashBox(topRect(target));
+export function hover({ at, native }: { at: Spot; native: boolean }) {
+	const hit = "ref" in at ? undefined : hitAt(at);
+	const target = "ref" in at ? actedOn(at.ref) : hit!.element;
+	if (!hit) centerInView(target);
+	if ("ref" in at) flashBox(topRect(target));
+	else flashPoint(at);
 	const detail = `Hovering ${label(target)}.`;
-	if (native) return { aim: { detail, at: pressPoint(target) ?? middleOf(target) } };
-	point(target, HOVER);
+	if (native) return { aim: { detail, at: "ref" in at ? pressPoint(target) ?? middleOf(target) : at } };
+	point(target, HOVER, { at: hit && { x: hit.localX, y: hit.localY } });
 	return { done: { detail } };
 }

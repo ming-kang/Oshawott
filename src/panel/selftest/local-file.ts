@@ -18,13 +18,13 @@ export async function testLocalFilePage(origin: string, call: PageCall): Promise
 		panel = tabs.find((tab) => tab.url?.startsWith(ext.runtime.getURL("panel.html")))?.id;
 		if (local?.id === undefined || !local.url) throw new Error("No already-open file:// tab");
 		await ext.tabs.update(local.id, { active: true });
-		const snapshot = await call(local.id, "snapshot", {});
+		const outline = await call(local.id, "outline", {});
 		const inspected = await call(local.id, "inspect", { selector: "main", include: ["html"] });
 		step(
 			"an already-open file:// document supports snapshot and inspect",
-			snapshot.url === local.url && snapshot.title === TITLE && snapshot.text.includes(TEXT)
+			outline.url === local.url && outline.title === TITLE && outline.lines.join("\n").includes(TEXT)
 				&& inspected.elements[0]?.html.includes(TEXT),
-			`${snapshot.title}: ${snapshot.text}`,
+			`${outline.title}: ${outline.lines.join(" ")}`,
 		);
 		const chip = await until(() => {
 			const element = document.querySelector<HTMLElement>("#tab-chip");

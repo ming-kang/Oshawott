@@ -3,15 +3,14 @@ import type { Performed, Upload } from "../contracts/page.ts";
 import { LIMITS } from "../contracts/page-limits.ts";
 import { blobPart } from "../lib/bytes.ts";
 import { knownKey } from "../lib/keys.ts";
-import { clip, squash } from "../lib/text.ts";
-import { centerInView, label, nativeWidget } from "./aim.ts";
+import { clip, squash, take } from "../lib/text.ts";
+import { centerInView, nativeWidget } from "./aim.ts";
 import { activate, change, key } from "./events.ts";
 import { flashBox } from "./highlight.ts";
-import { take } from "./shape.ts";
-import { deepMatching, element, focusedElement, foreignFrame, isDisabled, isHtml, isInput, isSelect, isTextArea, own, textOf, topRect } from "./tree.ts";
+import { actedOn, deepMatching, EDITABLE, focusedElement, foreignFrame, isDisabled, isHtml, isInput, isSelect, isTextArea, label, own, peek, textOf, topRect } from "./tree.ts";
 
 const UNTYPABLE = new Set(["checkbox", "radio", "file", "submit", "button", "reset", "image", "range", "color", "hidden"]);
-const FIELDS = "input:not([type=hidden]), textarea, [contenteditable=''], [contenteditable=true]";
+const FIELDS = `input:not([type=hidden]), textarea, ${EDITABLE}`;
 const OPTIONS_SHOWN = 30;
 
 const isPassword = (target: Element) => isInput(target) && target.type === "password";
@@ -77,7 +76,7 @@ export function typeText({ ref, text, submit, native }: { ref?: string; text: st
 		if (!native) throw new Error("The keyboard focus is inside another site's frame: only native input types there (Chromium, with native input on).");
 		return { aim: { detail: "Typed into the focused field of a frame from another site.", selectAll: true } };
 	}
-	const target = ref === undefined ? focusedField(focused) : fieldFor(element(ref));
+	const target = ref === undefined ? focusedField(focused) : fieldFor(actedOn(ref));
 	if (isDisabled(target) || (target as HTMLInputElement).readOnly) throw new Error(`${label(target)} is read-only.`);
 	centerInView(target);
 	target.focus({ preventScroll: true });
@@ -95,12 +94,14 @@ export function typeText({ ref, text, submit, native }: { ref?: string; text: st
 }
 
 export function field({ ref, text }: { ref: string; text: string }): { value?: string; note?: string } {
-	const target = fieldFor(element(ref));
+	const named = peek(ref);
+	if (!named) return {};
+	const target = fieldFor(named);
 	return isPassword(target) ? {} : readback(fieldValue(target), text);
 }
 
 export function press({ ref, key: name, modifiers, native }: { ref?: string; key: string; modifiers: Modifiers; native: boolean }) {
-	const target = ref === undefined ? document.activeElement ?? document.body : element(ref);
+	const target = ref === undefined ? document.activeElement ?? document.body : actedOn(ref);
 	if (ref !== undefined) {
 		if (isHtml(target)) target.focus({ preventScroll: true });
 		flashBox(topRect(target));
@@ -113,7 +114,7 @@ export function press({ ref, key: name, modifiers, native }: { ref?: string; key
 }
 
 export function select({ ref, option }: { ref: string; option: string }): Performed {
-	const target = element(ref);
+	const target = actedOn(ref);
 	if (!isSelect(target)) throw new Error(`${label(target)} is not a <select>: open it with page_click and click the option.`);
 	if (isDisabled(target)) throw new Error(`${label(target)} is disabled.`);
 	const options = [...target.options].filter((each) => !each.disabled);
@@ -151,7 +152,7 @@ function accepts(input: HTMLInputElement, file: Upload): boolean {
 }
 
 export function upload({ ref, files }: { ref: string; files: Upload[] }): Performed {
-	const input = fileInputOf(element(ref));
+	const input = fileInputOf(actedOn(ref));
 	if (isDisabled(input)) throw new Error(`${label(input)} is disabled.`);
 	if (!input.multiple && files.length > 1) throw new Error(`${label(input)} takes a single file: pass just one.`);
 	const win = own(input);

@@ -6,7 +6,7 @@ import { ext } from "../platform/webext.ts";
 import { click, hover } from "./click.ts";
 import { drag } from "./drag.ts";
 import { field, press, select, typeText, upload } from "./fields.ts";
-import { describe, extract, inspect, snapshot, viewport } from "./read.ts";
+import { describe, extract, inspect, outlineOf, viewport } from "./read.ts";
 import { Receipts } from "./receipts.ts";
 import { scroll } from "./scroll.ts";
 import { wait } from "./wait.ts";
@@ -36,7 +36,7 @@ async function start(tabId: number) {
 					self.serve(Page, (_params, principal) => {
 						if (principal.kind !== "engine") throw new Error("Only the Engine uses page tools.");
 						return {
-							snapshot: async (args) => snapshot(args),
+							outline: async (args) => outlineOf(args),
 							inspect: async (args) => inspect(args),
 							extract: async (args) => extract(args),
 							describe: async (spot) => describe(spot),

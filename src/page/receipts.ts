@@ -1,51 +1,58 @@
-import type { PageChanges, PageElement } from "../contracts/page.ts";
+import type { PageChanges } from "../contracts/page.ts";
 import { LIMITS } from "../contracts/page-limits.ts";
 import { clip, squash } from "../lib/text.ts";
+import { controlsOf, indented, type Line, lineKey, lineText, outline } from "./outline.ts";
 import type { Wheel } from "./scroll.ts";
-import { deepMatching, INTERACTIVE, lineOf, matching, nameOf, peek, visible } from "./tree.ts";
+import { pageElement, peek } from "./tree.ts";
 
-const DIALOGS = "dialog[open], [role=dialog], [role=alertdialog]";
-const RECORD_SCAN = 5_000;
 const KEEP_ERRORS = 20;
-const MAX_PENDING = 16;
-const TTL_MS = 30_000;
+const MAX_PENDING = 64;
+const TTL_MS = 120_000;
 
-const openDialogs = () => matching(DIALOGS).filter(visible);
+const pageLines = () => outline(document.body ?? document.documentElement, LIMITS.receiptScan).lines;
 
-function dialogName(dialog: Element): string {
-	const labelled = dialog.getAttribute("aria-label")
-		?? dialog.querySelector("h1, h2, h3, h4, h5, h6, [role=heading]")?.textContent;
-	return clip(squash(labelled ?? ""), LIMITS.name) || nameOf(dialog);
-}
-
-function seenElements(): Set<Element> {
-	const seen = new Set<Element>();
-	let scanned = 0;
-	for (const candidate of deepMatching(document.documentElement, INTERACTIVE)) {
-		if (++scanned > RECORD_SCAN || visible(candidate)) seen.add(candidate);
+/** How often the page shows each line. */
+function census(): Map<string, number> {
+	const counts = new Map<string, number>();
+	for (const line of pageLines()) {
+		const key = lineKey(line);
+		counts.set(key, (counts.get(key) ?? 0) + 1);
 	}
-	return seen;
+	return counts;
 }
 
-function appearedSince(seen: ReadonlySet<Element>): Pick<PageChanges, "appeared" | "appearedMore"> {
-	const appeared: PageElement[] = [];
-	for (const candidate of deepMatching(document.documentElement, INTERACTIVE)) {
-		if (seen.has(candidate) || !visible(candidate)) continue;
-		if (appeared.length >= LIMITS.appeared) return { appeared, appearedMore: true };
-		appeared.push(lineOf(candidate));
+/** The most telling of `lines` that fit, as they stand on the page: what dialogs and alerts say comes before the rest. */
+function shownOf(lines: readonly Line[]): string[] {
+	const picked = new Set<Line>();
+	let room: number = LIMITS.appearedChars;
+	for (const line of [...lines.filter((line) => line.urgent), ...lines.filter((line) => !line.urgent)]) {
+		room -= Math.min(lineKey(line).length, LIMITS.appearedLine);
+		if (room < 0 || picked.size >= LIMITS.appeared) break;
+		picked.add(line);
 	}
-	return appeared.length ? { appeared } : {};
+	const shown = lines.filter((line) => picked.has(line));
+	const margin = Math.min(...shown.map((line) => line.depth));
+	return shown.map((line) => indented(line.depth - margin, clip(lineText(line), LIMITS.appearedLine)));
 }
 
-function targetNow(ref: string | undefined): Pick<PageChanges, "target" | "targetGone"> {
-	if (ref === undefined) return {};
-	const target = peek(ref);
-	return target?.isConnected ? { target: lineOf(target) } : { targetGone: true };
+/** Lines the page shows now and did not `before`, but for one that only shows the target, which the receipt gives by itself. */
+function appearedSince(before: ReadonlyMap<string, number>, target: Element | undefined): Pick<PageChanges, "appeared" | "appearedMore"> {
+	const left = new Map(before);
+	const appeared = pageLines().filter((line) => {
+		const key = lineKey(line);
+		const known = left.get(key) ?? 0;
+		if (known > 0) left.set(key, known - 1);
+		return known === 0 && !(target !== undefined && line.parts.length === 1 && controlsOf(line)[0] === target);
+	});
+	const shown = shownOf(appeared);
+	return {
+		...(shown.length ? { appeared: shown } : {}),
+		...(appeared.length > shown.length ? { appearedMore: appeared.length - shown.length } : {}),
+	};
 }
 
 interface Receipt {
-	readonly dialogs: ReadonlySet<Element>;
-	readonly seen: ReadonlySet<Element>;
+	readonly before: ReadonlyMap<string, number>;
 	readonly errorSeq: number;
 	wheel?: Wheel;
 }
@@ -65,7 +72,7 @@ export class Receipts {
 
 	track<A, R>(act: (args: A, receipt: { wheel?: Wheel }) => R): (args: A & { receiptId: string }) => Promise<R> {
 		return async (args) => {
-			const receipt: Receipt = { dialogs: new Set(openDialogs()), seen: seenElements(), errorSeq: this.#errorSeq };
+			const receipt: Receipt = { before: census(), errorSeq: this.#errorSeq };
 			const result = act(args, receipt);
 			this.#take(args.receiptId);
 			if (this.#pending.size >= MAX_PENDING) this.#take(this.#pending.keys().next().value!);
@@ -79,12 +86,12 @@ export class Receipts {
 		if (!receipt) return null;
 		const scrolled = await receipt.wheel?.report();
 		const errors = [...new Set(this.#errors.filter(({ seq }) => seq > receipt.errorSeq).map(({ message }) => message))].slice(0, LIMITS.errors);
+		const target = ref === undefined ? undefined : peek(ref);
 		return {
 			url: clip(location.href, LIMITS.url),
 			title: clip(document.title, LIMITS.title),
-			opened: [...new Set(openDialogs().filter((dialog) => !receipt.dialogs.has(dialog)).map(dialogName))],
-			...appearedSince(receipt.seen),
-			...targetNow(ref),
+			...appearedSince(receipt.before, target),
+			...(ref === undefined ? {} : target?.isConnected ? { target: pageElement(target) } : { targetGone: true }),
 			...(errors.length ? { errors } : {}),
 			...(scrolled ? { scrolled } : {}),
 		};

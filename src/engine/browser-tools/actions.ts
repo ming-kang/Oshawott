@@ -47,9 +47,7 @@ export const pageActions = (options: BrowserToolsOptions) => [
 			"and page_inspect's `box`, for things no snapshot names like canvas controls): pass a ref, or x and y " +
 			"together. The target is scrolled into view, pressed and released as a pointer would. `button` makes " +
 			"it a right or middle click, `count` a double or triple click, `modifiers` holds keys during it. Use it " +
-			"for buttons, links, checkboxes, radios, tabs and menu items. The result reports what changed — a " +
-			"navigation, an opened dialog, elements that appeared, a tab the click opened — so a new snapshot is " +
-			"often unnecessary; take one when refs went stale or you need to see more.",
+			"for buttons, links, checkboxes, radios, tabs and menu items.",
 		parameters: obj({ ref: opt(str()), x: opt(num()), y: opt(num()), button: opt(MouseButton), count: opt(ClickCount), modifiers: opt(Modifiers), tabId }),
 		plan: ({ button = "left", count = 1, modifiers, ...place }) => {
 			const at = spotOf(place, "Pass either a ref, or x and y together.");
@@ -115,7 +113,7 @@ export const pageActions = (options: BrowserToolsOptions) => [
 		safe: true,
 		plan: ({ ref }) => ({
 			on: { ref },
-			start: async (page, start, context) => aimed(await page.hover({ ref, ...start }, context), ({ at }, { input }) => input({ kind: "move", ...at })),
+			start: async (page, start, context) => aimed(await page.hover({ at: { ref }, ...start }, context), ({ at }, { input }) => input({ kind: "move", ...at })),
 		}),
 	}),
 	actionTool(options, {
@@ -146,7 +144,7 @@ export const pageActions = (options: BrowserToolsOptions) => [
 		safe: true,
 		plan: ({ ref, pixels }) => ({
 			on: elementOf(ref),
-			start: async (page, start, context) => aimed(await page.scroll({ ref, pixels, ...start }, context), ({ at, deltaY }, { input }) =>
+			start: async (page, start, context) => aimed(await page.scroll({ at: elementOf(ref), pixels, ...start }, context), ({ at, deltaY }, { input }) =>
 				input({ kind: "move", ...at }, { kind: "wheel", ...at, deltaY })),
 		}),
 	}),

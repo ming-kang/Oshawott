@@ -3,19 +3,28 @@ import { LIMITS } from "../contracts/page-limits.ts";
 import { clip, squash } from "../lib/text.ts";
 import { RefTable } from "./refs.ts";
 
-export const INTERACTIVE = [
-	"a[href]", "button", "input:not([type=hidden])", "select", "textarea", "summary", "[contenteditable=''], [contenteditable=true]", "[onclick]",
-	...["button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "option", "combobox", "textbox"].map((role) => `[role=${role}]`),
-	"[tabindex]:not([tabindex='-1'])",
-].join(", ");
-export const CAPTIONED = new Set(["submit", "button", "reset"]);
+declare global {
+	/** Set before this script runs: what tells this document's refs apart from any other's. */
+	var __oshawottRefs: string | undefined;
+}
 
-const refs = new RefTable<Element>();
-export const observe = () => refs.observe(location.href);
-(globalThis as { navigation?: EventTarget }).navigation?.addEventListener("currententrychange", observe);
-globalThis.addEventListener?.("popstate", observe);
-export const ref = (target: Element) => refs.add(target, location.href);
-export const element = (name: string) => refs.resolve(name, location.href);
+export const EDITABLE = "[contenteditable=''], [contenteditable=true], [contenteditable=plaintext-only]";
+export const CAPTIONED = new Set(["submit", "button", "reset"]);
+/** What `<input>` types are to the user; the others keep their type, which says what they take. */
+const INPUT_ROLES: Record<string, string> = {
+	text: "textbox", search: "textbox", email: "textbox", tel: "textbox", url: "textbox",
+	checkbox: "checkbox", radio: "radio", range: "slider", submit: "button", button: "button", reset: "button", image: "button",
+};
+/** Their text is what they hold, not what they are called. */
+const FIELD_ROLES = new Set(["textbox", "searchbox", "combobox", "spinbutton"]);
+
+const refs = new RefTable<Element>(globalThis.__oshawottRefs ?? "a");
+export const ref = (target: Element) => refs.show(target, label(target));
+/** The element of a ref, whatever became of it: for reading. */
+export const element = (name: string) => refs.resolve(name);
+/** The element of a ref to act on, which must still be what it was shown as. */
+export const actedOn = (name: string) => refs.confirm(name, label);
+export const peek = (name: string) => refs.peek(name);
 
 /** Frame contents come from another realm, so `instanceof` globals fail on them. */
 export const own = (element: Element): Window & typeof globalThis => (element.ownerDocument?.defaultView ?? window) as Window & typeof globalThis;
@@ -36,30 +45,49 @@ export function visible(element: Element): boolean {
 
 export const inputType = (element: Element) => isInput(element) ? element.type : undefined;
 
-export function nameOf(element: Element): string {
-	const type = inputType(element);
+const isField = (element: Element) => isSelect(element) || isTextArea(element) || isInput(element)
+	|| element.matches(EDITABLE) || FIELD_ROLES.has(element.getAttribute("role") ?? "");
+
+const attributeOf = (element: Element, name: string) => squash(element.getAttribute(name) ?? "");
+
+function labelledBy(element: Element): string {
 	// Label ids live in the element's own tree: its shadow root or document, not the top one.
 	const root = element.getRootNode() as Document | ShadowRoot;
-	const labelled = element.getAttribute("aria-labelledby")?.split(/\s+/).map((id) => root.getElementById?.(id)?.textContent ?? "").join(" ");
-	const field = isSelect(element) || isTextArea(element) || type !== undefined;
-	const sources = [
-		element.getAttribute("aria-label"),
-		labelled,
-		(element as HTMLInputElement).labels?.[0]?.textContent,
-		type !== undefined && CAPTIONED.has(type) ? (element as HTMLInputElement).value : undefined,
-		element.getAttribute("placeholder"),
-		element.getAttribute("alt"),
-		field ? undefined : element.textContent,
-		field ? undefined : element.querySelector("img[alt]")?.getAttribute("alt"),
-		element.getAttribute("title"),
-		element.getAttribute("name"),
-	];
-	for (const source of sources) {
-		const text = squash(source ?? "");
-		if (text) return clip(text, LIMITS.name);
-	}
-	return "";
+	return squash(attributeOf(element, "aria-labelledby").split(" ").map((id) => id && root.getElementById?.(id)?.textContent || "").join(" "));
 }
+
+function captionOf(element: Element): string {
+	const around = element.closest("label");
+	// `labels` searches the whole document each time, and only an id lets a label elsewhere name the element.
+	const label = around?.control === element ? around : element.id ? (element as HTMLInputElement).labels?.[0] : undefined;
+	if (!label) return "";
+	// A label around a dropdown would add its options to its name.
+	const beside = [...label.childNodes].filter((node) => !node.contains(element)).map((node) => node.textContent).join(" ");
+	return squash(beside) || squash(label.textContent ?? "");
+}
+
+/** What the page put into the slots of a component. */
+const slottedIn = (element: Element) =>
+	[...element.querySelectorAll("slot")].flatMap((slot) => slot.assignedNodes({ flatten: true })).map((node) => node.textContent).join(" ");
+
+const contentsOf = (element: Element) => squash(textOf(element)) || squash(element.textContent ?? "") || squash(slottedIn(element))
+	|| squash(element.querySelector("img[alt]")?.getAttribute("alt") ?? "");
+
+/** The name its author gave it, apart from its contents. */
+export const givenName = (element: Element) => clip(attributeOf(element, "aria-label") || labelledBy(element), LIMITS.name);
+
+export function nameOf(element: Element): string {
+	const type = inputType(element);
+	const name = givenName(element)
+		|| captionOf(element)
+		|| (type !== undefined && CAPTIONED.has(type) ? squash((element as HTMLInputElement).value) : "")
+		|| attributeOf(element, "placeholder") || attributeOf(element, "alt")
+		|| (isField(element) ? "" : contentsOf(element))
+		|| attributeOf(element, "title") || attributeOf(element, "name");
+	return clip(name, LIMITS.name);
+}
+
+export const label = (target: Element) => `${roleOf(target)} "${nameOf(target)}"`;
 
 export const isDisabled = (element: Element) => element.matches(":disabled") || element.getAttribute("aria-disabled") === "true";
 
@@ -72,10 +100,15 @@ function stateOf(element: Element) {
 	const type = inputType(element);
 	const typed = isTextArea(element)
 		|| (type !== undefined && type !== "password" && type !== "checkbox" && type !== "radio" && !CAPTIONED.has(type));
-	const value = squash((isSelect(element) ? element.selectedOptions[0]?.text : typed ? (element as HTMLInputElement).value : "") ?? "");
-	const checked = type === "checkbox" || type === "radio"
-		? (element as HTMLInputElement).checked : ariaFlag(element, "aria-checked") ?? ariaFlag(element, "aria-selected");
-	const expanded = ariaFlag(element, "aria-expanded");
+	const value = squash((isSelect(element) ? element.selectedOptions[0]?.text : typed ? (element as HTMLInputElement).value
+		: type === undefined && isField(element) ? textOf(element) : "") ?? "");
+	// A label stands in for the box it draws in place of the browser's own.
+	const box = element.localName === "label" ? (element as HTMLLabelElement).control ?? element : element;
+	const boxed = inputType(box);
+	const checked = boxed === "checkbox" || boxed === "radio"
+		? (box as HTMLInputElement).checked : ariaFlag(element, "aria-checked") ?? ariaFlag(element, "aria-selected");
+	const details = element.localName === "summary" && element.parentElement?.localName === "details" ? element.parentElement as HTMLDetailsElement : undefined;
+	const expanded = details?.open ?? ariaFlag(element, "aria-expanded");
 	const href = isAnchor(element) ? element.href : "";
 	return {
 		...(value ? { value: clip(value, LIMITS.name) } : {}),
@@ -91,7 +124,8 @@ export function roleOf(element: Element): string {
 	if (explicit) return clip(explicit, LIMITS.name);
 	const tag = element.tagName.toLowerCase();
 	if (tag === "a") return "link";
-	if (isInput(element)) return `input:${element.type || "text"}`;
+	if (isInput(element)) return INPUT_ROLES[element.type] ?? `input:${element.type}`;
+	if (tag === "textarea" || element.matches(EDITABLE)) return "textbox";
 	return clip(tag, LIMITS.name);
 }
 
@@ -194,11 +228,10 @@ export function topRect(element: Element) {
 export const onscreen = (box: { x: number; y: number; width: number; height: number }) =>
 	box.x + box.width > 0 && box.y + box.height > 0 && box.x < innerWidth && box.y < innerHeight;
 
-export function lineOf(element: Element): PageElement {
-	return {
-		ref: ref(element), role: roleOf(element), name: nameOf(element), ...stateOf(element),
-		...(onscreen(topRect(element)) ? {} : { offscreen: true }),
-	};
+export const described = (element: Element): Omit<PageElement, "ref"> => ({ role: roleOf(element), name: nameOf(element), ...stateOf(element) });
+
+export function pageElement(element: Element): PageElement {
+	return { ref: ref(element), ...described(element), ...(onscreen(topRect(element)) ? {} : { offscreen: true }) };
 }
 
 export function matching(selector: string): Element[] {
@@ -237,5 +270,3 @@ export function atPoint(x: number, y: number): { element: Element; localX: numbe
 	}
 	return null;
 }
-
-export const peek = (name: string) => refs.peek(name, location.href);

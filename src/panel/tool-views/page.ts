@@ -30,7 +30,7 @@ function keycaps(args: ToolArgs): Node | undefined {
 const snapshotBody = (_args: ToolArgs, result?: ToolResult): ToolBodyView | undefined => {
 	const snapshot = detailsOf(result, "page_snapshot");
 	if (!snapshot) return undefined;
-	const shown = snapshot.elements;
+	const shown = snapshot.elements ?? [];
 	const content = h("div", { class: "tool-view" },
 		snapshot.title ? h("div", { class: "tv-title" }, snapshot.title) : null,
 		shown.length ? h("div", { class: "tv-rows" },

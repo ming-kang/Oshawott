@@ -5,6 +5,7 @@ import { ext } from "../platform/webext.ts";
 import { Debuggers } from "./cdp.ts";
 import { dialogBlocks } from "./dialogs.ts";
 import { injectPage } from "./inject.ts";
+import { refPrefixes } from "./ref-prefixes.ts";
 import { WebRequests } from "./requests.ts";
 import { Screenshots } from "./screenshots.ts";
 import { browserSession } from "./session.ts";
@@ -25,6 +26,7 @@ const browserFacet = defineFacet<Principal>((self) => {
 	const requests = new WebRequests();
 	const screenshots = new Screenshots(debuggers);
 	const session = browserSession();
+	const nextPrefix = refPrefixes();
 	self.serve(Browser, (_params, principal) => {
 		if (principal.kind !== "engine") throw new Error("Only the Engine uses the browser.");
 		return {
@@ -66,7 +68,7 @@ const browserFacet = defineFacet<Principal>((self) => {
 			capture: async ({ tabId, native }) => ({ dataUrl: await screenshots.capture(tabId, native === true) }),
 			session,
 			attach: async ({ tabId }) => {
-				await injectPage(tabId);
+				await injectPage(tabId, nextPrefix);
 				return null;
 			},
 			siteAccess: async ({ tabId }, context) => {

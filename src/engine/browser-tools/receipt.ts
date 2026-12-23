@@ -10,7 +10,9 @@ import { renderReceipt } from "./render.ts";
 const Receipt = obj({
 	...pageChanges,
 	...tabEvents,
+	/** The tab's URL changed; `reloaded` when a new document took the page's place, which ends its refs. */
 	navigated: bool(),
+	reloaded: opt(bool()),
 	newTabs: opt(arr(obj({ tabId: int(), url: str(), title: str() }))),
 });
 export type Receipt = Static<typeof Receipt>;
@@ -50,11 +52,15 @@ export async function receiptOf(call: BrowserCall, { tab, isTarget }: LocatedTab
 		if (navigated && isTarget) await call.editTarget((doc) => bindOrigin(doc, originOf(after.url)));
 		const dialog = events.dialog ?? before.dialog;
 		const { receiptId, ref } = before;
-		const answer = receiptId === undefined || navigated || dialog || before.stalled ? undefined
-			: await call.page(tabId, (page) => call.answer(tabId, PAGE_ANSWER_MS, false, (context) => page.changes({ receiptId, ref }, context)));
+		const elsewhere = originOf(after.url) !== originOf(tab.url);
+		const answer = receiptId === undefined || elsewhere || dialog || before.stalled ? undefined
+			: await call.page(tabId, (page) => call.answer(tabId, PAGE_ANSWER_MS, false, (context) => page.changes({ receiptId, ref }, context)))
+				.catch(() => undefined);
+		// Only the document that saw the action begin knows its receipt.
+		const changes = answer && "value" in answer ? answer.value : undefined;
 		const page: Receipt = {
-			url: after.url, title: after.title, opened: [], navigated,
-			...(answer && "value" in answer ? answer.value : undefined),
+			url: after.url, title: after.title, navigated,
+			...(changes === null || (navigated && !changes) ? { reloaded: true } : changes),
 			...events,
 			...(dialog ? { dialog } : {}),
 			...(opened.length ? { newTabs: opened.map(({ tabId, url, title }) => ({ tabId, url, title })) } : {}),
@@ -62,7 +68,7 @@ export async function receiptOf(call: BrowserCall, { tab, isTarget }: LocatedTab
 		return { page, lines: [...renderReceipt(page, tab.title), ...(answer && "silent" in answer ? [UNANSWERED] : [])] };
 	} catch {
 		if (!before.dialog) return undefined;
-		const page: Receipt = { url: tab.url, title: tab.title, opened: [], navigated: false, dialog: before.dialog };
+		const page: Receipt = { url: tab.url, title: tab.title, navigated: false, dialog: before.dialog };
 		return { page, lines: renderReceipt(page, tab.title) };
 	}
 }

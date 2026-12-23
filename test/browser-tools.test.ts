@@ -11,7 +11,7 @@ import { ChatFiles } from "../src/engine/files.ts";
 import { readToolDetails } from "../src/contracts/tool-details.ts";
 import { openFiles } from "./support/files.ts";
 import { until } from "./support/wait.ts";
-import { type BrowserMembers, blankPage, connectPanel, context, fakeBrowser, fakePage, linkTo, openEngine, type PageMembers, persistentStorage, serveBrowser, servePage, useModel, versionSummary } from "./support/world.ts";
+import { type BrowserMembers, blankPage, connectPanel, context, fakeBrowser, fakePage, linkTo, openEngine, type PageMembers, pageShowing, persistentStorage, serveBrowser, servePage, useModel, versionSummary } from "./support/world.ts";
 
 type ToolResult = { role: "toolResult"; toolName: string; isError: boolean; details?: unknown; content: { type: string; text?: string }[] };
 
@@ -103,9 +103,9 @@ test("a blocked page read waits for site access and resumes the same tool call",
 	let reads = 0;
 	const f = await fixture([tab(7, "example.com")], {
 		browser: { siteAccess: async () => { waiting = true; await permission; return null; } },
-		page: { snapshot: async () => {
+		page: { outline: async () => {
 			reads++;
-			return { url: "https://example.com/", title: "Example", text: "Granted page", truncated: false, textOffset: 0, totalChars: 12, elements: [], elementsTruncated: false };
+			return pageShowing("Granted page");
 		} },
 	});
 	try {
@@ -167,13 +167,9 @@ test("non-http(s) tabs refuse page tools", async () => {
 test("an already open local file takes page tools but not navigation, and tracks a different file as a new target", async () => {
 	const first = `file:///tmp/${encodeURIComponent("笔记 一")}.html`;
 	const local = { tabId: 7, windowId: 1, url: first, title: "One", active: true };
-	const snapshot = () => ({
-		url: local.url, title: local.title, text: `Text of ${local.title}`, truncated: false,
-		textOffset: 0, totalChars: 9, elements: [], elementsTruncated: false,
-	});
 	const f = await fixture([local], {
 		page: {
-			snapshot: async () => snapshot(),
+			outline: async () => ({ ...pageShowing(`Text of ${local.title}`), url: local.url, title: local.title }),
 			inspect: async () => ({ url: local.url, matched: 0, truncated: false, elements: [] }),
 		},
 	});
@@ -263,7 +259,7 @@ test("an action reports a navigation it caused and a receipt failure never fails
 	}
 });
 
-test("a receipt names elements that appeared, the target's new state and tabs the action opened", async () => {
+test("a receipt shows the lines that appeared, the target's new state and tabs the action opened", async () => {
 	const foreign = tab(7, "example.com");
 	const spawned = tab(50, "new.example");
 	let showSpawned = false;
@@ -278,18 +274,17 @@ test("a receipt names elements that appeared, the target's new state and tabs th
 				return { done: { detail: "" } };
 			},
 			changes: async () => ({
-				url: "https://example.com/", title: "Example", opened: [],
-				appeared: [{ ref: "abcd.e9", role: "menuitem", name: "Item A" }],
-				target: { ref: "abcd.e1", role: "button", name: "Menu", expanded: true },
+				...blankPage, appeared: ["menu:", '  menuitem "Item A" [b9]'], appearedMore: 2,
+				target: { ref: "b1", role: "button", name: "Menu", expanded: true },
 			}),
 		},
 	});
 	try {
-		const result = await f.call("page_click", { ref: "abcd.e1" }, 7);
+		const result = await f.call("page_click", { ref: "b1" }, 7);
 		assert.equal(result.isError, false);
 		const output = result.content.map((part) => part.text ?? "").join("\n");
-		assert.match(output, /Now: \[abcd\.e1\] button "Menu" expanded=true/);
-		assert.match(output, /Appeared:\n\[abcd\.e9\] menuitem "Item A"/);
+		assert.match(output, /Now: button "Menu" \[b1\] expanded/);
+		assert.match(output, /New on the page:\n  menu:\n    menuitem "Item A" \[b9\]\n  …and 2 more lines/);
 		assert.match(output, /Opened tab 50: "new\.example" https:\/\/new\.example\/ — not the target; tab_activate it to work there\./);
 		assert.equal((await f.call("tab_close", { tabId: 50 })).isError, false);
 		assert.equal(f.chat.approvals.value.length, 0);
@@ -684,7 +679,7 @@ describe("a page that stops answering", { concurrency: true }, () => {
 
 	test("a read of a page that never answers fails in bounded time, with advice on the dialog it likely shows", async () => {
 		const f = await fixture([tab(7, "example.com")], {
-			page: { snapshot: (_args, ctx) => new Promise((_resolve, reject) => ctx.abortSignal?.addEventListener("abort", () => reject(ctx.abortSignal?.reason))) },
+			page: { outline: (_args, ctx) => new Promise((_resolve, reject) => ctx.abortSignal?.addEventListener("abort", () => reject(ctx.abortSignal?.reason))) },
 		});
 		try {
 			await f.start("page_snapshot", {}, 7);
@@ -807,7 +802,7 @@ test("with native input, an action goes through the browser's input where the pa
 				log.push("field");
 				return { value: "Ada L.", note: "The field now holds \"Ada L.\": the page may have reformatted or rejected it." };
 			},
-			changes: async () => ({ ...blankPage, opened: [], scrolled: "Scrolled the page down 300 px, to the bottom." }),
+			changes: async () => ({ ...blankPage, scrolled: "Scrolled the page down 300 px, to the bottom." }),
 		},
 	});
 	try {
@@ -875,7 +870,7 @@ test("a dialog an action opens is reported without waiting on the frozen page, a
 			click: async () => ({ aim: { detail: 'Clicked button "Delete".', at: { x: 1, y: 1 } } }),
 			changes: async () => {
 				changesAsked++;
-				return { ...blankPage, opened: [] };
+				return blankPage;
 			},
 		},
 	});

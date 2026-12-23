@@ -28,7 +28,10 @@ const fire = (tabId: number, status: string) => {
 };
 const activatedListeners = new Set<(info: { tabId: number; windowId: number }) => void>();
 let onCapture: (windowId: number) => Promise<string> = async () => "data:image/jpeg;base64,";
-const sessionStore: Record<string, unknown> = {};
+const storageArea = (stored: Record<string, unknown>) => ({
+	get: async (key: string) => ({ [key]: stored[key] }),
+	set: async (items: Record<string, unknown>) => { Object.assign(stored, items); },
+});
 
 type Debuggee = { tabId?: number };
 const debuggerEvents = new Set<(source: Debuggee, method: string, params?: unknown) => void>();
@@ -96,10 +99,7 @@ Object.assign(browserGlobal, {
 		},
 		captureVisibleTab: (windowId: number) => onCapture(windowId),
 	},
-	storage: { session: {
-		get: async (key: string) => ({ [key]: sessionStore[key] }),
-		set: async (items: Record<string, unknown>) => { Object.assign(sessionStore, items); },
-	} },
+	storage: { session: storageArea({}), local: storageArea({}) },
 	webRequest: { onBeforeRequest: webRequestEvent("onBeforeRequest"), onCompleted: webRequestEvent("onCompleted"), onErrorOccurred: webRequestEvent("onErrorOccurred") },
 	debugger: {
 		attach: async ({ tabId }: Debuggee) => {
@@ -187,7 +187,6 @@ test("local files are allowed when a probe injection succeeds", async () => {
 		assert.equal(injections, before + 3);
 		assert.deepEqual(checkedOrigins, []);
 		await attach(7);
-		assert.equal(injections, before + 5);
 	} finally {
 		fileSchemeGranted = true;
 		await close();
@@ -302,9 +301,7 @@ test("attach explains revoked site access without hiding unrelated injection fai
 		injectionError = "Cannot access a chrome:// URL";
 		await assert.rejects(attach(7), /Cannot access a chrome:\/\/ URL/);
 		injectionError = undefined;
-		injections = 0;
 		await attach(7);
-		assert.equal(injections, 2);
 	} finally {
 		injectionError = undefined;
 		await close();

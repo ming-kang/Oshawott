@@ -36,7 +36,7 @@ ${Array.from({ length: 30 }, (_, i) => `<i class="many">${i}</i>`).join("")}
 <div id="named"></div><script>document.getElementById("named").setAttribute("x".repeat(5000), "1")</script>
 <button id="add" onclick="document.body.insertAdjacentHTML('beforeend','<div id=dyn data-x=made style=width:120px;height:30px;color:rgb(1,2,3)>made</div>')">Add</button>
 <button id="count" onclick="n.textContent=Number(n.textContent)+1">Count</button><output id="n">0</output>
-<button id="spa" onclick="history.pushState({},'','/inspect?spa=1')">Route</button>
+<button id="spa" onclick="history.pushState({},'','/inspect?spa=1');this.textContent='Routed'">Route</button>
 <button id="bounce" onclick="const back=location.pathname+location.search;history.pushState({},'','/inspect?away=1');history.pushState({},'',back)">Bounce</button>
 <button id="hash" onclick="location.hash='part'">Hash</button>`;
 

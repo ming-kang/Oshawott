@@ -1,72 +1,15 @@
-import type { ExtractArgs, Extraction, Frame, InspectArgs, InspectedElement, Inspection, InspectPart, Snapshot, SnapshotArgs, Spot, Structure } from "../contracts/page.ts";
+import type { ExtractArgs, Extraction, InspectArgs, InspectedElement, Inspection, InspectPart, Outline, OutlineArgs, Spot } from "../contracts/page.ts";
 import { LIMITS } from "../contracts/page-limits.ts";
-import { clip, cut, squash } from "../lib/text.ts";
+import { clip, cut, squash, take } from "../lib/text.ts";
 import { hitAt } from "./aim.ts";
-import { RAW_CELLS, RAW_ROWS, type RawRow, shapeGrid, take, takeWhere } from "./shape.ts";
-import { deep, deepMatching, element, foreignFrame, frameDoc, INTERACTIVE, isTable, lineOf, matching, nameOf, observe, onscreen, own, parentOf, ref, roleOf, shadowOf, tagOf, textOf, topRect, visible } from "./tree.ts";
+import { controlsOf, indented, lineText, outline } from "./outline.ts";
+import { actedOn, element, matching, nameOf, onscreen, own, pageElement, ref, roleOf, tagOf, textOf, topRect, visible } from "./tree.ts";
 
-const TABLES = "table, [role=table], [role=grid], [role=treegrid]";
-const LISTS = "ul, ol, dl";
 const DEFAULT_STYLES = [
 	"display", "visibility", "opacity", "position", "z-index", "width", "height", "margin", "padding", "overflow",
 	"color", "background-color", "font-size", "font-weight", "pointer-events", "cursor",
 ];
 const REDACTED = "[redacted]";
-
-const clean = (text: string) => text.replace(/\n{3,}/g, "\n\n");
-
-function componentText(root: ShadowRoot): string {
-	const range = root.ownerDocument.createRange();
-	const styles = new Map<Element, CSSStyleDeclaration>();
-	const styleOf = (element: Element) => {
-		let style = styles.get(element);
-		if (!style) styles.set(element, style = own(element).getComputedStyle(element));
-		return style;
-	};
-	const read = (node: Node): string => {
-		if (node.nodeType === Node.TEXT_NODE) {
-			const parent = node.parentElement ?? root.host;
-			if (styleOf(parent).visibility !== "visible") return "";
-			range.selectNodeContents(node);
-			return range.getClientRects().length ? node.textContent ?? "" : "";
-		}
-		if (node.nodeType !== Node.ELEMENT_NODE) return "";
-		const element = node as Element;
-		if (element.matches("script, style, template, noscript")) return "";
-		if (styleOf(element).display === "contents") return [...element.childNodes].map(read).join(" ");
-		return visible(element) ? textOf(element) : "";
-	};
-	return [...root.childNodes].map(read).join(" ");
-}
-
-/** Flat `innerText` misses the text of same-origin frames and of page components. */
-function pageText(root: Element): string {
-	const main = clean(textOf(root));
-	const flat = squash(main);
-	const blocks: string[] = [];
-	const components: string[] = [];
-	const seen = new Set<string>();
-	for (const each of deep(root)) {
-		const frame = frameDoc(each);
-		if (frame && visible(each)) {
-			const text = clean(frame.body ? textOf(frame.body) : "");
-			if (squash(text)) {
-				const title = clip(squash(frame.title || each.getAttribute("src") || "frame"), LIMITS.name);
-				blocks.push(`[Frame "${title}"]\n${text}`);
-			}
-		}
-		const shadow = shadowOf(each);
-		if (shadow && (visible(each) || own(each).getComputedStyle(each).display === "contents")) {
-			const text = squash(componentText(shadow));
-			if (text && !flat.includes(text) && !seen.has(text)) {
-				seen.add(text);
-				components.push(text);
-			}
-		}
-	}
-	if (components.length) blocks.push(`[Inside page components]\n${components.join("\n")}`);
-	return [main, ...blocks].filter(Boolean).join("\n\n");
-}
 
 function target({ ref: name, selector }: { ref?: string; selector?: string }, fallback?: Element): Element[] {
 	if (name !== undefined && selector !== undefined) throw new Error("Pass either ref or selector, not both.");
@@ -80,116 +23,18 @@ function target({ ref: name, selector }: { ref?: string; selector?: string }, fa
 	return [fallback];
 }
 
-const CELLS = "[role=cell], [role=gridcell], [role=columnheader], [role=rowheader]";
-
-function gridRows(table: Element): RawRow[] {
-	if (isTable(table)) {
-		const [rows] = takeWhere(table.rows, visible, RAW_ROWS);
-		return rows.map((row) => {
-			const cells = [...row.cells].slice(0, RAW_CELLS);
-			return { header: cells.length > 0 && cells.every((cell) => cell.tagName === "TH"), cells: cells.map(textOf) };
-		});
-	}
-	const [rows] = takeWhere(table.querySelectorAll("[role=row]"), (row) => row.parentElement?.closest(TABLES) === table && visible(row), RAW_ROWS);
-	return rows.map((row) => {
-		const [cells] = takeWhere(row.querySelectorAll(CELLS), (cell) => cell.closest("[role=row]") === row, RAW_CELLS);
-		return { header: cells.length > 0 && cells.every((cell) => cell.getAttribute("role") === "columnheader"), cells: cells.map(textOf) };
-	});
-}
-
-function listItems(list: Element): string[] {
-	if (list.tagName !== "DL") return takeWhere(list.children, (child) => child.tagName === "LI" && visible(child), LIMITS.items + 1)[0].map(textOf);
-	const entries: { term: string; details: string[] }[] = [];
-	for (const child of list.querySelectorAll(":scope > dt, :scope > dd, :scope > div > dt, :scope > div > dd")) {
-		if (!visible(child)) continue;
-		const text = squash(textOf(child));
-		const last = entries.at(-1);
-		if (child.tagName === "DT" || !last) {
-			if (entries.length > LIMITS.items) break;
-			entries.push(child.tagName === "DT" ? { term: text, details: [] } : { term: "", details: [text] });
-		} else last.details.push(text);
-	}
-	return entries.map(({ term, details }) => [term, details.join("; ")].filter(Boolean).join(": "));
-}
-
-function outermost(list: Element, root: Element) {
-	if (list === root) return true;
-	for (let outer = parentOf(list); outer; outer = parentOf(outer)) {
-		if (outer === root) return true;
-		if (outer.matches(LISTS)) return false;
-	}
-	return true;
-}
-
-function structureOf(root: Element): Structure {
-	const [tables, moreTables] = takeWhere(deepMatching(root, TABLES), visible, LIMITS.tables);
-	const candidates = (function* () {
-		for (const list of deepMatching(root, LISTS)) {
-			if (outermost(list, root) && visible(list)) yield { list, items: listItems(list) };
-		}
-	})();
-	const [keptLists, moreLists] = takeWhere(candidates, ({ items }) => items.length > 0, LIMITS.lists);
-	return {
-		tables: tables.map((table) => {
-			const caption = isTable(table) ? squash(table.caption?.textContent ?? "") : squash(table.getAttribute("aria-label") ?? "");
-			return { ref: ref(table), ...(caption ? { caption: clip(caption, LIMITS.cell) } : {}), ...shapeGrid(gridRows(table)) };
-		}),
-		lists: keptLists.map(({ list, items }) => {
-			const [kept, more] = take(items, LIMITS.items);
-			let clipped = false;
-			const shaped = kept.map((item) => {
-				const text = squash(item);
-				clipped ||= text.length > LIMITS.item;
-				return clip(text, LIMITS.item);
-			});
-			return { ref: ref(list), kind: list.tagName.toLowerCase() as "ul" | "ol" | "dl", items: shaped, truncated: more || clipped };
-		}),
-		truncated: moreTables || moreLists,
-	};
-}
-
-function foreignFrames(root: Element): Frame[] {
-	const frames: Frame[] = [];
-	const round = (n: number) => Math.round(n);
-	for (const each of deep(root)) {
-		if (frames.length >= LIMITS.frames) break;
-		if (!foreignFrame(each) || !visible(each)) continue;
-		const box = topRect(each);
-		const url = (each as HTMLIFrameElement).src || "about:blank";
-		frames.push({ url: clip(url, LIMITS.url), x: round(box.x), y: round(box.y), width: round(box.width), height: round(box.height) });
-	}
-	return frames;
-}
-
-export function snapshot({ maxChars = 20_000, structure, textOffset = 0, ...scope }: SnapshotArgs): Snapshot {
+export function outlineOf({ links, ...scope }: OutlineArgs): Outline {
 	const body = document.body ?? document.documentElement;
 	const [root = body] = target(scope, body);
-	observe();
-	const elements = [];
-	let elementsTruncated = false;
-	for (const candidate of deepMatching(root, INTERACTIVE)) {
-		if (!visible(candidate)) continue;
-		if (elements.length >= LIMITS.snapshotElements) {
-			elementsTruncated = true;
-			break;
-		}
-		elements.push(lineOf(candidate));
-	}
-	const text = pageText(root);
-	const [shown, truncated] = cut(text.slice(textOffset), maxChars);
-	const frames = foreignFrames(root);
+	const { lines, truncated } = outline(root);
+	const [elements, more] = take(lines.flatMap(controlsOf), LIMITS.outlineElements);
 	return {
 		url: clip(location.href, LIMITS.url),
 		title: clip(document.title, LIMITS.title),
-		text: shown,
-		truncated,
-		textOffset,
-		totalChars: text.length,
-		elements,
-		elementsTruncated,
 		viewport: { height: innerHeight, scrollY: Math.round(window.scrollY), scrollHeight: document.documentElement.scrollHeight },
-		...(structure ? { structure: structureOf(root) } : {}),
-		...(frames.length ? { frames } : {}),
+		lines: lines.map((line) => indented(line.depth, lineText(line, links))),
+		elements: elements.map(pageElement),
+		truncated: truncated || more,
 	};
 }
 
@@ -328,7 +173,7 @@ export function extract({ selector, fields, ref: scope, limit }: ExtractArgs): E
 }
 
 export function describe(spot: Spot) {
-	const target = "ref" in spot ? element(spot.ref) : hitAt(spot).element;
+	const target = "ref" in spot ? actedOn(spot.ref) : hitAt(spot).element;
 	return { role: roleOf(target), name: nameOf(target) };
 }
 

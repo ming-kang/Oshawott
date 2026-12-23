@@ -74,8 +74,8 @@ export function tabTools(options: BrowserToolsOptions) {
 			name: "tab_navigate",
 			description:
 				"Load a URL in the target tab — a bare host like example.com or localhost:3000 opens as https — or " +
-				"move in its history: `back`, `forward` or `reload`; returns once the page has loaded. Earlier refs " +
-				"are stale afterwards: take a new snapshot.",
+				"move in its history: `back`, `forward` or `reload`; returns once the page has loaded, " +
+				"which has none of the earlier refs.",
 			parameters: obj({ url: opt(str()), history: opt(HistoryMove), tabId: opt(int()) }),
 			structuredOutputSchema: TabSchema,
 			executionMode: "sequential",

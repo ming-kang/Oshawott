@@ -29,30 +29,25 @@ export async function testPageTools(origin: string, call: PageCall): Promise<Ste
 			if (listener) ext.tabs.onUpdated.removeListener(listener);
 		}
 	};
+	const text = async () => (await page("outline", {})).lines.join("\n") as string;
 	const button = (snapshot: { elements: { ref: string; name: string }[] }, name: string) => snapshot.elements.find((each) => each.name === name)!.ref;
 	const counter = async () => (await page("inspect", { selector: "#n", include: ["html"] })).elements[0].html as string;
 
 	try {
 		tabId = (await ext.tabs.create({ url: "about:blank", active: false })).id;
 		await visit("/inspect");
-		const full = await page("snapshot", { structure: true });
-		const scores = full.structure.tables.find((each: { caption?: string }) => each.caption === "Scores");
-		step("structure extracts a bounded table", scores?.headers.join() === "Name,Score" && scores.rows.length === 50 && scores.rows[0].join() === "row 0,0" && !JSON.stringify(scores).includes("hidden row") && scores.truncated === true, `${scores?.rows.length} rows`);
-		const aria = full.structure.tables.find((each: { headers: string[] }) => each.headers[0] === "Col");
-		step("structure extracts an ARIA grid", aria?.rows[0]?.[0] === "aria-cell");
-		const fruits = full.structure.lists.filter((each: { kind: string }) => each.kind === "ul");
-		const terms = full.structure.lists.find((each: { kind: string }) => each.kind === "dl");
-		step("structure extracts visible items of outer lists and definition lists", fruits.length === 1 && fruits[0].items.join("|") === "Apple Green|Pear" && terms?.items.join("|") === "Term: Definition|Other: Second", `${JSON.stringify(fruits[0]?.items)} ${JSON.stringify(terms?.items)}`);
+		const full = await text();
+		const shows = (...lines: string[]) => full.includes(lines.join("\n"));
+		step("a table and an ARIA grid read as rows of cells, without the hidden ones", shows("Scores", "Name | Score", "row 0 | 0", "row 1 | 1") && shows("row 59 | 59") && !full.includes("hidden row") && shows("aria-cell"));
+		step("lists read as items, nested as they are", shows("- Apple", "  - Green", "- Pear") && !full.includes("Hidden"), full.slice(full.indexOf("- Apple"), full.indexOf("- Pear")));
 
-		const scoped = await page("snapshot", { selector: "#scope", structure: true });
-		const names = scoped.elements.map((each: { name: string }) => each.name);
-		step("a selector snapshot returns only its subtree", scoped.text.includes("Inside region") && !scoped.text.includes("Outside region") && names.join() === "Inside" && scoped.structure.tables.length === 1 && scoped.structure.tables[0].rows[0][0] === "scoped-cell" && scoped.structure.lists.length === 0, names.join());
-		const fresh = await page("snapshot", {});
+		const scoped = await page("outline", { selector: "#scope" });
+		step("a selector snapshot returns only its subtree", scoped.lines.join("|") === `## Inside region|button "Inside" [${scoped.elements[0]?.ref}]|Key|scoped-cell` && scoped.elements.length === 1, scoped.lines.join("|"));
 		const byRef = await page("inspect", { selector: "#scope", include: ["box"] });
-		const refScoped = await page("snapshot", { ref: byRef.elements[0].ref });
-		step("a ref snapshot returns only its subtree", !refScoped.text.includes("Outside region") && fresh.text.includes("Outside region"));
+		const refScoped = await page("outline", { ref: byRef.elements[0].ref });
+		step("a ref snapshot returns only its subtree", refScoped.lines.join() === scoped.lines.join() && full.includes("Outside region"));
 
-		await act.click(button(await page("snapshot", {}), "Add"));
+		await act.click(button(await page("outline", {}), "Add"));
 		const dynamic = (await page("inspect", { selector: "#dyn" })).elements[0];
 		step("page_inspect reads a dynamic element", dynamic?.attributes["data-x"] === "made" && dynamic.styles.color === "rgb(1, 2, 3)" && dynamic.box.height === 30 && dynamic.html.includes("made") && dynamic.visible === true, JSON.stringify(dynamic?.box));
 		const custom = (await page("inspect", { selector: "#dyn", include: ["styles"], styles: ["height"] })).elements[0];
@@ -69,10 +64,10 @@ export async function testPageTools(origin: string, call: PageCall): Promise<Ste
 		step("page_inspect leaves out overlong attribute names", Object.keys(named.elements[0].attributes).join() === "id" && named.truncated === true && JSON.stringify(named).length < 2_000);
 		step("page_inspect refuses an invalid selector", (await rejection(page("inspect", { selector: "[" }))).includes("Invalid CSS selector"));
 
-		const first = await page("snapshot", {});
+		const first = await page("outline", {});
 		const kept = button(first, "Count");
-		const second = await page("snapshot", {});
-		await page("snapshot", { selector: "#scope" });
+		const second = await page("outline", {});
+		await page("outline", { selector: "#scope" });
 		await act.click(kept);
 		step("later and narrower snapshots keep earlier refs", (await counter()).includes(">1<"));
 		const inspected = (await page("inspect", { selector: "#count", include: ["box"] })).elements[0].ref;
@@ -81,20 +76,19 @@ export async function testPageTools(origin: string, call: PageCall): Promise<Ste
 		await act.click(button(second, "Hash"));
 		await act.click(button(second, "Count"));
 		step("a fragment change keeps refs", (await counter()).includes(">3<"));
-		const bounced = await page("snapshot", {});
-		await act.click(button(bounced, "Bounce"));
-		const bounceError = await rejection(act.click(button(bounced, "Count")));
-		step("leaving and returning to the URL still invalidates refs", bounceError.includes("navigated") && (await counter()).includes(">3<"), bounceError);
-		const routed = await page("snapshot", {});
-		await act.click(button(routed, "Route"));
-		const routedError = await rejection(act.click(button(routed, "Count")));
-		step("same-document navigation invalidates refs", routedError.includes("navigated") && (await counter()).includes(">3<"), routedError);
+		await act.click(button(second, "Bounce"));
+		await act.click(button(second, "Count"));
+		await act.click(button(second, "Route"));
+		await act.click(button(second, "Count"));
+		step("navigation within the document keeps refs", (await counter()).includes(">5<"), await counter());
+		const reused = await rejection(act.click(button(second, "Route")));
+		step("an element that became something else is not acted on unawares", reused.includes('was button "Route" and is now button "Routed"'), reused);
 
-		const beforeLoad = button(await page("snapshot", {}), "Count");
+		const beforeLoad = button(await page("outline", {}), "Count");
 		await visit("/inspect");
-		await page("snapshot", {});
+		await page("outline", {});
 		const reloadError = await rejection(act.click(beforeLoad));
-		step("a page load invalidates refs", reloadError.includes("earlier page load") && (await counter()).includes(">0<"), reloadError);
+		step("a page load invalidates refs", reloadError.includes("from before this one loaded") && (await counter()).includes(">0<"), reloadError);
 
 		await visit("/extract");
 		const scope = (await page("inspect", { selector: "#results", include: ["box"] })).elements[0].ref;
@@ -113,7 +107,7 @@ export async function testPageTools(origin: string, call: PageCall): Promise<Ste
 
 		await visit("/actions");
 		type Seen = { ref: string; role: string; name: string; value?: string; checked?: boolean; disabled?: boolean; expanded?: boolean; href?: string };
-		const see = async () => (await page("snapshot", {})).elements as Seen[];
+		const see = async () => (await page("outline", {})).elements as Seen[];
 		const control = (elements: Seen[], name: string) => elements.find((each) => each.name === name)!;
 		const logged = async () => (await page("inspect", { selector: "#log", include: ["html"] })).elements[0].html as string;
 		let seen = await see();
@@ -163,18 +157,18 @@ export async function testPageTools(origin: string, call: PageCall): Promise<Ste
 
 		await visit("/nested");
 		const nlog = async () => (await page("inspect", { selector: "#log", include: ["html"] })).elements[0].html as string;
-		const nested = await page("snapshot", {});
+		const nested = await page("outline", {});
+		const nestedText = nested.lines.join("\n") as string;
 		const deepRef = (name: string) => control(nested.elements as Seen[], name).ref;
 		step("a snapshot reaches shadow roots and same-origin frames",
 			control(nested.elements, "Shadow Open") && control(nested.elements, "Shadow Closed")
 			&& control(nested.elements, "Frame field") && control(nested.elements, "Frame button")
-			&& nested.text.includes("[Inside page components]") && nested.text.includes("Shadowed words") && nested.text.includes("Sealed words")
-			&& nested.text.includes('[Frame "Inner frame"]') && nested.text.includes("Frame words"),
+			&& ["Shadowed words", "Sealed words", 'frame "Inner frame":\n  Frame words'].every((words) => nestedText.includes(words)),
 			nested.elements.map((each: Seen) => each.name).join("|"));
 		step("a snapshot excludes shadow styles and hidden content",
-			!["private-css", "Hidden shadow child", "Hidden shadow host", "Hidden boxless child"].some((text) => nested.text.includes(text)), nested.text);
+			!["private-css", "Hidden shadow child", "Hidden shadow host", "Hidden boxless child"].some((text) => nestedText.includes(text)), nestedText);
 		step("a snapshot includes visible text from boxless shadow hosts and children",
-			nested.text.includes("Boxless host words") && nested.text.includes("Boxless child words"), nested.text);
+			nestedText.includes("Boxless host words") && nestedText.includes("Boxless child words"), nestedText);
 
 		await act.click(deepRef("Shadow Open"));
 		await act.click(deepRef("Shadow Closed"));
@@ -185,7 +179,7 @@ export async function testPageTools(origin: string, call: PageCall): Promise<Ste
 
 		const frameBox = (await page("inspect", { ref: deepRef("Frame button"), include: ["box"] })).elements[0].box;
 		await act.clickAt({ x: frameBox.x + frameBox.width / 2, y: frameBox.y + frameBox.height / 2 });
-		const frameText = (await page("snapshot", {})).text;
+		const frameText = await text();
 		step("a frame element's box is in viewport coordinates and a coordinate click lands",
 			frameBox.inViewport === true && frameText.includes("frame-clicked"), JSON.stringify(frameBox));
 
@@ -203,8 +197,8 @@ export async function testPageTools(origin: string, call: PageCall): Promise<Ste
 		const state = await page("changes", { ref: reveal, receiptId });
 		const other = await page("changes", { receiptId: otherReceiptId });
 		step("settled reports what an action revealed and the target's new state",
-			state?.appeared?.some((each: Seen) => each.name === "Item A") && state.target?.expanded === true &&
-			other && !other.appeared?.some((each: Seen) => each.name === "Item A"), JSON.stringify({ state, other }));
+			/^menu: menuitem "Item A" \[/m.test(state?.appeared?.join("\n")) && state.appeared.some((line: string) => line.endsWith("reveal")) && state.target?.expanded === true &&
+			other && !other.appeared?.some((line: string) => line.includes("Item A")), JSON.stringify({ state, other }));
 
 		const attached = await act.upload(deepRef("Attach"), [{ name: "otter.txt", type: "text/plain", data: new TextEncoder().encode("otter") }]);
 		const uploadLog = await nlog();
@@ -212,8 +206,8 @@ export async function testPageTools(origin: string, call: PageCall): Promise<Ste
 
 		await visit("/scroll");
 		const pane = (await page("inspect", { selector: "#pane" })).elements[0].ref;
-		const inPane = await act.scroll({ ref: pane, pixels: 200 });
-		const paneEnd = await act.scroll({ ref: pane, pixels: 5_000 });
+		const inPane = await act.scroll({ at: { ref: pane }, pixels: 200 });
+		const paneEnd = await act.scroll({ at: { ref: pane }, pixels: 5_000 });
 		const onPage = await act.scroll({ pixels: 300 });
 		step("page_scroll by pixels scrolls the list under it, says when it reaches the bottom, and the page under the viewport's middle",
 			/^Scrolled div "Messages" \(.+\) down 200 px, to 200 of \d+ px\.$/.test(inPane.detail) && / to the bottom\.$/.test(paneEnd.detail)
@@ -221,9 +215,9 @@ export async function testPageTools(origin: string, call: PageCall): Promise<Ste
 			[inPane.detail, paneEnd.detail, onPage.detail].join(" | "));
 
 		await visit("/inspect-csp");
-		const strict = await page("snapshot", { selector: "#scope", structure: true });
+		const strict = await page("outline", { selector: "#scope" });
 		const strictInspect = await page("inspect", { selector: "#inside" });
-		step("page tools work under a strict CSP", strict.structure.tables.length === 1 && strictInspect.elements[0].tag === "button");
+		step("page tools work under a strict CSP", strict.lines.includes("scoped-cell") && strictInspect.elements[0].tag === "button");
 	} catch (error) {
 		step("page tool scenario", false, String(error));
 	} finally {
