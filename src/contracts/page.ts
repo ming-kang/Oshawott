@@ -1,5 +1,5 @@
 import type { Properties } from "@earendil-works/pi-schema";
-import { arr, bool, bytes, int, map, method, nul, num, obj, oneOf, opt, remote, type Static, str, union } from "../lib/chord.ts";
+import { about, arr, bool, bytes, choice, int, map, method, nul, num, obj, opt, remote, type Static, str, union } from "../lib/chord.ts";
 import { MAX_FILE_BYTES } from "../lib/file-limits.ts";
 import { ClickCount, Modifiers, MouseButton } from "./browser.ts";
 import { TabHost } from "./hosts.ts";
@@ -48,16 +48,17 @@ export const Snapshot = obj({
 });
 export type Snapshot = Static<typeof Snapshot>;
 
-const InspectPart = oneOf("html", "attributes", "styles", "box");
+const InspectPart = choice(["html", "attributes", "styles", "box"]);
 export type InspectPart = Static<typeof InspectPart>;
 
+/** Also the parameters of page_inspect. */
 export const inspectArgs = {
-	ref: opt(str()),
-	selector: opt(str()),
-	include: opt(arr(InspectPart, { min: 1 })),
-	styles: opt(arr(str({ max: 64 }), { min: 1, max: 40 })),
-	maxElements: opt(int({ min: 1, max: LIMITS.inspectElementsMax })),
-	maxHtml: opt(int({ min: 100, max: LIMITS.htmlMax })),
+	ref: opt(about(str(), "The element, by its ref.")),
+	selector: opt(about(str(), "Or the elements this CSS selector matches in the top document; page components and frames are reached by ref.")),
+	include: opt(about(arr(InspectPart, { min: 1 }), "Default: all of them.")),
+	styles: opt(about(arr(str({ max: 64 }), { min: 1, max: 40 }), "CSS properties; default: common layout and visibility ones.")),
+	maxElements: opt(about(int({ min: 1, max: LIMITS.inspectElementsMax }), `Default ${LIMITS.inspectElements}.`)),
+	maxHtml: opt(about(int({ min: 100, max: LIMITS.htmlMax }), `Characters of HTML of each element, default ${LIMITS.html}.`)),
 };
 const InspectArgs = obj(inspectArgs);
 export type InspectArgs = Static<typeof InspectArgs>;
@@ -82,11 +83,15 @@ export const Inspection = obj({
 });
 export type Inspection = Static<typeof Inspection>;
 
+/** Also the parameters of page_extract. */
 export const extractArgs = {
-	selector: str({ min: 1 }),
-	fields: opt(map(str({ max: 300 }))),
-	ref: opt(str()),
-	limit: opt(int({ min: 1, max: LIMITS.extractItemsMax })),
+	selector: about(str({ min: 1 }), "CSS selector of the items, in the top document."),
+	ref: opt(about(str(), "Only items inside this element.")),
+	fields: opt(about(map(str({ max: 300 })),
+		"What to read in each item, by name. A CSS selector gives the text of its first match, \"\" that of the item itself; " +
+		"selector@attribute gives an attribute: a@href and img@src as absolute URLs, input@value as it is now. " +
+		"One that matches nothing is left out of the record. Default: the item's text.")),
+	limit: opt(about(int({ min: 1, max: LIMITS.extractItemsMax }), `Default ${LIMITS.extractItems}.`)),
 };
 const ExtractArgs = obj(extractArgs);
 export type ExtractArgs = Static<typeof ExtractArgs>;

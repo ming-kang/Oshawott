@@ -1,10 +1,11 @@
 import { AgentDoc, defineTool } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
+import { arr, int, num, obj, opt, str } from "@earendil-works/pi-schema";
 import type { ToolDetails } from "../../contracts/tool-details.ts";
 import { toBase64 } from "../../lib/base64.ts";
-import { arr, int, num, obj, opt, str } from "../../lib/chord.ts";
 import { chatFiles } from "../files.ts";
 import { BrowserCall, type BrowserToolsOptions, reply, requirePage } from "./call.ts";
+import { tabId } from "./params.ts";
 
 const SHOWN_LONG_SIDE = 1280;
 const SHOWN_MAX_ZOOM = 4;
@@ -50,12 +51,15 @@ const detailsOf = (screenshot: { width: number; height: number }, savedTo?: stri
 export const screenshotTool = (options: BrowserToolsOptions) => defineTool({
 	name: "page_screenshot",
 	description:
-		"Capture an image of the target tab's visible viewport, or of `region` [x0, y0, x1, y1] in viewport CSS " +
-		"pixels (the space page_inspect's `box` uses). With `saveTo`, the picture is saved at full resolution to that " +
-		"file of this chat (a .png name saves a PNG, any other a JPEG) instead of being shown: it needs no model that " +
-		"sees images, and a codemode script shows a saved one with `image(await tools.read({ path }))`. A tab in the " +
-		"background may have no picture to give: tab_activate it first.",
-	parameters: obj({ region: opt(arr(num(), { min: 4, max: 4 })), saveTo: opt(str()), tabId: opt(int()) }),
+		"Picture the tab's visible viewport. A tab in the background may have no picture to give: tab_activate it first.",
+	parameters: obj({
+		region: opt(arr(num(), { minItems: 4, maxItems: 4, description: "Only this part, enlarged: [x0, y0, x1, y1] in viewport CSS pixels." })),
+		saveTo: opt(str({
+			description: "Instead of showing the picture, save it at full resolution to this file of the chat, a PNG if so named, else " +
+				"a JPEG. That needs no model that sees images; a codemode script shows it with `image(await tools.read({ path }))`.",
+		})),
+		tabId,
+	}),
 	structuredOutputSchema: obj({ caption: str(), width: int(), height: int(), savedTo: opt(str()) }),
 	replay: "safe",
 	execute: async ({ region: given, saveTo, tabId: named }, api, context) => {

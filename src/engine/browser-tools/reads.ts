@@ -1,20 +1,21 @@
 import { defineTool } from "@earendil-works/pi-durable";
+import { bool, int, obj, opt, type Schema, str } from "@earendil-works/pi-schema";
 import { type ExtractArgs, extractArgs, Extraction, type InspectArgs, inspectArgs, type InspectedElement, Inspection, type OutlineArgs, Snapshot } from "../../contracts/page.ts";
 import { LIMITS } from "../../contracts/page-limits.ts";
 import { TOOL_PREVIEW_CHARS, type ToolDetails } from "../../contracts/tool-details.ts";
-import { bool, type Context, int, obj, opt, type Schema, str } from "../../lib/chord.ts";
+import type { Context } from "../../lib/chord.ts";
 import { clip } from "../../lib/text.ts";
-import { BrowserCall, type BrowserToolsOptions, type PageRef, reply, requirePage } from "./call.ts";
+import { BrowserCall, type BrowserToolsOptions, type PageRef, prepared, reply, requirePage } from "./call.ts";
+import { tabId } from "./params.ts";
 import { renderInspect, renderSnapshot } from "./render.ts";
-import { snapshotOf, type SnapshotWindow } from "./snapshot.ts";
-
-const tabId = opt(int());
+import { SNAPSHOT_CHARS, snapshotOf, type SnapshotWindow } from "./snapshot.ts";
 
 interface ReadTool<Args, Result> {
 	readonly name: string;
 	readonly description: string;
 	readonly parameters: Schema<Args & { tabId?: number }>;
 	readonly result: Schema<Result>;
+	prepare?(args: object): object;
 	/** Durable's tool `callers`: by default the model and code mode scripts. */
 	readonly callers?: readonly ("model" | "tools")[];
 	read(page: PageRef, args: Args, context: Context): Promise<Result>;
@@ -22,11 +23,12 @@ interface ReadTool<Args, Result> {
 	details(result: Result): ToolDetails;
 }
 
-function readTool<Args, Result>(options: BrowserToolsOptions, { name, description, parameters, result, callers, read, render, details }: ReadTool<Args, Result>) {
+function readTool<Args, Result>(options: BrowserToolsOptions, { name, description, parameters, prepare, result, callers, read, render, details }: ReadTool<Args, Result>) {
 	return defineTool({
 		name, description, parameters,
 		structuredOutputSchema: result,
 		replay: "safe",
+		...(prepare ? { prepareArguments: prepared(prepare) } : {}),
 		...(callers ? { callers } : {}),
 		execute: async (given, api, context) => {
 			const { tabId: named, ...args } = given;
@@ -78,16 +80,19 @@ export const pageReads = (options: BrowserToolsOptions) => [
 	readTool<OutlineArgs & SnapshotWindow, Snapshot>(options, {
 		name: "page_snapshot",
 		description:
-			"Read the page as an outline in reading order: its text, headings, lists, table rows (`a | b`) and regions, " +
-			"with what can be acted on in place, as `button \"Add to cart\" [b12]`: `b12` is its ref for the other page " +
-			"tools. It reaches into page components and same-origin frames; `frame` lines stand for frames from other " +
-			"sites, which it does not read. `find` keeps the lines that contain a text, with the ones around them; `links` " +
-			"adds where links lead; `ref` or `selector` (its first match, top document only) reads one part of the page; " +
-			"`textOffset` continues a cut outline. A selector that matches nothing is an error.",
+			"Read the page as an outline in reading order: its text, headings, lists, table rows (`a | b`) and regions, with " +
+			"what there is to act on in place, as `button \"Add to cart\" [b12]`, where b12 is its ref. It reaches into page " +
+			"components and same-origin frames; a `frame` line stands for a frame from another site, which is not read.",
 		parameters: obj({
-			ref: opt(str()), selector: opt(str()), find: opt(str({ min: 1 })), links: opt(bool()),
-			textOffset: opt(int({ min: 0 })), maxChars: opt(int({ min: 200, max: 200_000 })), tabId,
+			ref: opt(str({ description: "Read only this element." })),
+			selector: opt(str({ description: "Read only the first match of this CSS selector in the top document." })),
+			find: opt(str({ minLength: 1, description: "Keep only the lines that contain this text, with those around them." })),
+			links: opt(bool({ description: "Say where links lead." })),
+			textOffset: opt(int({ minimum: 0, description: "Where to go on in an outline that was cut." })),
+			maxChars: opt(int({ minimum: 200, maximum: 200_000, description: `Default ${SNAPSHOT_CHARS}.` })),
+			tabId,
 		}),
+		prepare: ({ structure: _dropped, ...args }: { structure?: unknown }) => args,
 		result: Snapshot,
 		read: async (page, { ref, selector, links, ...window }, context) => snapshotOf(await page.outline({ ref, selector, links }, context), window),
 		render: renderSnapshot,
@@ -95,13 +100,7 @@ export const pageReads = (options: BrowserToolsOptions) => [
 	}),
 	readTool<InspectArgs, Inspection>(options, {
 		name: "page_inspect",
-		description:
-			"Inspect elements by a `ref` from a snapshot or by a CSS `selector`: their outer HTML, attributes, " +
-			"computed styles and bounding box in viewport CSS pixels (the space page_screenshot regions and " +
-			"page_click coordinates use). `include` picks parts (default all); `styles` names CSS properties (default " +
-			"common layout and visibility ones). Each element gets a `ref` usable by the other page tools. A selector " +
-			"matches only the top document — page components and frames are reached through refs — and one that " +
-			"matches nothing is an error.",
+		description: "Read the HTML, attributes, computed styles and box, in viewport CSS pixels, of elements, each with its ref.",
 		parameters: obj({ ...inspectArgs, tabId }),
 		result: Inspection,
 		read: (page, args, context) => page.inspect(args, context),
@@ -111,13 +110,8 @@ export const pageReads = (options: BrowserToolsOptions) => [
 	readTool<ExtractArgs, Extraction>(options, {
 		name: "page_extract",
 		description:
-			"Read repeated items — results, cards, rows, comments — as records, for scripts that collect them across " +
-			"pages. Each visible element matching `selector` (top document; within `ref`'s subtree when given) is one " +
-			"record with its own `ref` for the other page tools. `fields` names the values to read in each item: a " +
-			"CSS selector whose first match gives its text (`\"\"` is the item itself), and `selector@attribute` its " +
-			"attribute instead (`a@href`, `img@src` come back as absolute URLs, `input@value` as the current value). " +
-			"A field nothing matches is left out of that record. Without `fields`, each record has the item's text. " +
-			`\`limit\` caps the items (default ${LIMITS.extractItems}). No match is an empty list, not an error.`,
+			"Read repeated items — results, cards, rows, comments — as records, each with a ref for the other page tools. " +
+			"Only visible items count, and none is an empty list, not an error.",
 		parameters: obj({ ...extractArgs, tabId }),
 		result: Extraction,
 		callers: ["tools"],

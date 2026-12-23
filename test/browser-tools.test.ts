@@ -155,7 +155,7 @@ test("inspect stores bounded previews without further truncating the model outpu
 test("non-http(s) tabs refuse page tools", async () => {
 	const f = await fixture([{ tabId: 7, windowId: 1, url: "chrome://settings/", title: "Settings", active: true }]);
 	try {
-		const result = await f.call("page_click", { ref: "e1" }, 7);
+		const result = await f.call("page_click", { at: "e1" }, 7);
 		assert.equal(result.isError, true);
 		assert.match(JSON.stringify(result.content), /only on http, https, and local file pages/);
 		assert.deepEqual(f.clicks, []);
@@ -180,7 +180,7 @@ test("an already open local file takes page tools but not navigation, and tracks
 		assert.equal((await f.call("page_inspect", { selector: "main" }, 7)).isError, false);
 		await f.settings.setPreference({ key: "confirmActions", enabled: true }, context);
 		await until(() => f.settings.preferences.value.confirmActions || undefined, "the preference");
-		const click = await f.call("page_click", { ref: "e1" }, 7, () => f.decide("allow", (asked) => assert.equal(asked.site, "笔记 一.html")));
+		const click = await f.call("page_click", { at: "e1" }, 7, () => f.decide("allow", (asked) => assert.equal(asked.site, "笔记 一.html")));
 		assert.equal(click.isError, false);
 		assert.deepEqual(f.clicks, [7]);
 		const navigation = await f.call("tab_navigate", { url: "file:///tmp/two.html" }, 7);
@@ -199,9 +199,9 @@ test("an already open local file takes page tools but not navigation, and tracks
 test("a closed target tab falls back to the active tab, and a named tab that is gone is an error", async () => {
 	const f = await fixture([tab(7, "example.com")]);
 	try {
-		assert.equal((await f.call("page_click", { ref: "e1" }, 99)).isError, false);
+		assert.equal((await f.call("page_click", { at: "e1" }, 99)).isError, false);
 		assert.deepEqual(f.clicks, [7]);
-		const named = await f.call("page_click", { ref: "e1", tabId: 99 });
+		const named = await f.call("page_click", { at: "e1", tabId: 99 });
 		assert.equal(named.isError, true);
 		assert.match(JSON.stringify(named.content), /No tab 99/);
 	} finally {
@@ -220,15 +220,15 @@ test("with confirmation on, unsafe page actions wait for allow/deny and refusals
 			assert.deepEqual(f.clicks, expectedClicks, "nothing is clicked while the request waits");
 			await f.chat.decide({ id: asked!.id, decision }, context);
 		};
-		const denied = await f.call("page_click", { ref: "e1" }, 7, answer("deny", []));
+		const denied = await f.call("page_click", { at: "e1" }, 7, answer("deny", []));
 		assert.equal(denied.isError, true);
 		assert.ok(JSON.stringify(denied.content).includes(DECLINED));
 		assert.deepEqual(f.clicks, []);
-		const allowed = await f.call("page_click", { ref: "e1" }, 7, answer("allow", []));
+		const allowed = await f.call("page_click", { at: "e1" }, 7, answer("allow", []));
 		assert.equal(allowed.isError, false);
 		assert.deepEqual(f.clicks, [7]);
 		assert.deepEqual(allowed.details, { kind: "page_action", element: { role: "button", name: "Buy now" } });
-		assert.equal((await f.call("page_click", { ref: "e1" }, 7, answer("allow", [7]))).isError, false);
+		assert.equal((await f.call("page_click", { at: "e1" }, 7, answer("allow", [7]))).isError, false);
 		assert.deepEqual(f.clicks, [7, 7]);
 		assert.equal((await f.call("page_snapshot", {}, 7)).isError, false);
 	} finally {
@@ -240,7 +240,7 @@ test("an action reports a navigation it caused and a receipt failure never fails
 	const moved = tab(7, "elsewhere.example");
 	const navigating = await fixture([tab(7, "example.com")], { browser: { settle: async () => ({ tab: moved }) } });
 	try {
-		const result = await navigating.call("page_click", { ref: "e1" }, 7);
+		const result = await navigating.call("page_click", { at: "e1" }, 7);
 		assert.equal(result.isError, false);
 		assert.match(JSON.stringify(result.content), /Navigated to https:\/\/elsewhere\.example\//);
 		assert.deepEqual(navigating.clicks, [7]);
@@ -251,7 +251,7 @@ test("an action reports a navigation it caused and a receipt failure never fails
 		browser: { settle: async () => { throw new Error("tab gone mid-navigation"); } },
 	});
 	try {
-		const result = await broken.call("page_click", { ref: "e1" }, 7);
+		const result = await broken.call("page_click", { at: "e1" }, 7);
 		assert.equal(result.isError, false);
 		assert.deepEqual(broken.clicks, [7]);
 	} finally {
@@ -280,7 +280,7 @@ test("a receipt shows the lines that appeared, the target's new state and tabs t
 		},
 	});
 	try {
-		const result = await f.call("page_click", { ref: "b1" }, 7);
+		const result = await f.call("page_click", { at: "b1" }, 7);
 		assert.equal(result.isError, false);
 		const output = result.content.map((part) => part.text ?? "").join("\n");
 		assert.match(output, /Now: button "Menu" \[b1\] expanded/);
@@ -288,6 +288,26 @@ test("a receipt shows the lines that appeared, the target's new state and tabs t
 		assert.match(output, /Opened tab 50: "new\.example" https:\/\/new\.example\/ — not the target; tab_activate it to work there\./);
 		assert.equal((await f.call("tab_close", { tabId: 50 })).isError, false);
 		assert.equal(f.chat.approvals.value.length, 0);
+	} finally {
+		await f.close();
+	}
+});
+
+test("an action takes its places as refs or points, and as chats from before gave them", async () => {
+	const places: unknown[] = [];
+	const acted = (...at: unknown[]) => {
+		places.push(...at);
+		return { done: { detail: "" } };
+	};
+	const f = await fixture([tab(7, "example.com")], { page: { click: async ({ at }) => acted(at), drag: async ({ from, to }) => acted(from, to) } });
+	const ref = { ref: "b1" };
+	const point = { x: 4, y: 5 };
+	try {
+		for (const args of [{ at: "b1" }, { at: [4, 5] }, ref, point]) assert.equal((await f.call("page_click", args, 7)).isError, false);
+		assert.deepEqual(places.splice(0), [ref, point, ref, point]);
+		for (const args of [{ from: "b1", to: [4, 5] }, { ref: "b1", toX: 4, toY: 5 }]) assert.equal((await f.call("page_drag", args, 7)).isError, false);
+		assert.deepEqual(places.splice(0), [ref, point, ref, point]);
+		assert.equal((await f.call("page_click", { x: 4 }, 7)).isError, true);
 	} finally {
 		await f.close();
 	}
@@ -313,7 +333,7 @@ test("actions of one turn run in order, and one that fails keeps the ones after 
 	const turn = async (...texts: string[]) => {
 		f.faux.setResponses([
 			fauxAssistantMessage([
-				...texts.map((text) => fauxToolCall("page_type", { ref: "e1", text })), fauxToolCall("page_click", { ref: "e2" }), fauxToolCall("page_snapshot", {}),
+				...texts.map((text) => fauxToolCall("page_type", { ref: "e1", text })), fauxToolCall("page_click", { at: "e2" }), fauxToolCall("page_snapshot", {}),
 			], { stopReason: "toolUse" }),
 			fauxAssistantMessage("Done."),
 		]);
@@ -520,7 +540,7 @@ test("site approval covers this origin only, including later calls, and expires 
 			fauxAssistantMessage([open("https://example.com/a"), open("https://example.com/b"), open("http://example.com/")], { stopReason: "toolUse" }),
 			fauxAssistantMessage(open("https://example.com/c"), { stopReason: "toolUse" }),
 			fauxAssistantMessage(open("https://example.com:8080/"), { stopReason: "toolUse" }),
-			fauxAssistantMessage(fauxToolCall("page_click", { tabId: 8, ref: "e1" }), { stopReason: "toolUse" }),
+			fauxAssistantMessage(fauxToolCall("page_click", { tabId: 8, at: "e1" }), { stopReason: "toolUse" }),
 			fauxAssistantMessage(fauxToolCall("tab_close", { tabId: 7 }), { stopReason: "toolUse" }),
 			fauxAssistantMessage("Done."),
 		]);
@@ -580,7 +600,7 @@ test("a new queued message revokes site scope on parked questions, even after re
 	const f = await fixture([target], { storage: persistentStorage() });
 	try {
 		await f.settings.setPreference({ key: "confirmActions", enabled: true }, context);
-		await f.start("page_click", { ref: "e1" }, 7);
+		await f.start("page_click", { at: "e1" }, 7);
 		const question = await until(() => f.chat.approvals.value[0]);
 		assert.equal(question.origin, "https://example.com");
 		await f.chat.send({ text: "next", requestId: "queued", whenBusy: "followUp" }, context);
@@ -616,7 +636,7 @@ test("a waiting approval outlives a recycled Engine, and Stop withdraws one", as
 		await f.settings.setPreference({ key: "confirmActions", enabled: true }, context);
 		await until(() => f.settings.preferences.value.confirmActions || undefined, "the preference");
 		const asked = () => until(() => f.chat.approvals.value[0], "the approval request");
-		const clicked = await f.call("page_click", { ref: "e1" }, 7, async () => {
+		const clicked = await f.call("page_click", { at: "e1" }, 7, async () => {
 			const before = await asked();
 			await until(() => badges.at(-1) === "1", "badge recovered after a failed write");
 			badges.length = 0;
@@ -630,13 +650,13 @@ test("a waiting approval outlives a recycled Engine, and Stop withdraws one", as
 		assert.deepEqual(f.clicks, [7]);
 		assert.equal(f.chat.approvals.value.length, 0);
 
-		await f.start("page_click", { ref: "e1" }, 7);
+		await f.start("page_click", { at: "e1" }, 7);
 		await asked();
 		await f.chat.abort(context);
 		await until(() => f.chat.approvals.value.length === 0 || undefined, "the question Stop withdrew");
 		await until(() => badges.at(-1) === "", "badge cleared after Stop");
 
-		const denied = await f.call("page_click", { ref: "e1" }, 7, async () => {
+		const denied = await f.call("page_click", { at: "e1" }, 7, async () => {
 			const waiting = await asked();
 			await f.settings.setPreference({ key: "confirmActions", enabled: false }, context);
 			await until(() => !f.settings.preferences.value.confirmActions || undefined, "confirmation off");
@@ -664,7 +684,7 @@ describe("a page that stops answering", { concurrency: true }, () => {
 			},
 		});
 		try {
-			await f.start("page_click", { ref: "e1" }, 7);
+			await f.start("page_click", { at: "e1" }, 7);
 			const click = await until(() => {
 				const results = (f.chat.view.value?.entries ?? []).filter((entry) => entry.kind === "pi.tool-result");
 				return results.at(-1)?.model?.[0] as unknown as ToolResult | undefined;
@@ -806,7 +826,7 @@ test("with native input, an action goes through the browser's input where the pa
 		},
 	});
 	try {
-		const click = await f.call("page_click", { ref: "e1", count: 2 }, 7);
+		const click = await f.call("page_click", { at: "e1", count: 2 }, 7);
 		assert.equal(click.isError, false);
 		assert.match(textOf(click), /Clicked button "Buy now"\./);
 		const steps: InputStep[] = [
@@ -828,12 +848,12 @@ test("with native input, an action goes through the browser's input where the pa
 		assert.match(textOf(wheel), /Scrolled the page down 300 px, to the bottom\./);
 
 		widget = true;
-		await f.call("page_click", { ref: "e1" }, 7);
+		await f.call("page_click", { at: "e1" }, 7);
 		assert.deepEqual(log.splice(0), ["click natively"]);
 
 		widget = false;
 		await f.settings.setPreference({ key: "nativeInput", enabled: false }, context);
-		await f.call("page_click", { ref: "e1" }, 7);
+		await f.call("page_click", { at: "e1" }, 7);
 		assert.deepEqual(log.splice(0), ["click"]);
 	} finally {
 		await f.close();
@@ -875,7 +895,7 @@ test("a dialog an action opens is reported without waiting on the frozen page, a
 		},
 	});
 	try {
-		const click = await f.call("page_click", { ref: "e1" }, 7);
+		const click = await f.call("page_click", { at: "e1" }, 7);
 		assert.equal(click.isError, false);
 		assert.match(textOf(click), /waits on a confirm dialog: “Delete it\?”.*page_dialog/);
 		assert.equal(changesAsked, 0, "a frozen page is not asked what changed");

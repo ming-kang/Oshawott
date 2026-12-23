@@ -18,7 +18,7 @@ function answer(snapshot: Extract<ToolDetails, { kind: "page_snapshot" }> | unde
 	const rows = elements.map(([, role, name = "", ref]) => `| \`${ref}\` | ${role} | ${name.replace(/\|/g, "\\|") || "—"} |`).join("\n");
 	const size = zh ? `${[...text.replace(/\s+/g, "")].length} 个字符` : `${text.split(/\s+/).filter(Boolean).length} words`;
 	const host = new URL(snapshot.url).host || (zh ? "这个页面" : "this page");
-	const click = JSON.stringify({ tool: "page_click", args: { ref: elements[0]?.[3] ?? "b1" } }, null, 2);
+	const click = JSON.stringify({ tool: "page_click", args: { at: elements[0]?.[3] ?? "b1" } }, null, 2);
 	return (
 		zh
 			? [
@@ -174,7 +174,7 @@ export function demoProvider() {
 		}
 		if (last?.role === "toolResult" && last.toolName === "page_snapshot" && clicking && !last.isError) {
 			const ref = readToolDetails(last.details, "page_snapshot")?.firstButtonRef;
-			if (ref) return fauxAssistantMessage([fauxToolCall("page_click", { ref })], { stopReason: "toolUse" });
+			if (ref) return fauxAssistantMessage([fauxToolCall("page_click", { at: ref })], { stopReason: "toolUse" });
 		}
 		if (last?.role === "toolResult") {
 			const text = textOf(last);

@@ -1,23 +1,19 @@
 import { getOrThrow } from "@earendil-works/pi-durable/env";
+import { arr, bool, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { ClickCount, type InputStep, Modifiers, MouseButton } from "../../contracts/browser.ts";
-import type { Point, Spot, Upload } from "../../contracts/page.ts";
+import type { Point, Upload } from "../../contracts/page.ts";
+import { atArgs, dragArgs } from "../../contracts/tool-args.ts";
 import { mimeForPath } from "../../lib/mime.ts";
-import { arr, bool, int, num, obj, opt, str } from "../../lib/chord.ts";
+import { about } from "../../lib/chord.ts";
 import { MAX_FILE_BYTES } from "../../lib/file-limits.ts";
 import { chatFiles } from "../files.ts";
 import { actionTool, aimed } from "./action.ts";
 import type { BrowserToolsOptions } from "./call.ts";
+import { place, spotOf, tabId } from "./params.ts";
 
 const TRANSFER_MS = 60_000;
 const DRAG_STEPS = 8;
 const QUOTED = 80;
-const tabId = opt(int());
-
-function spotOf({ ref, x, y }: { ref?: string | undefined; x?: number | undefined; y?: number | undefined }, invalid: string): Spot {
-	if (ref !== undefined && x === undefined && y === undefined) return { ref };
-	if (ref === undefined && x !== undefined && y !== undefined) return { x, y };
-	throw new Error(invalid);
-}
 
 const elementOf = (ref: string | undefined) => ref === undefined ? undefined : { ref };
 
@@ -39,18 +35,23 @@ function dragSteps(from: Point, to: Point): InputStep[] {
 	return [...steps, { kind: "pause", ms: 50 }, { kind: "up", ...to, ...held }];
 }
 
+const modifiers = opt(about(Modifiers, "Keys held meanwhile."));
+
 export const pageActions = (options: BrowserToolsOptions) => [
 	actionTool(options, {
 		name: "page_click",
 		description:
-			"Click the element with this `ref`, or at viewport coordinates `x`/`y` (the space of page_screenshot " +
-			"and page_inspect's `box`, for things no snapshot names like canvas controls): pass a ref, or x and y " +
-			"together. The target is scrolled into view, pressed and released as a pointer would. `button` makes " +
-			"it a right or middle click, `count` a double or triple click, `modifiers` holds keys during it. Use it " +
-			"for buttons, links, checkboxes, radios, tabs and menu items.",
-		parameters: obj({ ref: opt(str()), x: opt(num()), y: opt(num()), button: opt(MouseButton), count: opt(ClickCount), modifiers: opt(Modifiers), tabId }),
-		plan: ({ button = "left", count = 1, modifiers, ...place }) => {
-			const at = spotOf(place, "Pass either a ref, or x and y together.");
+			"Click an element or a point, as a pointer would: buttons, links, checkboxes, radios, tabs, menu items. Points, which " +
+			"page_screenshot and page_inspect's box share, are for what has no ref, such as things drawn on a canvas.",
+		parameters: obj({
+			at: place("An element's ref, such as b12."),
+			button: opt(about(MouseButton, "Default left.")),
+			count: opt(about(ClickCount, "2 is a double click, 3 a triple one.")),
+			modifiers, tabId,
+		}),
+		prepare: atArgs,
+		plan: ({ at: where, button = "left", count = 1, modifiers }) => {
+			const at = spotOf(where);
 			return {
 				on: at,
 				start: async (page, start, context) => aimed(await page.click({ at, button, count, modifiers: modifiers ?? [], ...start }, context), (aim, { input }) =>
@@ -61,12 +62,17 @@ export const pageActions = (options: BrowserToolsOptions) => [
 	actionTool(options, {
 		name: "page_type",
 		description:
-			"Type text into the text field or editable element with this `ref`, replacing its content; `submit` presses " +
-			"Enter after it. A ref naming a page component types into the field it hosts inside. Without `ref` it types " +
-			"into the field that has the keyboard focus — with native input, also one inside another site's frame, " +
-			"focused by a page_click at its coordinates. Not for dropdowns (page_select) or checkboxes (page_click). " +
-			"The result reports the value the field actually holds, which the page may have reformatted or rejected.",
-		parameters: obj({ ref: opt(str()), text: str(), submit: opt(bool()), tabId }),
+			"Type into a text field or editable element, replacing what it holds. The result gives the value the field then has, " +
+			"which the page may have reformatted or rejected. Dropdowns take page_select, checkboxes page_click.",
+		parameters: obj({
+			ref: opt(str({
+				description: "The field, or a page component that holds one. Default: the field with the keyboard focus, which with " +
+					"native input may be in a frame from another site, after a page_click at a point in it.",
+			})),
+			text: str(),
+			submit: opt(bool({ description: "Press Enter after it." })),
+			tabId,
+		}),
 		plan: ({ ref, text, submit = false }) => ({
 			on: elementOf(ref),
 			does: `“${text.slice(0, QUOTED)}”`,
@@ -82,10 +88,8 @@ export const pageActions = (options: BrowserToolsOptions) => [
 	}),
 	actionTool(options, {
 		name: "page_select",
-		description:
-			"Choose an option of the `<select>` with this `ref`, by the option's visible label or its value. " +
-			"The result reports the option actually selected.",
-		parameters: obj({ ref: str(), option: str(), tabId }),
+		description: "Choose an option of a dropdown (a `<select>`). The result gives the option it then has.",
+		parameters: obj({ ref: str(), option: str({ description: "Its visible label, or its value." }), tabId }),
 		plan: ({ ref, option }) => ({
 			on: { ref },
 			does: option,
@@ -95,10 +99,13 @@ export const pageActions = (options: BrowserToolsOptions) => [
 	actionTool(options, {
 		name: "page_press",
 		description:
-			"Press a key (Enter, Escape, Tab, ArrowDown, a letter…) on the element with this `ref`, or on the focused " +
-			"element. Enter submits a field's form and activates a button or link. It sends key events to the page: it " +
-			"does not type text (page_type) and cannot trigger browser shortcuts.",
-		parameters: obj({ key: str({ min: 1, max: 32 }), ref: opt(str()), modifiers: opt(Modifiers), tabId }),
+			"Press a key on an element: Enter submits a field's form and activates a button or link. It types no text (page_type " +
+			"does) and triggers no browser shortcuts.",
+		parameters: obj({
+			key: str({ minLength: 1, maxLength: 32, description: "Enter, Escape, Tab, ArrowDown, a letter…" }),
+			ref: opt(str({ description: "Default: the element with the keyboard focus." })),
+			modifiers, tabId,
+		}),
 		plan: ({ key, ref, modifiers }) => ({
 			on: elementOf(ref),
 			does: key,
@@ -108,25 +115,28 @@ export const pageActions = (options: BrowserToolsOptions) => [
 	}),
 	actionTool(options, {
 		name: "page_hover",
-		description: "Move the pointer over the element with this `ref`, to open a hover menu or tooltip.",
-		parameters: obj({ ref: str(), tabId }),
+		description: "Move the pointer to a place, to open a hover menu or a tooltip.",
+		parameters: obj({ at: place("An element's ref."), tabId }),
+		prepare: atArgs,
 		safe: true,
-		plan: ({ ref }) => ({
-			on: { ref },
-			start: async (page, start, context) => aimed(await page.hover({ at: { ref }, ...start }, context), ({ at }, { input }) => input({ kind: "move", ...at })),
-		}),
+		plan: ({ at: where }) => {
+			const at = spotOf(where);
+			return {
+				on: at,
+				start: async (page, start, context) => aimed(await page.hover({ at, ...start }, context), ({ at }, { input }) => input({ kind: "move", ...at })),
+			};
+		},
 	}),
 	actionTool(options, {
 		name: "page_drag",
 		description:
-			"Drag from the element with this `ref` — or from viewport point `x`/`y` — and drop on the element with " +
-			"`toRef`, or at point `toX`/`toY`, as a pointer would: reordering lists, moving cards between columns, " +
-			"sliders, canvas objects. Both ends must be on screen together. The result reports what changed.",
-		parameters: obj({ ref: opt(str()), x: opt(num()), y: opt(num()), toRef: opt(str()), toX: opt(num()), toY: opt(num()), tabId }),
-		plan: ({ ref, x, y, toRef, toX, toY }) => {
-			const invalid = "Pass where the drag starts — ref, or x and y — and where it ends — toRef, or toX and toY.";
-			const from = spotOf({ ref, x, y }, invalid);
-			const to = spotOf({ ref: toRef, x: toX, y: toY }, invalid);
+			"Drag from one place and drop at another, as a pointer would: reorder a list, move a card, set a slider. Both must " +
+			"be on screen together.",
+		parameters: obj({ from: place("The ref of what to drag."), to: place("The ref of what to drop it on."), tabId }),
+		prepare: dragArgs,
+		plan: (ends) => {
+			const from = spotOf(ends.from);
+			const to = spotOf(ends.to);
 			return {
 				on: from,
 				start: async (page, start, context) => aimed(await page.drag({ from, to, ...start }, context), (aim, { input }) => input(...dragSteps(aim.from, aim.to))),
@@ -136,26 +146,34 @@ export const pageActions = (options: BrowserToolsOptions) => [
 	actionTool(options, {
 		name: "page_scroll",
 		description:
-			"Scroll the element with this `ref` into view. With `pixels` (negative: up), scroll by that much whatever " +
-			"scrolls there, as a mouse wheel would: the page, or a panel or list inside it — under `ref`, or else under " +
-			"the middle of the viewport. With neither, scroll a screenful down. Says what scrolled and whether it reached " +
-			"the top or bottom, and reports what the scroll loaded, like an action.",
-		parameters: obj({ ref: opt(str()), pixels: opt(int()), tabId }),
-		safe: true,
-		plan: ({ ref, pixels }) => ({
-			on: elementOf(ref),
-			start: async (page, start, context) => aimed(await page.scroll({ at: elementOf(ref), pixels, ...start }, context), ({ at, deltaY }, { input }) =>
-				input({ kind: "move", ...at }, { kind: "wheel", ...at, deltaY })),
+			"Bring an element into view, or scroll whatever scrolls at a place as a mouse wheel would: the page, or a panel or " +
+			"list in it. Says what scrolled and whether it reached the end, and reports what that loaded.",
+		parameters: obj({
+			at: opt(place("An element's ref. Default: the middle of the viewport.")),
+			pixels: opt(int({ description: "How far, negative for up. Default: until the element is in view, else a screenful down." })),
+			tabId,
 		}),
+		prepare: atArgs,
+		safe: true,
+		plan: ({ at: where, pixels }) => {
+			const at = where === undefined ? undefined : spotOf(where);
+			return {
+				on: at,
+				start: async (page, start, context) => aimed(await page.scroll({ at, pixels, ...start }, context), ({ at, deltaY }, { input }) =>
+					input({ kind: "move", ...at }, { kind: "wheel", ...at, deltaY })),
+			};
+		},
 	}),
 	actionTool(options, {
 		name: "page_upload",
 		description:
-			"Attach files from this chat's files to a file input: `ref` is the input, its label, or the element " +
-			"holding it (page components and frames included); `paths` names files in this chat (up to 10, " +
-			`${MAX_FILE_BYTES / 1024 / 1024} MiB total). The result reports the files attached and any that do ` +
-			"not match the input's `accept`.",
-		parameters: obj({ ref: str(), paths: arr(str(), { min: 1, max: 10 }), tabId }),
+			"Attach files from this chat's files to a file input. The result names those attached and any that do not match what " +
+			"the input accepts.",
+		parameters: obj({
+			ref: str({ description: "The input, its label, or the element or page component that holds it." }),
+			paths: arr(str(), { minItems: 1, maxItems: 10, description: `At most ${MAX_FILE_BYTES / 1024 / 1024} MiB together.` }),
+			tabId,
+		}),
 		plan: async ({ ref, paths }, { api, context }) => {
 			const env = chatFiles(api);
 			const files: Upload[] = [];

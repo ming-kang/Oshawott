@@ -1,13 +1,16 @@
 import { defineTool } from "@earendil-works/pi-durable";
+import { arr, bool, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { HistoryMove, type Tab, TabSchema } from "../../contracts/browser.ts";
 import type { ToolDetails } from "../../contracts/tool-details.ts";
-import { arr, bool, int, obj, opt, str } from "../../lib/chord.ts";
+import { about } from "../../lib/chord.ts";
 import { KeyedSerial } from "../../lib/serial.ts";
 import { isHttpUrl } from "../../lib/urls.ts";
 import { withdrawApproval } from "../approvals.ts";
 import { bindOrigin, forgetTab, recordOpened, retarget } from "../target.ts";
 import { BrowserCall, type BrowserToolsOptions, originOf, reply } from "./call.ts";
+import { tabId } from "./params.ts";
 
+const URL_HELP = "http or https; a bare host such as example.com or localhost:3000 opens as https.";
 const HISTORY_LABELS: Record<HistoryMove, string> = { back: "← back", forward: "→ forward", reload: "↻ reload" };
 
 function openableUrl(raw: string): string {
@@ -49,7 +52,7 @@ export function tabTools(options: BrowserToolsOptions) {
 			description:
 				"Open a URL in a new tab and make it the target of the page tools; returns once the page has loaded. " +
 				"To go somewhere in the tab you are already working in, use tab_navigate.",
-			parameters: obj({ url: str(), active: opt(bool()) }),
+			parameters: obj({ url: str({ description: URL_HELP }), active: opt(bool({ description: "Default true: bring it to the front." })) }),
 			structuredOutputSchema: TabSchema,
 			executionMode: "sequential",
 			cancel: withdrawApproval,
@@ -73,10 +76,9 @@ export function tabTools(options: BrowserToolsOptions) {
 		defineTool({
 			name: "tab_navigate",
 			description:
-				"Load a URL in the target tab — a bare host like example.com or localhost:3000 opens as https — or " +
-				"move in its history: `back`, `forward` or `reload`; returns once the page has loaded, " +
-				"which has none of the earlier refs.",
-			parameters: obj({ url: opt(str()), history: opt(HistoryMove), tabId: opt(int()) }),
+				"Load a URL in the tab, or move in its history; returns once the page has loaded, which has none of the " +
+				"earlier refs.",
+			parameters: obj({ url: opt(str({ description: URL_HELP })), history: opt(about(HistoryMove, "Instead of a url.")), tabId }),
 			structuredOutputSchema: TabSchema,
 			executionMode: "sequential",
 			cancel: withdrawApproval,

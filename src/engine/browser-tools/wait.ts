@@ -1,8 +1,9 @@
 import { defineTool, type ToolPark } from "@earendil-works/pi-durable";
+import { bool, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { type Expected, MAX_WAIT_MS } from "../../contracts/page.ts";
-import { bool, int, obj, opt, str } from "../../lib/chord.ts";
 import { sleep } from "../../lib/time.ts";
 import { BrowserCall, type BrowserToolsOptions, reply, requirePage } from "./call.ts";
+import { tabId } from "./params.ts";
 
 const DEFAULT_MS = 5_000;
 const MAX_MS = 86_400_000;
@@ -38,13 +39,17 @@ async function watchPage(call: BrowserCall, tabId: number, expected: Expected, g
 export const waitTool = (options: BrowserToolsOptions) => defineTool({
 	name: "page_wait",
 	description:
-		"Wait until a visible element matches `selector` or the page shows `text` (`gone`: until it no longer does), " +
-		`at most \`timeoutMs\` (default ${DEFAULT_MS}; up to ${MAX_MS}, a day, for work the page finishes later, ` +
-		"such as an export or a report — the page may reload or navigate meanwhile; past ten minutes the page is checked " +
-		"about once a minute, and the user can stop the wait). With neither, just waits that long. " +
-		"`ok` is false when the time ran out. `selector` matches the top document only: it does not reach " +
-		"into page components or frames. Use it after an action whose result loads later.",
-	parameters: obj({ selector: opt(str()), text: opt(str({ min: 1 })), gone: opt(bool()), timeoutMs: opt(int({ min: 0, max: MAX_MS })), tabId: opt(int()) }),
+		"Wait for what comes later: until a visible element matches `selector` or the page shows `text`, or, with neither, just " +
+		"for `timeoutMs`. `ok` is false when the time ran out. The page may reload or navigate meanwhile. A long wait suits work " +
+		"the page finishes later, such as an export: past ten minutes the page is checked about once a minute, and the user can " +
+		"stop the wait.",
+	parameters: obj({
+		selector: opt(str({ description: "CSS selector, in the top document only." })),
+		text: opt(str({ minLength: 1 })),
+		gone: opt(bool({ description: "Wait until it is no longer there." })),
+		timeoutMs: opt(int({ minimum: 0, maximum: MAX_MS, description: `Default ${DEFAULT_MS}; at most a day.` })),
+		tabId,
+	}),
 	structuredOutputSchema: Waited,
 	executionMode: "sequential",
 	replay: "safe",

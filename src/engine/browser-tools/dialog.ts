@@ -1,9 +1,10 @@
 import { defineTool } from "@earendil-works/pi-durable";
+import { bool, obj, opt, str } from "@earendil-works/pi-schema";
 import type { Dialog, NativeUnavailable } from "../../contracts/browser.ts";
 import type { ToolDetails } from "../../contracts/tool-details.ts";
-import { bool, int, obj, opt, str } from "../../lib/chord.ts";
 import { withdrawApproval } from "../approvals.ts";
 import { BrowserCall, type BrowserToolsOptions, reply } from "./call.ts";
+import { tabId } from "./params.ts";
 import { ActionResult, receiptOf } from "./receipt.ts";
 
 /** A debugger that just attached reports a dialog already open a moment later. */
@@ -21,11 +22,13 @@ const askedBy = ({ type, message }: Dialog) => type === "beforeunload" ? "the qu
 export const dialogTool = (options: BrowserToolsOptions) => defineTool({
 	name: "page_dialog",
 	description:
-		"Answer the JavaScript dialog the target tab's page waits on — a confirm, a prompt, or a question whether to " +
-		"leave the page: `accept` true is OK (or Leave), false is Cancel (or Stay); `text` fills a prompt before it is " +
-		"accepted. Page action results report a dialog when one opens; until it is answered the page is frozen and the " +
-		"other page tools fail. Alerts need no answer: they are accepted at once and reported.",
-	parameters: obj({ accept: bool(), text: opt(str({ max: 10_000 })), tabId: opt(int()) }),
+		"Answer the confirm, prompt or leave-page question that freezes the tab's page: until then the other page tools fail on " +
+		"it. An action's result reports one that opens. Alerts need no answer: they are accepted at once and reported.",
+	parameters: obj({
+		accept: bool({ description: "true is OK or Leave, false is Cancel or Stay." }),
+		text: opt(str({ maxLength: 10_000, description: "What to enter in a prompt." })),
+		tabId,
+	}),
 	structuredOutputSchema: ActionResult,
 	executionMode: "sequential",
 	replay: "unsafe",

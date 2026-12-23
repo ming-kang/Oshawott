@@ -1,4 +1,4 @@
-import { arr, bool, int, lit, method, nul, num, obj, oneOf, opt, remote, type Static, str, union } from "../lib/chord.ts";
+import { arr, bool, choice, int, lit, method, nul, num, obj, oneOf, opt, remote, type Static, str, union } from "../lib/chord.ts";
 import { BrokerHost } from "./hosts.ts";
 
 /** While a dialog is open, the page's scripts, the page tools' included, are frozen. */
@@ -27,16 +27,16 @@ export const TabSchema = obj({
 });
 export type Tab = Static<typeof TabSchema>;
 
-export const HistoryMove = oneOf("back", "forward", "reload");
+export const HistoryMove = choice(["back", "forward", "reload"]);
 export type HistoryMove = Static<typeof HistoryMove>;
 
 export type Dialog = Static<typeof DialogSchema>;
 export type Request = Static<typeof RequestSchema>;
 
-export const MouseButton = oneOf("left", "right", "middle");
+export const MouseButton = choice(["left", "right", "middle"]);
 export type MouseButton = Static<typeof MouseButton>;
 export const ClickCount = int({ min: 1, max: 3 });
-export const Modifiers = arr(oneOf("Alt", "Control", "Meta", "Shift"), { max: 4 });
+export const Modifiers = arr(choice(["Alt", "Control", "Meta", "Shift"]), { max: 4 });
 export type Modifiers = Static<typeof Modifiers>;
 
 const at = { x: num(), y: num() };

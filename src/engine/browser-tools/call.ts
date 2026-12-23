@@ -36,6 +36,10 @@ export const UNANSWERED = `The page did not answer within ${PAGE_ANSWER_MS / 100
 export const reply = (...parts: (string | undefined)[]) =>
 	[{ type: "text" as const, text: parts.filter((part) => part !== undefined).join("\n") }];
 
+/** Durable's `prepareArguments` for arguments that chats from before gave otherwise; anything else is left to validation. */
+export const prepared = (prepare: (args: Record<string, unknown>) => object) => (args: unknown) =>
+	(typeof args === "object" && args !== null && !Array.isArray(args) ? prepare(args as Record<string, unknown>) : args) as never;
+
 export const originOf = (url: string): string | undefined => httpOrigin(url) ?? (isFileUrl(url) ? withoutHash(url) : undefined);
 
 function siteOf(url: string): string {

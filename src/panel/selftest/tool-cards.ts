@@ -61,6 +61,9 @@ export async function testToolCards() {
 		&& !press.element.querySelector(".tool-panel-head")
 		&& press.element.querySelector<HTMLElement>(".tool-panel")?.dataset.headless === "true";
 
+	const dragged = new ToolCard("page_drag", { from: "b1", to: [4, 5] });
+	const draggedBefore = new ToolCard("page_drag", { ref: "b1", toX: 4, toY: 5 });
+
 	const errorCard = new ToolCard("fetch", { url: "https://denied.example/" });
 	errorCard.setResult("<harness>\n[error] Connection refused\n</harness>", true);
 	const errorLine = errorCard.element.querySelector(".tool-error")?.textContent;
@@ -148,6 +151,7 @@ export async function testToolCards() {
 		{ name: "shortened inspect cards say the preview is truncated and can switch to the original tool output", ok: Boolean(inspectPreview && inspectRaw) },
 		{ name: "snapshot metadata uses details, not model-facing JSON", ok: snapshotMeta === `UI title · ${t("tool.elements", 3)}` && untypedSnapshotIgnored, detail: snapshotMeta },
 		{ name: "edit and write cards render diff and file content cleanly with raw fallback toggle", ok: hasDiff && rawToggleWorks && writeOmitsJson && pressHeadlessKeycaps },
+		{ name: "action cards show their places, also in chats from before `at`", ok: metaOf(dragged) === "b1 → 4, 5" && metaOf(draggedBefore) === metaOf(dragged), detail: metaOf(draggedBefore) },
 		{ name: "Transcript forwards result details to running and orphaned cards", ok: forwarded },
 		{ name: "failed cards surface the first error line under the summary", ok: errorLine === "Connection refused" && codeErrorLine === "Error: boom" && noDuplicateResultLabel, detail: `${errorLine} / ${codeErrorLine}` },
 		{ name: "long tool runs fold into one counted group, still delivering results", ok: foldOk },

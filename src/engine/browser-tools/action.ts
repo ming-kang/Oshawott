@@ -3,7 +3,7 @@ import type { Dialog, InputStep, NativeUnavailable } from "../../contracts/brows
 import type { Performed, Point, Spot } from "../../contracts/page.ts";
 import type { Context, Schema } from "../../lib/chord.ts";
 import { withdrawApproval } from "../approvals.ts";
-import { BrowserCall, type BrowserToolsOptions, type PageRef, reply, requirePage } from "./call.ts";
+import { BrowserCall, type BrowserToolsOptions, type PageRef, prepared, reply, requirePage } from "./call.ts";
 import { ActionResult, receiptOf } from "./receipt.ts";
 
 const STALL_MS = 10_000;
@@ -46,6 +46,7 @@ interface ActionTool<Args extends { tabId?: number }> {
 	readonly name: string;
 	readonly description: string;
 	readonly parameters: Schema<Args>;
+	prepare?(args: Readonly<Record<string, unknown>>): object;
 	/** Safe actions replay after an interruption and need no confirmation. */
 	readonly safe?: true;
 	plan(args: Args, call: BrowserCall): PageAction | Promise<PageAction>;
@@ -62,12 +63,13 @@ async function perform(call: BrowserCall, page: PageRef, tabId: number, action: 
 }
 
 export function actionTool<Args extends { tabId?: number }>(options: BrowserToolsOptions, tool: ActionTool<Args>) {
-	const { name, description, parameters, safe } = tool;
+	const { name, description, parameters, prepare, safe } = tool;
 	return defineTool({
 		name, description, parameters,
 		structuredOutputSchema: ActionResult,
 		executionMode: "sequential",
 		replay: safe ? "safe" : "unsafe",
+		...(prepare ? { prepareArguments: prepared(prepare) } : {}),
 		...(safe ? {} : { cancel: withdrawApproval }),
 		execute: async (args, api, context) => {
 			const call = new BrowserCall(options, api, context);
