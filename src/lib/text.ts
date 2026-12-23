@@ -1,3 +1,6 @@
+/** A size a model asked for: a bound is a wish, not worth failing a call over, and 0 stands for one left out. */
+export const sized = (asked: number | undefined, fallback: number, max: number) => asked === undefined || asked < 1 ? fallback : Math.min(asked, max);
+
 export const squash = (text: string) => text.replace(/\s+/g, " ").trim();
 
 /** At most `max` characters, never ending inside a surrogate pair, and whether that dropped any. */

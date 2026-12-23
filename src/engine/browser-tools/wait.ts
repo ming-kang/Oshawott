@@ -47,17 +47,18 @@ export const waitTool = (options: BrowserToolsOptions) => defineTool({
 		selector: opt(str({ description: "CSS selector, in the top document only." })),
 		text: opt(str({ minLength: 1, description: "Anywhere but in frames from other sites." })),
 		gone: opt(bool({ description: "Wait until it is no longer there." })),
-		timeoutMs: opt(int({ minimum: 0, maximum: MAX_MS, description: `Default ${DEFAULT_MS}; at most a day.` })),
+		timeoutMs: opt(int({ minimum: 0, description: `Default ${DEFAULT_MS}; at most a day.` })),
 		tabId,
 	}),
 	structuredOutputSchema: Waited,
 	executionMode: "sequential",
 	replay: "safe",
-	execute: async ({ tabId: named, timeoutMs = DEFAULT_MS, gone = false, ...condition }, api, context) => {
+	execute: async ({ tabId: named, timeoutMs: asked = DEFAULT_MS, gone = false, ...condition }, api, context) => {
+		const timeoutMs = Math.min(asked, MAX_MS);
 		const call = new BrowserCall(options, api, context);
 		const parked = api.checkpoint as WaitCheckpoint | undefined;
 		const expected = expectedOf(condition);
-		const { tab, note } = await call.locate(named ?? parked?.tabId);
+		const { tab, note } = await call.locate(parked?.tabId ?? named);
 		requirePage(tab);
 		const { tabId } = tab;
 		const deadline = parked?.deadline ?? api.now() + timeoutMs;

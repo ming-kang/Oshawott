@@ -5,8 +5,10 @@ import { arr, bool, int, map, obj, oneOf, opt, str } from "@earendil-works/pi-sc
 import { TOOL_PREVIEW_CHARS, type ToolDetails } from "../contracts/tool-details.ts";
 import { readBody } from "../lib/bytes.ts";
 import { MAX_FILE_BYTES } from "../lib/file-limits.ts";
+import { sized } from "../lib/text.ts";
 import { approval, withdrawApproval } from "./approvals.ts";
 import { chatFiles } from "./files.ts";
+import { forgiving } from "./forgiving.ts";
 
 const FETCH_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_CHARS = 20_000;
@@ -55,7 +57,7 @@ const readTextTool = defineTool({
 	parameters: obj({
 		path: str({ description: "File path in this chat." }),
 		offset: opt(int({ minimum: 0, description: "Character offset, default 0; use nextOffset for the next chunk." })),
-		maxChars: opt(int({ minimum: 1, maximum: MAX_READ_CHARS, description: "Characters per chunk, default 1,000,000." })),
+		limit: opt(int({ description: "Characters per chunk, default and at most 1,000,000." })),
 		encoding: opt(str({ description: "TextDecoder encoding label, default utf-8." })),
 	}),
 	structuredOutputSchema: obj({ text: str(), offset: int(), nextOffset: int(), totalChars: int(), eof: bool() }),
@@ -65,7 +67,7 @@ const readTextTool = defineTool({
 		const bytes = getOrThrow(await chatFiles(api).readBinaryFile(args.path, context));
 		const source = new TextDecoder(args.encoding ?? "utf-8", { fatal: true }).decode(bytes);
 		const start = Math.min(args.offset ?? 0, source.length);
-		const end = Math.min(start + (args.maxChars ?? MAX_READ_CHARS), source.length);
+		const end = Math.min(start + sized(args.limit, MAX_READ_CHARS, MAX_READ_CHARS), source.length);
 		return {
 			output: text(`Read ${end - start} characters of ${source.length} from ${args.path} at offset ${start}.`),
 			structuredOutput: { text: source.slice(start, end), offset: start, nextOffset: end, totalChars: source.length, eof: end === source.length },
@@ -132,7 +134,7 @@ function fetchTool({ fetch: request, confirmActions }: FilesToolsOptions) {
 			headers: opt(map(str())),
 			body: opt(str({ description: "Request body, as text." })),
 			saveTo: opt(str({ description: "File to save the whole response body to (relative or absolute)." })),
-			maxChars: opt(int({ minimum: 1, maximum: 1_000_000 })),
+			maxChars: opt(int({ description: "At most 1,000,000." })),
 		}),
 		structuredOutputSchema: obj({
 			status: int(),
@@ -145,6 +147,10 @@ function fetchTool({ fetch: request, confirmActions }: FilesToolsOptions) {
 			savedTo: opt(str()),
 		}),
 		replay: "unsafe",
+		prepareArguments: (args) => {
+			const { method } = args as { method?: unknown };
+			return (typeof method === "string" ? { ...args as object, method: method.toUpperCase() } : args) as never;
+		},
 		cancel: withdrawApproval,
 		execute: async (args, api, context) => {
 			let url: URL;
@@ -193,7 +199,7 @@ function fetchTool({ fetch: request, confirmActions }: FilesToolsOptions) {
 			if (!response) {
 				if ((failure as Error)?.name === "TimeoutError") throw new Error(`No response from ${url.host} within ${FETCH_TIMEOUT_MS / 1000} s.`);
 				if ((failure as Error)?.name === "TypeError") {
-					throw new Error(`Could not fetch ${url.host}: ${(failure as Error).message}. Only redirects to the https or www form of the same address are followed; request the final URL directly.`, { cause: failure });
+					throw new Error(`Could not fetch ${url.host}: ${(failure as Error).message}. Only redirects to the https or www form of the same address are followed; request the final URL directly, or open it with tab_open.`, { cause: failure });
 				}
 				throw failure;
 			}
@@ -226,7 +232,7 @@ function fetchTool({ fetch: request, confirmActions }: FilesToolsOptions) {
 				const note = "A binary body, not shown: pass saveTo to keep it as a file.";
 				return { output: text(`${line}\n${note}`), structuredOutput: summary, details: details(note) };
 			}
-			const max = args.maxChars ?? DEFAULT_MAX_CHARS;
+			const max = sized(args.maxChars, DEFAULT_MAX_CHARS, MAX_READ_CHARS);
 			const truncated = decoded.length > max;
 			const shown = truncated ? decoded.slice(0, max) : decoded;
 			const note = truncated
@@ -246,14 +252,16 @@ export function filesExtension(options: FilesToolsOptions): Extension {
 				() =>
 					"This chat has its own files; the working directory is /workspace. They stay across browser restarts and " +
 					"are deleted with the chat, and the user can see and download them in the panel. There is no shell: use " +
-					"read, write, edit and ls on files, and fetch for the web (saveTo keeps a whole download as a file). To " +
+					"read, write, edit and ls on files, and fetch for the web (saveTo keeps a whole download as a file; for several URLs at once, Promise.allSettled " +
+					"in a codemode script keeps one failure from losing the rest). To " +
 					"search, parse, transform or compute, write a codemode script; it calls the same tools, as in " +
 					"`await tools.read({ path })`. For complete text, including huge single-line JSON, use " +
-					"`tools.read_text({ path, offset })` and concatenate its text chunks until eof. User attachments are under " +
-					"/workspace/attachments/ and arrive with <attachment> metadata; read their bytes from the given path instead of asking for their contents.",
+					"`tools.read_text({ path, offset, limit })`, counted in characters, and concatenate its text chunks until eof. User attachments are under " +
+					"/workspace/attachments/ and arrive with <attachment> metadata; read their bytes from the given path instead of asking for their contents. " +
+					"When your answer presents a file, link it as [name](</workspace/path>): the user can preview and download it from that link.",
 				{ tag: false },
 			),
 		],
-		tools: [createReadTool(), writeTool, createEditTool(), lsTool, readTextTool, fetchTool(options)],
+		tools: [createReadTool(), writeTool, createEditTool(), forgiving(lsTool), forgiving(readTextTool), forgiving(fetchTool(options))],
 	});
 }

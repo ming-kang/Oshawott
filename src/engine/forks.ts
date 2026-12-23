@@ -8,11 +8,12 @@ import type { Context } from "../lib/chord.ts";
 import { admitInput } from "./admission.ts";
 import { inputForUpdate, requireContentVision } from "./attachments.ts";
 import { findVersion } from "./chats.ts";
-import { ChatsDoc, type VersionRecord } from "./docs.ts";
+import { ChatsDoc, TargetDoc, type VersionRecord } from "./docs.ts";
 import { gone, invalid } from "./errors.ts";
 import type { EngineServices } from "./facet-services.ts";
 import { copyWorkspace } from "./file-store.ts";
 import { syncInstructions } from "./instructions.ts";
+import { retarget } from "./target.ts";
 
 const isUserEntry = (entry: EntryRecord) => entry.kind === "pi.user" || entry.kind === USER_ENTRY;
 
@@ -44,10 +45,10 @@ async function inputAt(conversation: Conversation, entry: EntryId, text: string 
 	}, text, [], new Set());
 }
 
-interface ForkRequest { version: number; entry: EntryId; text?: string; requestId: string }
+interface ForkRequest { version: number; entry: EntryId; text?: string; requestId: string; tabId?: number }
 
 /** Retrying a `requestId` resumes the fork it began: its version, the file copy and the resent input each land once. */
-export function forkChat(services: EngineServices, { version: parentId, entry, text, requestId }: ForkRequest, ctx: Context): Promise<number> {
+export function forkChat(services: EngineServices, { version: parentId, entry, text, requestId, tabId }: ForkRequest, ctx: Context): Promise<number> {
 	const { harness, chats, files, fileDeletes, models, now } = services;
 	return chats.exclusive(parentId, ctx, async ({ chat, version }) => {
 		const parent = await chats.conversation(parentId, ctx);
@@ -85,9 +86,12 @@ export function forkChat(services: EngineServices, { version: parentId, entry, t
 			}, ctx);
 			throw error;
 		}
-		await target.commit((tx) => admitInput(services, tx, target, {
-			type: "input", content: input.content, ...(input.entry ? { entry: input.entry } : {}), requestId,
-		}), ctx);
+		await target.commit(async (tx) => {
+			const { admitted } = await admitInput(services, tx, target, {
+				type: "input", content: input.content, ...(input.entry ? { entry: input.entry } : {}), requestId,
+			});
+			if (admitted && tabId !== undefined) retarget(await tx.doc(TargetDoc, target.id), tabId, undefined);
+		}, ctx);
 		return target.id;
 	});
 }

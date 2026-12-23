@@ -67,7 +67,7 @@ export const Chats = remote("oshawott.chats", {
 		 * by `text` when given), makes the new version current and returns it. The original version is unchanged.
 		 */
 		forkChat: method(
-			obj({ version: int(), entry: uncheckedAs<EntryId>(int()), text: opt(str({ max: 1_000_000 })), requestId: str({ min: 1, max: 200 }) }),
+			obj({ version: int(), entry: uncheckedAs<EntryId>(int()), text: opt(str({ max: 1_000_000 })), requestId: str({ min: 1, max: 200 }), tabId: opt(int()) }),
 			int(),
 		),
 		showVersion: method(obj({ version: int() })),

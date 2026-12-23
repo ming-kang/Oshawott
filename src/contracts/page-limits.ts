@@ -22,6 +22,7 @@ export const LIMITS = {
 	extractItems: 100,
 	extractItemsMax: 1_000,
 	extractFields: 20,
+	extractScreens: 100,
 	extractValue: 1_000,
 	extractChars: 200_000,
 } as const;

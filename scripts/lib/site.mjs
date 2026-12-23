@@ -81,6 +81,21 @@ export const EXTRACT_PAGE = `<!doctype html><title>Extract fixture</title>
 <section><div class="card"><h3>Elsewhere</h3></div></section>
 <script>document.querySelector(".qty").value = "3"</script>`;
 
+/** A list that loads 15 rows at a time and keeps only those in view, in elements it reuses. */
+export const FEED_PAGE = `<!doctype html><title>Feed fixture</title><div id="feed" style="height:400px;overflow:auto"><div id="rows" style="position:relative"></div></div>
+<script>
+let loaded = 15, loading = false;
+function draw() {
+	rows.style.height = loaded * 40 + "px";
+	const first = Math.floor(feed.scrollTop / 40), count = Math.min(12, loaded - first);
+	while (rows.children.length < count) rows.append(Object.assign(document.createElement("a"), { className: "row" }));
+	while (rows.children.length > count) rows.lastChild.remove();
+	[...rows.children].forEach((row, i) => { row.href = "/post/" + (first + i); row.textContent = "Seen " + Math.round(performance.now()); row.style.cssText = "position:absolute;height:40px;top:" + (first + i) * 40 + "px"; });
+	if (first + count >= loaded && loaded < 45 && !loading) { loading = true; setTimeout(() => { loaded += 15; loading = false; draw(); }, 700); }
+}
+feed.onscroll = draw; draw();
+</script>`;
+
 export const NATIVE_PAGE = `<!doctype html><title>Native fixture</title>
 <style>body{margin:20px}.zone{width:160px;height:60px;border:2px dashed #888;margin:8px;display:inline-block}</style>
 <button id="trusted" onclick="log('click:'+event.isTrusted)">Trusted</button>
@@ -167,6 +182,7 @@ export async function testSite({ page = TEST_PAGE, routes = {} } = {}) {
 		if (req.url === "/nested") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NESTED_PAGE);
 		if (req.url === "/nested-frame") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NESTED_FRAME);
 		if (req.url === "/extract") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(EXTRACT_PAGE);
+		if (req.url === "/feed") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(FEED_PAGE);
 		if (req.url === "/drawn") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(DRAWN_PAGE);
 		if (req.url === "/scroll") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(SCROLL_PAGE);
 		if (req.url === "/native") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NATIVE_PAGE.replace("FRAME_ORIGIN", `http://localhost:${req.socket.localPort}`));

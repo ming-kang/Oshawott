@@ -208,10 +208,11 @@ test("forkChat makes an edit a new version of the chat and leaves the original u
 	assert.equal(summary()?.versions.length, 3);
 
 	const firstUser = userEntries(chat)[0]!.id;
-	const emptyId = await panel.chats.forkChat({ version: id, entry: firstUser, requestId: "f2" }, context);
+	const emptyId = await panel.chats.forkChat({ version: id, entry: firstUser, requestId: "f2", tabId: 7 }, context);
 	const empty = await panel.chat(emptyId);
 	const emptyTexts = await until(() => (userTexts(empty).length ? userTexts(empty) : undefined), "the resent first input");
 	assert.deepEqual(emptyTexts, ["first question"]);
+	assert.equal(empty.target.value, 7, "the resent input acts on the tab the user is on");
 
 	const fileId = await panel.chats.createChat({}, context);
 	const fileChat = await panel.chat(fileId);

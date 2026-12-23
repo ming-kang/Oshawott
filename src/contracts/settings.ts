@@ -1,6 +1,7 @@
-import { bool, method, nul, obj, oneOf, remote, type Static, str, union } from "../lib/chord.ts";
+import { bool, int, method, nul, obj, oneOf, remote, type Static, str, union } from "../lib/chord.ts";
 import { EngineHost } from "./hosts.ts";
 import { ChatConfiguration, ModelRef, ThinkingLevel } from "./providers.ts";
+import { ToolErrorReport } from "./tool-errors.ts";
 
 export const Preference = oneOf("autoTitle", "autoCompaction", "autoRetry", "confirmActions", "nativeInput", "pageCode");
 export type Preference = Static<typeof Preference>;
@@ -26,6 +27,7 @@ export const Settings = remote("oshawott.settings", {
 		busyMode: BusyMode,
 		preferences: Preferences,
 		instructions: str(),
+		toolErrors: int(),
 	},
 	methods: {
 		setDefaultConfiguration: method(ChatConfiguration),
@@ -34,5 +36,7 @@ export const Settings = remote("oshawott.settings", {
 		/** Blank text restores the built-in instructions; both return the instructions now in effect. */
 		setInstructions: method(obj({ instructions: str({ max: MAX_INSTRUCTIONS_CHARS }) }), str()),
 		resetInstructions: method(undefined, str()),
+		exportToolErrors: method(undefined, ToolErrorReport),
+		clearToolErrors: method(),
 	},
 });

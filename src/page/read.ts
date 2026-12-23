@@ -1,9 +1,12 @@
 import type { ExtractArgs, Extraction, InspectArgs, InspectedElement, Inspection, InspectPart, Outline, OutlineArgs, Spot } from "../contracts/page.ts";
+import { MAX_SCROLL_MS } from "../contracts/page.ts";
 import { LIMITS } from "../contracts/page-limits.ts";
 import { framePath } from "../lib/frame-path.ts";
-import { clip, cut, squash, take } from "../lib/text.ts";
+import { clip, cut, sized, squash, take } from "../lib/text.ts";
+import { sleep } from "../lib/time.ts";
 import { hitAt } from "./aim.ts";
 import { controlsOf, indented, lineText, outline } from "./outline.ts";
+import { scrollPast } from "./scroll.ts";
 import { actedOn, element, matching, nameOf, onscreen, own, pageElement, ref, roleOf, tagOf, textOf, topRect, visible } from "./tree.ts";
 
 const DEFAULT_STYLES = [
@@ -105,8 +108,8 @@ function inspectOne(target: Element, include: ReadonlySet<InspectPart>, styles: 
 export function inspect(args: InspectArgs): Inspection {
 	const found = target(args);
 	const include = new Set<InspectPart>(args.include ?? ["html", "attributes", "styles", "box"]);
-	const [shown, more] = take(found, args.maxElements ?? LIMITS.inspectElements);
-	const elements = shown.map((each) => inspectOne(each, include, args.styles ?? DEFAULT_STYLES, args.maxHtml ?? LIMITS.html));
+	const [shown, more] = take(found, sized(args.maxElements, LIMITS.inspectElements, LIMITS.inspectElementsMax));
+	const elements = shown.map((each) => inspectOne(each, include, args.styles ?? DEFAULT_STYLES, sized(args.maxHtml, LIMITS.html, LIMITS.htmlMax)));
 	return { url: clip(location.href, LIMITS.url), matched: found.length, truncated: more || elements.some((each) => each.truncated), elements };
 }
 
@@ -134,44 +137,90 @@ function fieldOf(item: Element, field: string): string | undefined {
 	}
 }
 
-export function extract({ selector, fields, ref: scope, limit }: ExtractArgs): Extraction {
+const LOAD_STEP_MS = 100;
+/** How long new items may take to show after a scroll, and at the bottom of the list, where only loading brings more. */
+const SETTLE_MS = 500;
+const LOAD_MS = 3_000;
+
+export async function extract({ selector, fields, ref: scope, limit, scroll, key }: ExtractArgs): Promise<Extraction> {
 	const named = fields === undefined ? undefined : Object.entries(fields);
 	if (named && named.length > LIMITS.extractFields) throw new Error(`Pass at most ${LIMITS.extractFields} fields.`);
+	if (key !== undefined && !(fields && Object.hasOwn(fields, key))) throw new Error("`key` must be the name of one of the fields.");
 	const root = scope === undefined ? document : element(scope);
-	let found: Element[];
-	try {
-		found = [...root.querySelectorAll(selector)];
-	} catch {
-		throw new Error(`Invalid CSS selector: ${selector}`);
-	}
-	const shown = found.filter(visible);
-	const max = limit ?? LIMITS.extractItems;
-	let truncated = shown.length > max;
+	const matched = () => {
+		try {
+			return [...root.querySelectorAll(selector)].filter(visible);
+		} catch {
+			throw new Error(`Invalid CSS selector: ${selector}`);
+		}
+	};
+	const max = sized(limit, LIMITS.extractItems, LIMITS.extractItemsMax);
+	let truncated = false;
 	let budget = LIMITS.extractChars;
 	const bounded = (text: string) => {
 		truncated ||= text.length > LIMITS.extractValue;
-		const value = clip(text, LIMITS.extractValue);
-		budget -= value.length;
-		return value;
+		return clip(text, LIMITS.extractValue);
 	};
-	const items: Extraction["items"] = [];
-	for (const item of shown.slice(0, max)) {
-		if (budget <= 0) {
-			truncated = true;
-			break;
-		}
-		if (!named) {
-			items.push({ ref: ref(item), text: bounded(squash(textOf(item))) });
-			continue;
-		}
+	const read = (item: Element): Extraction["items"][number] => {
+		if (!named) return { ref: ref(item), text: bounded(squash(textOf(item))) };
 		const values: Record<string, string> = {};
 		for (const [name, field] of named) {
 			const value = fieldOf(item, field);
 			if (value !== undefined) values[name] = bounded(value);
 		}
-		items.push({ ref: ref(item), fields: values });
+		return { ref: ref(item), fields: values };
+	};
+	const items: Extraction["items"] = [];
+	const places = new Map<string, number>();
+	let full = false;
+	/** Reads what is there now; whether that brought new items. */
+	const collect = (shown: readonly Element[]) => {
+		const before = items.length;
+		const alike = new Map<string, number>();
+		for (const each of shown) {
+			if (full) break;
+			const item = read(each);
+			const identity = key === undefined ? undefined : item.fields?.[key];
+			const content = JSON.stringify(identity ?? item.fields ?? item.text);
+			// Equal items on the page together are distinct ones; an equal one in a later look is the same again.
+			const nth = identity === undefined ? (alike.get(content) ?? 0) : 0;
+			alike.set(content, nth + 1);
+			const id = `${nth}:${content}`;
+			const place = places.get(id);
+			if (place !== undefined) items[place] = item.fields ? { ref: item.ref, fields: { ...items[place]!.fields, ...item.fields } } : item;
+			else if (items.length >= max || budget <= 0) full = truncated = true;
+			else {
+				places.set(id, items.push(item) - 1);
+				budget -= Object.values(item.fields ?? { text: item.text ?? "" }).reduce((sum, value) => sum + value.length, 0);
+			}
+		}
+		return items.length > before;
+	};
+
+	let shown = matched();
+	collect(shown);
+	const screens = sized(scroll, 0, LIMITS.extractScreens);
+	const url = clip(location.href, LIMITS.url);
+	if (!screens) return { url, matched: shown.length, truncated, items };
+
+	const deadline = Date.now() + MAX_SCROLL_MS;
+	let ended = false;
+	for (let screen = 0; screen < screens && !full && !ended && Date.now() < deadline; screen++) {
+		const last = shown.at(-1);
+		const moved = scrollPast(last ?? (root instanceof Element ? root : document.documentElement));
+		const until = Date.now() + (moved ? SETTLE_MS : LOAD_MS);
+		let more = false;
+		for (;;) {
+			shown = matched();
+			more = collect(shown);
+			if (more || Date.now() >= until) break;
+			await sleep(LOAD_STEP_MS);
+		}
+		// A page may load only what it sees drawn, which in a hidden tab is nothing: its bottom proves nothing.
+		ended = !moved && !more && !document.hidden;
+		if (!moved && !more) break;
 	}
-	return { url: clip(location.href, LIMITS.url), matched: shown.length, truncated, items };
+	return { url, matched: items.length, truncated, items, ended };
 }
 
 export function describe(spot: Spot) {

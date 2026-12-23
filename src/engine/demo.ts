@@ -101,10 +101,12 @@ function fetchFailed(error: string, zh: boolean) {
 
 function measured(text: string, zh: boolean) {
 	const block = ["```", text.trim(), "```"];
+	const path = /"path":\s*"([^"]+)"/.exec(text)?.[1] ?? "";
+	const link = `[${path.split("/").at(-1)}](sandbox:${path})`;
 	return (
 		zh
-			? ["## 已下载", "", "文件在这个对话的文件里（右上角的文件按钮），代码模式量出来的结果：", "", ...block, "", "> 这是开发版的演示模型。"]
-			: ["## Downloaded", "", "The file is in this chat's files (the Files button above). What the code mode script measured:", "", ...block, "", "> This is the dev build's demo model."]
+			? ["## 已下载", "", `文件：${link}，代码模式量出来的结果：`, "", ...block, "", "> 这是开发版的演示模型。"]
+			: ["## Downloaded", "", `The file: ${link}. What the code mode script measured:`, "", ...block, "", "> This is the dev build's demo model."]
 	).join("\n");
 }
 

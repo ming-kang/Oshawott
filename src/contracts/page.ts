@@ -7,6 +7,7 @@ import { LIMITS } from "./page-limits.ts";
 
 export const PAGE_LINK_LIMITS = { part: 32 * 1024 * 1024, decoded: 64 * 1024 * 1024 } as const;
 export const MAX_WAIT_MS = 30_000;
+export const MAX_SCROLL_MS = 60_000;
 
 export const PageElement = obj({
 	ref: str(),
@@ -60,8 +61,8 @@ export const inspectArgs = {
 	selector: opt(about(str(), "Or the elements this CSS selector matches in the top document; page components and frames are reached by ref.")),
 	include: opt(about(arr(InspectPart, { min: 1 }), "Default: all of them.")),
 	styles: opt(about(arr(str({ max: 64 }), { min: 1, max: 40 }), "CSS properties; default: common layout and visibility ones.")),
-	maxElements: opt(about(int({ min: 1, max: LIMITS.inspectElementsMax }), `Default ${LIMITS.inspectElements}.`)),
-	maxHtml: opt(about(int({ min: 100, max: LIMITS.htmlMax }), `Characters of HTML of each element, default ${LIMITS.html}.`)),
+	maxElements: opt(about(int(), `Default ${LIMITS.inspectElements}, at most ${LIMITS.inspectElementsMax}.`)),
+	maxHtml: opt(about(int(), `Characters of HTML of each element, default ${LIMITS.html}, at most ${LIMITS.htmlMax}.`)),
 };
 const InspectArgs = obj(inspectArgs);
 export type InspectArgs = Static<typeof InspectArgs>;
@@ -94,7 +95,10 @@ export const extractArgs = {
 		"What to read in each item, by name. A CSS selector gives the text of its first match, \"\" that of the item itself; " +
 		"selector@attribute gives an attribute: a@href and img@src as absolute URLs, input@value as it is now. " +
 		"One that matches nothing is left out of the record. Default: the item's text.")),
-	limit: opt(about(int({ min: 1, max: LIMITS.extractItemsMax }), `Default ${LIMITS.extractItems}.`)),
+	limit: opt(about(int(), `Default ${LIMITS.extractItems}, at most ${LIMITS.extractItemsMax}.`)),
+	scroll: opt(about(int(), "Scroll on through the list, down from where it is now, up to this many screens, and collect what loads: for feeds and lists that load or " +
+		`drop items as they scroll. At most ${LIMITS.extractScreens}, and a minute in all. Default 0. Some pages load nothing more in a background tab: tab_activate it first.`)),
+	key: opt(about(str(), "The field that identifies an item, such as its link, so that an item read again while scrolling counts once even if other fields changed.")),
 };
 const ExtractArgs = obj(extractArgs);
 export type ExtractArgs = Static<typeof ExtractArgs>;
@@ -104,6 +108,8 @@ export const Extraction = obj({
 	matched: int(),
 	truncated: bool(),
 	items: arr(obj({ ref: str(), text: opt(str()), fields: opt(map(str())) })),
+	/** With `scroll`: whether the list ended, rather than the screens, the time or `limit`. Never known of a background tab. */
+	ended: opt(bool()),
 });
 export type Extraction = Static<typeof Extraction>;
 

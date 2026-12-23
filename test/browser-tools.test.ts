@@ -120,6 +120,42 @@ test("a blocked page read waits for site access and resumes the same tool call",
 	} finally { grant(); await f.close(); }
 });
 
+test("failed calls are counted and exported without the text they carried, until cleared", async () => {
+	const secret = "hunter2 secret";
+	const f = await fixture([tab(7, "example.com")], {
+		page: { type: async ({ text }) => { throw new Error(`textbox "Card of Ann" refused ${text} at https://shop.example/pay?token=abc`); } },
+	});
+	try {
+		await f.call("page_type", { ref: "b1", text: secret }, 7);
+		await f.call("page_type", { ref: "b22", text: secret }, 7);
+		await f.call("page_scroll", { direction: secret }, 7);
+		await f.call("page_snapshot", {}, 7);
+		await until(() => f.settings.toolErrors.value === 3 ? true : undefined, "the errors to be counted");
+		const report = await f.settings.exportToolErrors(context);
+		assert.deepEqual(report.summary.map(({ tool, code, count }) => ({ tool, code, count })), [
+			{ tool: "page_type", code: "tool_error", count: 2 }, { tool: "page_scroll", code: "invalid_arguments", count: 1 },
+		]);
+		assert.deepEqual(report.errors[0]!.arguments, { ref: "b1", text: `string(${secret.length})` });
+		assert.match(report.errors[0]!.message, /refused … at https:\/\/shop\.example$/);
+		assert.match(report.errors[2]!.message, /no argument direction/);
+		assert.doesNotMatch(JSON.stringify(report), /hunter2|Ann|token/);
+		await f.settings.clearToolErrors(context);
+		await until(() => f.settings.toolErrors.value === 0 ? true : undefined, "the count to be cleared");
+		assert.deepEqual(await f.settings.exportToolErrors(context), { total: 0, summary: [], errors: [] });
+	} finally { await f.close(); }
+});
+
+test("a call the user declined is not recorded as a tool error", async () => {
+	const f = await fixture([tab(7, "example.com")]);
+	try {
+		await f.settings.setPreference({ key: "confirmActions", enabled: true }, context);
+		await f.call("page_click", { at: "b1" }, 7, () => f.decide("deny"));
+		await f.call("tab_close", { tabId: 99 }, 7);
+		await until(() => f.settings.toolErrors.value ? true : undefined, "the real error");
+		assert.deepEqual((await f.settings.exportToolErrors(context)).errors.map(({ tool }) => tool), ["tab_close"]);
+	} finally { await f.close(); }
+});
+
 test("inspect stores bounded previews without further truncating the model output", async () => {
 	const elements = Array.from({ length: 20 }, (_, index) => ({
 		ref: `e${index + 1}`, tag: "article", visible: true, truncated: true,
@@ -204,6 +240,18 @@ test("a closed target tab falls back to the active tab, and a named tab that is 
 		const named = await f.call("page_click", { at: "e1", tabId: 99 });
 		assert.equal(named.isError, true);
 		assert.match(JSON.stringify(named.content), /No tab 99/);
+	} finally {
+		await f.close();
+	}
+});
+
+test("arguments a model fills in or sizes carelessly are read as meant, except the tab to close", async () => {
+	const f = await fixture([tab(3, "other.example"), tab(7, "example.com")]);
+	try {
+		assert.equal((await f.call("page_click", { at: "e1", tabId: 0 }, 7)).isError, false);
+		assert.deepEqual(f.clicks, [7], "0 names no tab, so the target it is");
+		for (const maxChars of [0, 100, 10_000_000]) assert.equal((await f.call("page_snapshot", { maxChars }, 7)).isError, false, String(maxChars));
+		assert.equal((await f.call("tab_close", { tabId: 0 }, 7)).isError, true);
 	} finally {
 		await f.close();
 	}

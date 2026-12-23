@@ -1,8 +1,9 @@
 import type { Outline, Snapshot } from "../../contracts/page.ts";
 import { LIMITS } from "../../contracts/page-limits.ts";
-import { cut, squash, take } from "../../lib/text.ts";
+import { cut, sized, squash, take } from "../../lib/text.ts";
 
 export const SNAPSHOT_CHARS = 30_000;
+export const MAX_SNAPSHOT_CHARS = 200_000;
 const AROUND = 2;
 const REF = /\[([a-z]+[1-9]\d*)\]/g;
 
@@ -30,10 +31,10 @@ function linesAround(lines: readonly string[], text: string): { lines: string[];
 }
 
 /** The part of the page's outline that was asked for, cut between lines. */
-export function snapshotOf(outline: Outline, { find, textOffset = 0, maxChars = SNAPSHOT_CHARS }: SnapshotWindow): Snapshot {
+export function snapshotOf(outline: Outline, { find, textOffset = 0, maxChars }: SnapshotWindow): Snapshot {
 	const found = find === undefined ? undefined : linesAround(outline.lines, find);
 	const text = (found?.lines ?? outline.lines).join("\n");
-	let [shown, truncated] = cut(text.slice(textOffset), maxChars);
+	let [shown, truncated] = cut(text.slice(textOffset), sized(maxChars, SNAPSHOT_CHARS, MAX_SNAPSHOT_CHARS));
 	if (truncated) shown = shown.slice(0, shown.lastIndexOf("\n") + 1) || shown;
 	const named = found && new Set([...text.matchAll(REF)].map(([, ref]) => ref));
 	const [elements, elementsTruncated] = take(named ? outline.elements.filter(({ ref }) => named.has(ref)) : outline.elements, LIMITS.snapshotElements);

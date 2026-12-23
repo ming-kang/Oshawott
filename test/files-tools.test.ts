@@ -140,7 +140,7 @@ test("read_text character chunks reassemble Unicode, strip BOM and support expli
 	getOrThrow(await files.writeFile("latin.txt", new Uint8Array([233]), context));
 	const parts: string[] = [];
 	for (let offset = 0; ; ) {
-		const result = (await tool.execute({ path: "unicode.txt", offset, maxChars: 3 }, api, context)).structuredOutput as { text: string; nextOffset: number; eof: boolean };
+		const result = (await tool.execute({ path: "unicode.txt", offset, limit: 3 }, api, context)).structuredOutput as { text: string; nextOffset: number; eof: boolean };
 		parts.push(result.text);
 		if (result.eof) break;
 		offset = result.nextOffset;

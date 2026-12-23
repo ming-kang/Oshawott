@@ -1,14 +1,14 @@
 import { defineTool } from "@earendil-works/pi-durable";
 import { bool, int, obj, opt, type Schema, str } from "@earendil-works/pi-schema";
-import { type ExtractArgs, extractArgs, Extraction, type InspectArgs, inspectArgs, type InspectedElement, Inspection, type OutlineArgs, Snapshot } from "../../contracts/page.ts";
+import { type ExtractArgs, extractArgs, Extraction, type InspectArgs, inspectArgs, type InspectedElement, Inspection, MAX_SCROLL_MS, type OutlineArgs, Snapshot } from "../../contracts/page.ts";
 import { LIMITS } from "../../contracts/page-limits.ts";
 import { TOOL_PREVIEW_CHARS, type ToolDetails } from "../../contracts/tool-details.ts";
-import { clip } from "../../lib/text.ts";
+import { clip, sized } from "../../lib/text.ts";
 import { BrowserCall, type BrowserToolsOptions, prepared, reply, requirePage } from "./call.ts";
 import { framesAt, inPage, outlineOf } from "./frames.ts";
 import { elementOf, tabId } from "./params.ts";
 import { renderInspect, renderSnapshot } from "./render.ts";
-import { SNAPSHOT_CHARS, snapshotOf, type SnapshotWindow } from "./snapshot.ts";
+import { MAX_SNAPSHOT_CHARS, SNAPSHOT_CHARS, snapshotOf, type SnapshotWindow } from "./snapshot.ts";
 
 interface ReadTool<Args, Result> {
 	readonly name: string;
@@ -89,7 +89,7 @@ export const pageReads = (options: BrowserToolsOptions) => [
 			find: opt(str({ minLength: 1, description: "Keep only the lines that contain this text, with those around them." })),
 			links: opt(bool({ description: "Say where links lead." })),
 			textOffset: opt(int({ minimum: 0, description: "Where to go on in an outline that was cut." })),
-			maxChars: opt(int({ minimum: 200, maximum: 200_000, description: `Default ${SNAPSHOT_CHARS}.` })),
+			maxChars: opt(int({ description: `Default ${SNAPSHOT_CHARS}, at most ${MAX_SNAPSHOT_CHARS}.` })),
 			tabId,
 		}),
 		prepare: ({ structure: _dropped, ...args }: { structure?: unknown }) => args,
@@ -114,13 +114,14 @@ export const pageReads = (options: BrowserToolsOptions) => [
 		name: "page_extract",
 		description:
 			"Read repeated items — results, cards, rows, comments — as records, each with a ref for the other page tools. " +
-			"Only visible items count, and none is an empty list, not an error.",
+			"Only visible items count, and none is an empty list, not an error. With `scroll` it goes through a feed or a long list by " +
+			"itself: no need for a loop of page_scroll and page_wait.",
 		parameters: obj({ ...extractArgs, tabId }),
 		result: Extraction,
 		callers: ["tools"],
 		read: async (call, tabId, args) => {
 			const [{ frameId }] = await framesAt(call, tabId, elementOf(args.ref));
-			return call.read({ tabId, frameId }, (page, context) => page.extract(args, context));
+			return call.read({ tabId, frameId }, (page, context) => page.extract(args, context), sized(args.scroll, 0, 1) * MAX_SCROLL_MS);
 		},
 		render: ({ items, matched, truncated, url }) => `Extracted ${items.length} of ${matched} items from ${url}${truncated ? " (truncated)" : ""}.`,
 		details: ({ items, matched, truncated, url }) => ({ kind: "page_extract", url, matched, count: items.length, ...(truncated ? { truncated: true } : {}) }),

@@ -24,6 +24,7 @@ import { Providers } from "./providers.ts";
 import { type FrameId, withBrowser } from "./remotes.ts";
 import { ChatTitles, TITLE_TIMEOUT_MS } from "./titles.ts";
 import { browserExtension } from "./browser-tools/extension.ts";
+import { noteToolError, ToolErrorsDoc, toolErrorsExtension } from "./tool-errors.ts";
 import { WakeTimer } from "./wake-timer.ts";
 
 export interface EngineOptions {
@@ -91,6 +92,9 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 	installBrowser();
 	registry.install(filesExtension({ fetch: options.fetch ?? ((input, init) => fetch(input, init)), confirmActions }));
 	for (const extension of options.extensions ?? []) registry.install(extension);
+	registry.install(toolErrorsExtension((error) => {
+		void harness.commit(async (tx) => noteToolError(await tx.doc(ToolErrorsDoc), error), context).catch(reportOpen);
+	}));
 
 	const wakeTimer = new WakeTimer(now, () => harness.resume());
 	const harness: Harness = await Harness.open(
@@ -127,6 +131,7 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 	await adoptLegacyDocs(harness, context);
 	await harness.commit(async (tx) => {
 		await tx.doc(ProvidersDoc);
+		await tx.doc(ToolErrorsDoc);
 		await syncInstructions(tx);
 	}, context);
 

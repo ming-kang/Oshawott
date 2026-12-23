@@ -26,6 +26,19 @@ export function scrollChain(start: Element): Element[] {
 const canMove = (container: Element, deltaY: number) =>
 	deltaY > 0 ? container.scrollTop + container.clientHeight < container.scrollHeight - 1 : container.scrollTop > 0;
 
+/** Scrolls on by a screenful, or as far as brings `last` to the top; whether anything moved. */
+export function scrollPast(last: Element): boolean {
+	const scroller = scrollChain(last).find((container) => canMove(container, 1));
+	if (!scroller) return false;
+	const whole = scroller === scroller.ownerDocument.scrollingElement;
+	const top = whole ? 0 : scroller.getBoundingClientRect().top;
+	const before = scroller.scrollTop;
+	scroller.scrollBy({ top: Math.max(last.getBoundingClientRect().top - top, scroller.clientHeight * SCREENFUL), behavior: "instant" });
+	// A hidden tab scrolls without telling the page.
+	if (document.hidden) (whole ? scroller.ownerDocument : scroller).dispatchEvent(new Event("scroll", { bubbles: whole }));
+	return scroller.scrollTop > before;
+}
+
 function scrollerName(container: Element): string {
 	if (container === document.scrollingElement || container === document.documentElement) return "the page";
 	const frame = container === container.ownerDocument.scrollingElement ? container.ownerDocument.defaultView?.frameElement : null;
