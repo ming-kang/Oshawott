@@ -32,3 +32,52 @@ test("a stored API key configures its provider until removed, and a failing auth
 		await broker.close(context);
 	}
 });
+
+test("a new key connects at once while its models load, and only a requested refresh shows a failure", async () => {
+	const credentials = new InMemoryCredentialStore();
+	const models = createModels({ credentials });
+	const { provider } = fauxProvider({ provider: "slow", models: [{ id: "one", name: "One" }] });
+	const loads: PromiseWithResolvers<void>[] = [];
+	models.setProvider({
+		...provider,
+		refreshModelsAuth: "configured",
+		refreshModels: async ({ allowNetwork }) => {
+			if (!allowNetwork) return;
+			loads.push(Promise.withResolvers());
+			await loads.at(-1)!.promise;
+		},
+	});
+	models.checkAuth = async (id) => await credentials.read(id) ? { type: "api_key" } : undefined;
+	const errors: unknown[] = [];
+	const broker = await serveBrowser();
+	const engine = await openEngine(broker, { models, credentials, onError: (error) => errors.push(error) });
+	const { providers, settings, close } = await connectPanel(engine);
+	const slow = () => providers.providers.value.find((provider) => provider.id === "slow");
+	try {
+		await providers.setApiKey({ provider: "slow", key: "key" }, context);
+		await until(() => slow()?.configured, "the key to configure its provider");
+		await until(() => loads.length === 1, "the models to load");
+		assert.equal(slow()?.refreshing, false);
+		await settings.setDefaultConfiguration({ model: { provider: "slow", modelId: "one" } }, context);
+		loads[0]!.reject(new Error("unreachable"));
+		await until(() => errors.length === 1, "the background failure");
+
+		const requested = providers.refreshProvider({ provider: "slow" }, context);
+		await until(() => slow()?.refreshing, "the requested refresh");
+		assert.equal(slow()?.discoveryFailed, false, "the background failure stays quiet");
+		loads[1]!.reject(new Error("unreachable"));
+		await requested;
+		await until(() => slow()?.discoveryFailed && !slow()?.refreshing, "the requested refresh to fail");
+		assert.deepEqual(slow()?.models.map((model) => model.id), ["one"]);
+
+		const checked = providers.refreshCatalogs(context);
+		await until(() => loads.length === 3, "the next check");
+		loads[2]!.resolve();
+		await checked;
+		await until(() => slow()?.discoveryFailed === false, "the failure to clear");
+	} finally {
+		await close();
+		await engine.close();
+		await broker.close(context);
+	}
+});

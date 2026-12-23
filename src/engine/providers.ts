@@ -69,6 +69,7 @@ export class Providers {
 	readonly #changes = new Serial();
 	readonly #discoveries = new KeyedSerial<string>();
 	readonly #published = new Published<ProviderSnapshot>({ list: [] });
+	#checking: Promise<void> | undefined;
 	#revision = 0;
 
 	readonly observe = this.#published.observe.bind(this.#published);
@@ -108,8 +109,14 @@ export class Providers {
 			if (!models.getProvider(provider)) throw problem("problem.provider", provider);
 			logins.cancelProvider(provider);
 			await credentials.modify(provider, async () => ({ type: "api_key", key: apiKey(key) }));
-			await this.#discover(provider);
+			await this.connected(provider);
 		});
+	}
+
+	/** The connection never waits for the models: until the refresh ends, or if it fails, the known ones serve. */
+	async connected(provider: string): Promise<void> {
+		await this.#publish();
+		void this.#check(provider, true).catch(this.#services.onError);
 	}
 
 	removeCredential(input: ProviderRemoval, ctx: Context) {
@@ -122,13 +129,26 @@ export class Providers {
 		return providerUsage(provider, chats!, settings!, async (id) => (await harness.snapshot(AgentDoc, id, ctx))?.model);
 	}
 
-	refresh(provider: string) {
-		return this.#changes.run(() => this.#discover(provider));
+	refresh(id: string): Promise<void> {
+		return this.#discoveries.run(id, async () => {
+			if (!this.#services.models.getProvider(id)) throw problem("problem.provider", id);
+			this.#refreshing.add(id);
+			void this.#publish();
+			try {
+				if (!await this.#discover(id, true)) this.#undiscovered.add(id);
+			} finally {
+				this.#refreshing.delete(id);
+				await this.#publish();
+			}
+		});
 	}
 
-	async discoverMissing() {
-		const missing = (await this.#summaries()).filter((provider) => provider.kind === "builtin" && provider.configured && provider.models.length === 0);
-		await Promise.all(missing.map((provider) => this.#discover(provider.id, false)));
+	refreshCatalogs(): Promise<void> {
+		this.#checking ??= (async () => {
+			const connected = (await this.#summaries()).filter((provider) => provider.kind === "builtin" && provider.configured);
+			await Promise.all(connected.map((provider) => this.#check(provider.id, false)));
+		})().finally(() => { this.#checking = undefined; });
+		return this.#checking;
 	}
 
 	async probeModels(input: { provider?: string; baseUrl: string; api: ModelApi; key?: string }): Promise<ProbeModelsResult> {
@@ -258,24 +278,19 @@ export class Providers {
 		}));
 	}
 
-	#discover(id: string, force = true): Promise<void> {
-		const { models } = this.#services;
+	#check(id: string, force: boolean): Promise<void> {
 		return this.#discoveries.run(id, async () => {
-			if (!models.getProvider(id)) throw problem("problem.provider", id);
-			if (this.#profiles.has(id)) {
-				await this.#publish();
-				return;
-			}
-			this.#refreshing.add(id);
-			void this.#publish();
-			try {
-				const result = await models.refresh({ providers: [id], force });
-				if (result.errors.has(id)) this.#undiscovered.add(id);
-				else this.#undiscovered.delete(id);
-			} finally {
-				this.#refreshing.delete(id);
-				await this.#publish();
-			}
+			await this.#discover(id, force);
+			await this.#publish();
 		});
+	}
+
+	/** False when the source failed; the provider keeps the models it had. */
+	async #discover(id: string, force: boolean): Promise<boolean> {
+		const { models, onError } = this.#services;
+		const error = (await models.refresh({ providers: [id], force })).errors.get(id);
+		if (error) onError(error);
+		else this.#undiscovered.delete(id);
+		return !error;
 	}
 }

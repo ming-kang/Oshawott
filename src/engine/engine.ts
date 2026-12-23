@@ -131,7 +131,7 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 
 	const logins = new LoginSessions({
 		models, setups: options.oauth, now, timeoutMs: options.loginTimeoutMs,
-		signedIn: (provider) => void providers.refresh(provider).catch(reportOpen),
+		signedIn: (provider) => void providers.connected(provider).catch(reportOpen),
 	});
 	const providers = new Providers({ harness, models, credentials, modelsStore: options.modelsStore, logins, fetch: options.fetch, onError });
 	await providers.restore();

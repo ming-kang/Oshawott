@@ -108,7 +108,7 @@ const ProviderRemoval = obj({
 export type ProviderRemoval = Static<typeof ProviderRemoval>;
 
 export const Providers = remote("oshawott.providers", {
-	version: 1,
+	version: 2,
 	params: {},
 	hostAddress: () => EngineHost(),
 	state: { providers: arr(ProviderSummary), logins: arr(LoginView) },
@@ -129,7 +129,10 @@ export const Providers = remote("oshawott.providers", {
 		/** The default and the chats using the provider move to `replacement`; without one the default is cleared. */
 		deleteProvider: method(ProviderRemoval),
 		providerUsage: method(obj({ provider: str() }), ProviderUsage),
+		/** Fetches the models now; a failure keeps the current ones and sets `discoveryFailed`. */
 		refreshProvider: method(obj({ provider: str() })),
+		/** Quietly checks the connected built-in providers whose models have not been checked recently. */
+		refreshCatalogs: method(),
 		probeModels: method(
 			obj({ provider: opt(str()), baseUrl: str({ min: 1, max: 2048 }), api: ModelApi, key: opt(str({ min: 1 })) }),
 			ProbeModelsResult,

@@ -26,6 +26,7 @@ export async function testFirstConnection(fixture: HTMLElement, step: Step, demo
 	const providers: Partial<EngineRefs["providers"]> = {
 		setApiKey: async () => { saved = true; return null; },
 		refreshProvider: async () => { store.providers.value = [demo]; return null; },
+		refreshCatalogs: async () => null,
 	};
 	session.attach({ providers } as unknown as EngineRefs);
 	session.markLoaded();

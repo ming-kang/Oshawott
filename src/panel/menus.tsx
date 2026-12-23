@@ -32,7 +32,10 @@ export const ModelMenu = defineComponent({
 				.filter(({ provider, models }) => models.length || (!provider.models.length && provider.name.toLowerCase().includes(term)));
 		});
 		const options = computed(() => groups.value.flatMap((group) => group.models));
-		onMounted(() => search.value?.focus());
+		onMounted(() => {
+			search.value?.focus();
+			void controller.engine.providers.refreshCatalogs(context).catch(() => {});
+		});
 		const pick = async (model: ModelRef) => {
 			const menu = controller.overlays.current.value;
 			if (props.forDefault) await controller.engine.settings.setDefaultConfiguration({ model }, context);

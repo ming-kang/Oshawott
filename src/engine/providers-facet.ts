@@ -8,7 +8,7 @@ export function serveProviders(host: FacetHost<Principal>, { providers, logins, 
 		requirePanel(principal);
 		const list = self.follow((observer) => providers.observe(observer));
 		const attempts = self.follow((observer) => logins.observe(observer));
-		self.onLive(() => void providers.discoverMissing().catch(onError));
+		self.onLive(() => void providers.refreshCatalogs().catch(onError));
 		return {
 			providers: self.derive([list], ([value]) => value.list),
 			logins: self.derive([attempts], ([value]) => value.items),
@@ -44,6 +44,10 @@ export function serveProviders(host: FacetHost<Principal>, { providers, logins, 
 			providerUsage: ({ provider }, ctx) => providers.usage(provider, ctx),
 			refreshProvider: async ({ provider }) => {
 				await providers.refresh(provider);
+				return null;
+			},
+			refreshCatalogs: async () => {
+				await providers.refreshCatalogs();
 				return null;
 			},
 			probeModels: (input) => providers.probeModels(input),

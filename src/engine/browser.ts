@@ -8,7 +8,7 @@ import { BACKGROUND_CONTEXT, type Context, type Link } from "../lib/chord.ts";
 import { type PortLink, portLink } from "../link/port-link.ts";
 import { ext, type RuntimePort } from "../platform/webext.ts";
 import { Arrivals } from "./arrivals.ts";
-import { BROWSER_OAUTH, browserBuiltinProviders } from "./builtin-providers.ts";
+import { BROWSER_OAUTH, updatingBuiltinProviders } from "./builtin-providers.ts";
 import { workerCodemodeSandbox } from "./codemode.ts";
 import { IndexedDbCredentialStore } from "./credentials.ts";
 import { IndexedDbModelsStore } from "./models-store.ts";
@@ -74,7 +74,7 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 		modelsStore,
 		authContext: { env: async () => undefined, fileExists: async () => false },
 	});
-	for (const provider of browserBuiltinProviders()) models.setProvider(provider);
+	for (const provider of updatingBuiltinProviders()) models.setProvider(provider);
 	if (__OSHAWOTT_DEV__) {
 		const demo = await import("./demo.ts");
 		models.setProvider(demo.demoProvider());
