@@ -4,7 +4,11 @@ import { ext } from "../platform/webext.ts";
 import { AttachmentButton, AttachmentTray, Icon } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { t } from "./i18n/index.ts";
+import { useMentions } from "./mention-menu.tsx";
 import { modelName, supportedThinkingLevels, supportsVision } from "./models.ts";
+import { droppedFiles } from "./workspace/uploads.ts";
+import { UploadStrip } from "./workspace/view.tsx";
+import { toastError } from "./ui.ts";
 
 export const Composer = defineComponent({
 	props: { controller: { type: Object as PropType<PanelController>, required: true } },
@@ -13,6 +17,7 @@ export const Composer = defineComponent({
 		const { composer, store, session, tabs } = controller;
 		const root = shallowRef<HTMLElement>();
 		const composing = shallowRef(false);
+		const mentions = useMentions(controller);
 		const working = shallowRef<{ id: number; title?: string }>();
 		const faviconFailed = shallowRef(false);
 		const stop = computed(() => store.busy.value && !composer.hasContent.value);
@@ -82,11 +87,13 @@ export const Composer = defineComponent({
 						if (!(event.relatedTarget instanceof Node) || !root.value?.contains(event.relatedTarget)) delete root.value?.dataset.dragging;
 					}}
 					onDrop={(event) => {
-						if (!event.dataTransfer?.files.length) return;
+						if (!event.dataTransfer?.types.includes("Files")) return;
 						event.preventDefault();
 						delete root.value?.dataset.dragging;
-						void composer.attachments.addFiles([...event.dataTransfer.files]);
+						void droppedFiles(event.dataTransfer).then((files) => controller.addDropped(files)).catch(toastError);
 					}}>
+					{mentions.menu()}
+					<UploadStrip controller={controller} />
 					<div class="context-row" id="context">{context()}</div>
 					{ref && !store.configuration.value && (
 						<div class="composer-notice" id="model-warning" role="alert">
@@ -104,11 +111,17 @@ export const Composer = defineComponent({
 					)}
 					<AttachmentTray picker={composer.attachments} />
 					<textarea id="prompt" rows={1} placeholder={t("composer.placeholder")}
-						aria-label={t("composer.placeholder")} value={composer.text} ref={composer.prompt}
-						onInput={(event) => composer.editText((event.target as HTMLTextAreaElement).value)}
+						aria-label={t("composer.placeholder")} aria-autocomplete="list" {...mentions.inputAttrs()} value={composer.text} ref={composer.prompt}
+						onInput={(event) => {
+							composer.editText((event.target as HTMLTextAreaElement).value);
+							mentions.update();
+						}}
+						onClick={mentions.update} onBlur={mentions.close}
+						onKeyup={(event) => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) mentions.update(); }}
 						onCompositionstart={() => { composing.value = true; }}
 						onCompositionend={() => { composing.value = false; }}
 						onKeydown={(event) => {
+							if (mentions.keydown(event)) return;
 							if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229 || composing.value) return;
 							event.preventDefault();
 							void controller.send();

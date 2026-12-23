@@ -5,8 +5,8 @@ import type { Point, Upload } from "../../contracts/page.ts";
 import { atArgs, dragArgs } from "../../contracts/tool-args.ts";
 import { mimeForPath } from "../../lib/mime.ts";
 import { about } from "../../lib/chord.ts";
-import { MAX_FILE_BYTES } from "../../lib/file-limits.ts";
-import { chatFiles } from "../files.ts";
+import { MAX_PAGE_UPLOAD_BYTES } from "../../lib/file-limits.ts";
+import { chatFiles } from "../workspace/chat-files.ts";
 import { actionTool, aimed } from "./action.ts";
 import type { BrowserToolsOptions } from "./call.ts";
 import { elementOf, place, spotOf, tabId } from "./params.ts";
@@ -167,7 +167,7 @@ export const pageActions = (options: BrowserToolsOptions) => [
 			"the input accepts.",
 		parameters: obj({
 			ref: str({ description: "The input, its label, or the element or page component that holds it." }),
-			paths: arr(str(), { minItems: 1, maxItems: 10, description: `At most ${MAX_FILE_BYTES / 1024 / 1024} MiB together.` }),
+			paths: arr(str(), { minItems: 1, maxItems: 10, description: `At most ${MAX_PAGE_UPLOAD_BYTES / 1024 / 1024} MiB together.` }),
 			tabId,
 		}),
 		plan: async ({ ref, paths }, { api, context }) => {
@@ -178,7 +178,7 @@ export const pageActions = (options: BrowserToolsOptions) => [
 				const absolute = getOrThrow(await env.absolutePath(path, context));
 				const data = getOrThrow(await env.readBinaryFile(path, context));
 				total += data.length;
-				if (total > MAX_FILE_BYTES) throw new Error(`The files total more than ${MAX_FILE_BYTES / 1024 / 1024} MiB: attach fewer at a time.`);
+				if (total > MAX_PAGE_UPLOAD_BYTES) throw new Error(`The files total more than ${MAX_PAGE_UPLOAD_BYTES / 1024 / 1024} MiB: attach fewer at a time.`);
 				files.push({ name: absolute.split("/").at(-1)!, type: mimeForPath(absolute), data });
 			}
 			return {

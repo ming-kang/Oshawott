@@ -6,7 +6,7 @@ import type { Principal } from "../src/contracts/hosts.ts";
 import { Settings } from "../src/contracts/settings.ts";
 import type { Engine } from "../src/engine/engine.ts";
 import { createHost } from "../src/lib/chord.ts";
-import { openFiles } from "./support/files.ts";
+import { fakeDirectory, openWorkspace } from "./support/files.ts";
 import { until } from "./support/wait.ts";
 import { context, ignore, openEngine, persistentStorage, portPair, serveBrowser, useModel } from "./support/world.ts";
 
@@ -28,8 +28,8 @@ test("a run cut off by the Engine's eviction finishes on the next Engine, and th
 	const models = createModels({ credentials: new InMemoryCredentialStore() });
 	models.setProvider(faux.provider);
 	const storage = persistentStorage();
-	const database = `oshawott-files-${crypto.randomUUID()}`;
-	const open = async () => openEngine(broker, { storage, models, files: await openFiles(database), pair: portPair });
+	const stored = { name: `workspace-${crypto.randomUUID()}`, directory: fakeDirectory() };
+	const open = async () => openEngine(broker, { storage, models, workspace: await openWorkspace(stored), pair: portPair });
 	const attachPanel = (engine: Engine) => {
 		const [panelEnd, engineEnd] = portPair();
 		engine.acceptPanel(engineEnd, "panel-1");

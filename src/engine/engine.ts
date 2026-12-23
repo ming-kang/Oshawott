@@ -6,15 +6,14 @@ import { PANEL_LINK_LIMITS } from "../contracts/chat.ts";
 import { BrokerHost, EngineHost, type Principal, TabHost } from "../contracts/hosts.ts";
 import { PAGE_LINK_LIMITS } from "../contracts/page.ts";
 import { PREFERENCE_DEFAULTS } from "../contracts/settings.ts";
+import { resolvePath, WORKSPACE } from "../lib/workspace-path.ts";
 import { type Context, createHost, type Host, type HostError, type Link, type Reference } from "../lib/chord.ts";
 import { type ActivitySnapshot, ConversationActivity } from "./activity.ts";
 import { Badge } from "./badge.ts";
 import { Chats, findVersion } from "./chats.ts";
-import { ChatsDoc, type ChatsState, ProvidersDoc, SettingsDoc, type SettingsState } from "./docs.ts";
+import { type ChatRecord, ChatsDoc, type ChatsState, ProvidersDoc, SettingsDoc, type SettingsState } from "./docs.ts";
 import { panelFacet } from "./facet.ts";
 import { FileDeletes } from "./file-deletes.ts";
-import { type FileBackend, resolvePath, WORKSPACE } from "./file-store.ts";
-import { ChatFiles } from "./files.ts";
 import { filesExtension } from "./files-tools.ts";
 import { follow } from "./follow.ts";
 import { syncInstructions } from "./instructions.ts";
@@ -26,6 +25,9 @@ import { ChatTitles, TITLE_TIMEOUT_MS } from "./titles.ts";
 import { browserExtension } from "./browser-tools/extension.ts";
 import { noteToolError, ToolErrorsDoc, toolErrorsExtension } from "./tool-errors.ts";
 import { WakeTimer } from "./wake-timer.ts";
+import { ChatFiles, type Shell } from "./workspace/chat-files.ts";
+import { importLegacyFiles } from "./workspace/legacy-import.ts";
+import type { Workspace } from "./workspace/workspace.ts";
 
 export interface EngineOptions {
 	readonly storage: Storage;
@@ -34,7 +36,10 @@ export interface EngineOptions {
 	readonly modelsStore?: ModelsStore;
 	readonly broker: (context: Context) => Promise<Link>;
 	readonly tab: (frame: FrameId, context: Context) => Promise<Link>;
-	readonly files: FileBackend;
+	readonly workspace: Workspace;
+	readonly shell?: Shell;
+	/** The database that held each chat's own files until 0.4. */
+	readonly legacyFiles?: string;
 	readonly fetch?: typeof fetch;
 	readonly oauth?: OAuthSetups;
 	readonly loginTimeoutMs?: number;
@@ -54,7 +59,7 @@ export interface Engine {
 export async function startEngine(options: EngineOptions, context: Context): Promise<Engine> {
 	const onError = options.onError ?? ((error: unknown) => console.error("[oshawott engine]", error));
 	const now = options.now ?? Date.now;
-	const { models, credentials, files } = options;
+	const { models, credentials, workspace, shell } = options;
 	let preferences = PREFERENCE_DEFAULTS;
 	let closing = false;
 	const reportOpen = (error: unknown) => {
@@ -108,11 +113,14 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 			}),
 			env: async ({ conversationId, cwd }, ctx) => {
 				const requireChat = async (ctx: Context) => {
-					if (findVersion(await harness.snapshot(ChatsDoc, ctx), conversationId)) return;
-					throw new FileError("permission_denied", `No chat ${conversationId}`);
+					const found = findVersion(await harness.snapshot(ChatsDoc, ctx), conversationId);
+					if (!found) throw new FileError("permission_denied", `No chat ${conversationId}`);
+					return found.chat;
 				};
-				await requireChat(ctx);
-				const env = new ChatFiles(files, conversationId, now, requireChat);
+				const env = new ChatFiles({
+					workspace, chat: (await requireChat(ctx)).id, version: conversationId, shell,
+					requireActive: async (ctx) => { await requireChat(ctx); },
+				});
 				if (cwd !== undefined) env.cwd = resolvePath(WORKSPACE, cwd);
 				return env;
 			},
@@ -163,11 +171,15 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 	]);
 
 	const titles = new ChatTitles({ harness, models, timeoutMs: options.titleTimeoutMs ?? TITLE_TIMEOUT_MS });
-	const fileDeletes = new FileDeletes({ harness, files, onError });
+	if (options.legacyFiles) {
+		const chats = (await harness.snapshot(ChatsDoc, context))?.chats ?? [];
+		await importLegacyFiles(workspace, chats as ChatRecord[], options.legacyFiles, onError).catch(onError);
+	}
+	const fileDeletes = new FileDeletes({ harness, workspace, onError });
 	await fileDeletes.resume(context);
 	await host.load([{
 		name: "oshawott.panel",
-		facet: panelFacet({ harness, models, providers, logins, files, fileDeletes, chats: new Chats(harness), now, activity, titles, onError }),
+		facet: panelFacet({ harness, models, providers, logins, workspace, fileDeletes, chats: new Chats(harness), now, activity, titles, onError }),
 	}], context);
 	hostLoaded.resolve();
 	harness.resume();
@@ -191,7 +203,7 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 			try {
 				await harness.close(context);
 			} finally {
-				files.close?.();
+				workspace.close();
 			}
 		},
 	};

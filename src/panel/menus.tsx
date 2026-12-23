@@ -7,7 +7,7 @@ import { sameModel, supportedThinkingLevels } from "./models.ts";
 import type { PanelController } from "./controller.ts";
 import { providerNotice } from "./provider-utils.ts";
 import { Icon } from "./components.tsx";
-import { toast, toastError, useCombobox } from "./ui.ts";
+import { type IconName, toast, toastError, useCombobox } from "./ui.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -118,6 +118,52 @@ export const ThinkingMenu = defineComponent({
 	},
 });
 
+export type MenuAction = {
+	readonly id: string; readonly icon: IconName; readonly label: string;
+	readonly danger?: boolean; readonly checked?: boolean;
+	/** Keeps the menu open for the confirmation it asks for. */
+	readonly asks?: boolean;
+	run(event: MouseEvent): void;
+};
+
+export const ActionMenu = defineComponent({
+	props: {
+		controller: { type: Object as PropType<PanelController>, required: true },
+		label: { type: String, required: true }, actions: { type: Array as PropType<readonly MenuAction[]>, required: true },
+		focus: { type: String, default: "" },
+	},
+	setup(props) {
+		const menu = shallowRef<HTMLElement>();
+		onMounted(() => {
+			(menu.value?.querySelector<HTMLElement>(props.focus ? `[data-action="${props.focus}"]` : ".menu-item"))?.focus({ preventScroll: true });
+		});
+		return () => (
+			<div class="popover action-menu" role="menu" aria-label={props.label} ref={menu}
+				onKeydown={(event) => {
+					if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+					event.preventDefault();
+					const buttons = [...menu.value!.querySelectorAll<HTMLButtonElement>(".menu-item")];
+					const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+					const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+						: (Math.max(0, current) + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+					buttons[next]?.focus();
+				}}>
+				{props.actions.map(({ id, icon, label, danger, checked, asks, run }) => (
+					<button class={{ "menu-item": true, danger: !!danger }} type="button" data-action={id} aria-haspopup={asks ? "dialog" : undefined}
+						role={checked === undefined ? "menuitem" : "menuitemradio"} aria-checked={checked}
+						onClick={(event) => {
+							if (!asks) props.controller.overlays.close();
+							run(event);
+						}}>
+						<Icon name={icon} size={14} /><span class="menu-item-name">{label}</span>
+						{checked && <Icon name="check" size={14} />}
+					</button>
+				))}
+			</div>
+		);
+	},
+});
+
 export const ChatActionsMenu = defineComponent({
 	props: {
 		controller: { type: Object as PropType<PanelController>, required: true },
@@ -126,10 +172,6 @@ export const ChatActionsMenu = defineComponent({
 		focus: { type: String, default: "" },
 	},
 	setup(props) {
-		const menu = shallowRef<HTMLElement>();
-		onMounted(() => {
-			(menu.value?.querySelector<HTMLElement>(props.focus ? `[data-action="${props.focus}"]` : ".menu-item"))?.focus({ preventScroll: true });
-		});
 		const ask = (event: MouseEvent, action: "reset" | "remove") => {
 			const reset = action === "reset";
 			const { controller, chat } = props;
@@ -149,29 +191,11 @@ export const ChatActionsMenu = defineComponent({
 				onSuccess: () => controller.overlays.closeIf("chat-actions"),
 			});
 		};
-		return () => (
-			<div class="popover chat-actions-menu" role="menu" aria-label={`${t("chat.more")}: ${props.chat.title || t("chat.untitled")}`} ref={menu}
-				onKeydown={(event) => {
-					if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-					event.preventDefault();
-					const buttons = [...menu.value!.querySelectorAll<HTMLButtonElement>(".menu-item")];
-					const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
-					const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
-						: (Math.max(0, current) + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
-					buttons[next]?.focus();
-				}}>
-				<button class="menu-item" type="button" role="menuitem" data-action="rename"
-					onClick={() => { props.controller.overlays.close(false); props.onRename(); }}>
-					<Icon name="compose" size={14} /><span class="menu-item-name">{t("chat.rename")}</span>
-				</button>
-				<button class="menu-item" type="button" role="menuitem" data-action="reset" aria-haspopup="dialog" onClick={(event) => ask(event, "reset")}>
-					<Icon name="refresh" size={14} /><span class="menu-item-name">{t("chat.reset")}</span>
-				</button>
-				<button class="menu-item danger" type="button" role="menuitem" data-action="remove" aria-haspopup="dialog" onClick={(event) => ask(event, "remove")}>
-					<Icon name="trash" size={14} /><span class="menu-item-name">{t("delete")}</span>
-				</button>
-			</div>
-		);
+		return () => <ActionMenu controller={props.controller} label={`${t("more")}: ${props.chat.title || t("chat.untitled")}`} focus={props.focus} actions={[
+			{ id: "rename", icon: "compose", label: t("rename"), run: () => props.onRename() },
+			{ id: "reset", icon: "refresh", label: t("chat.reset"), asks: true, run: (event) => ask(event, "reset") },
+			{ id: "remove", icon: "trash", label: t("delete"), danger: true, asks: true, run: (event) => ask(event, "remove") },
+		]} />;
 	},
 });
 

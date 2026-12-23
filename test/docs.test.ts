@@ -2,23 +2,22 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createModels, InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { createRegistry, defineDoc, Harness, type JsonObject } from "@earendil-works/pi-durable";
-import { getOrThrow } from "@earendil-works/pi-durable/env";
+import type { EngineOptions } from "../src/engine/engine.ts";
 import { ChatsDoc, FileDeletesDoc, SettingsDoc, TargetDoc } from "../src/engine/docs.ts";
-import { ChatFiles } from "../src/engine/files.ts";
-import { openFiles } from "./support/files.ts";
+import { addOldFiles, filesSeenBy, openWorkspace } from "./support/files.ts";
 import { context, openEngine, persistentStorage, serveBrowser } from "./support/world.ts";
 
 const oldDoc = (kind: string, version: number) =>
 	defineDoc<JsonObject>({ kind, version, scope: "session", initial: () => ({}), checkpointWhen: () => true });
 const preferences = { autoTitle: true, autoCompaction: false, autoRetry: true, confirmActions: true };
 
-async function upgrade(write: (old: Harness) => Promise<void>, files = openFiles()) {
+async function upgrade(write: (old: Harness) => Promise<void>, options: Partial<EngineOptions> = {}) {
 	const storage = persistentStorage();
 	const credentials = new InMemoryCredentialStore();
 	const old = await Harness.open(storage, { models: createModels({ credentials }), registry: createRegistry() }, context);
 	await write(old);
 	await old.close(context);
-	return openEngine(await serveBrowser(), { storage, credentials, files: await files });
+	return openEngine(await serveBrowser(), { storage, credentials, ...options });
 }
 
 test("documents of the first releases migrate on first open, losing no state", async () => {
@@ -57,14 +56,15 @@ test("documents of the first releases migrate on first open, losing no state", a
 });
 
 test("version groups, settings and pending file deletions of 0.3 migrate once", async () => {
-	const files = await openFiles();
+	const workspace = await openWorkspace();
+	const legacyFiles = `oshawott-files-${crypto.randomUUID()}`;
 	const slot = { chat: 0, entry: 4 };
 	let ids: number[] = [];
 	const engine = await upgrade(async (old) => {
 		for (let index = 0; index < 5; index++) ids.push((await old.createConversation({ ownership: { kind: "ownerless" } }, context)).id);
 		const [root, fork, unshown, unshownFork, deleted] = ids as [number, number, number, number, number];
 		slot.chat = root;
-		for (const id of [root, deleted]) getOrThrow(await new ChatFiles(files, id).writeFile("attachments/old.txt", "old", context));
+		await addOldFiles(legacyFiles, [root, deleted].map((version) => ({ version, path: "/workspace/attachments/old.txt", text: "old" })));
 		await old.commit(async (tx) => {
 			Object.assign(await tx.doc(oldDoc("oshawott.workspace", 3)), {
 				chats: [
@@ -79,7 +79,7 @@ test("version groups, settings and pending file deletions of 0.3 migrate once", 
 				pending: [{ id: `chat:${deleted}`, chat: deleted }, { id: "a", chat: root, paths: ["/workspace/attachments/old.txt"] }],
 			});
 		}, context);
-	}, Promise.resolve(files));
+	}, { workspace, legacyFiles });
 	try {
 		const [root, fork, unshown, unshownFork, deleted] = ids as [number, number, number, number, number];
 		assert.deepEqual((await engine.harness.snapshot(ChatsDoc, context))?.chats, [
@@ -96,7 +96,7 @@ test("version groups, settings and pending file deletions of 0.3 migrate once", 
 			defaultModel: null, defaultThinkingLevel: "high", busyMode: "followUp", instructions: "Mine", preferences: { ...preferences, nativeInput: true, pageCode: false },
 		});
 		assert.deepEqual((await engine.harness.snapshot(FileDeletesDoc, context))?.pending, []);
-		for (const id of [root, deleted]) assert.deepEqual(getOrThrow(await new ChatFiles(files, id).workspaceFiles(context)), []);
+		for (const id of [root, deleted]) assert.deepEqual(await filesSeenBy(workspace, id), []);
 		for (const kind of ["oshawott.workspace", "oshawott.attachment-deletes"]) {
 			assert.equal(await engine.harness.snapshot(oldDoc(kind, 3), context), undefined, `${kind} is retired`);
 		}

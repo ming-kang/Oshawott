@@ -11,6 +11,10 @@
 	pointer-events: none;
 }
 
+body[data-view="workspace"] .toasts {
+	bottom: 60px;
+}
+
 body:has(.sheet) .toasts {
 	bottom: var(--space-4);
 }
@@ -28,6 +32,16 @@ body:has(.sheet) .toasts {
 	cursor: pointer;
 	pointer-events: auto;
 	animation: toast-in var(--duration-base) var(--ease);
+}
+
+.toast-action {
+	margin-left: var(--space-3);
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	font-weight: var(--weight-emphasis);
+	text-decoration: underline;
 }
 
 .toast[data-tone="error"] {

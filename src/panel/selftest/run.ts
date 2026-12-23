@@ -7,6 +7,7 @@ import { type PageCall, pageActions } from "./page-call.ts";
 import { testPageTools } from "./page-tools.ts";
 import { testToolCards } from "./tool-cards.ts";
 import { testMarkdown } from "./markdown.ts";
+import { closeFile, openFile, testWorkspace } from "./workspace.ts";
 
 type Step = { name: string; ok: boolean; detail?: string };
 
@@ -16,7 +17,9 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 	const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
 	const capture = (ext.tabs as unknown as { captureVisibleTab?(): Promise<string> }).captureVisibleTab;
 	const shot = () => capture?.call(ext.tabs).catch(() => undefined);
+	const listed = (path: string) => document.querySelector(`#entries .entry[data-path="/workspace/${path}"]`);
 	const download = async (path: string) => {
+		await openFile(path);
 		const original = URL.createObjectURL;
 		let blob: Blob | undefined;
 		try {
@@ -24,13 +27,14 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 				if (object instanceof Blob) blob = object;
 				return original.call(URL, object);
 			};
-			click(`.file-row[data-path="${path}"] .file-download`);
+			click('#file [data-action="download"]');
 			return await until(() => blob);
 		} finally {
 			URL.createObjectURL = original;
+			await closeFile();
 		}
 	};
-	let filesScreenshot: string | undefined;
+	let workspaceScreenshot: string | undefined;
 	try {
 		click("#settings-toggle");
 		const providers = await until(() => {
@@ -119,39 +123,27 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 		prompt.dispatchEvent(new Event("input"));
 		await until(() => document.querySelector<HTMLButtonElement>("#send")?.disabled === false);
 		click("#send");
-		click("#files-toggle");
+		click("#workspace-tab");
 		await until(() => document.body.dataset.busy === "false" && all('.tool[data-tool="fetch"][data-status="done"], .tool[data-tool="codemode"][data-status="done"]').length === 2, 30_000);
-		const paths = await until(() => {
-			const rows = all(".file-row");
-			return rows.length === 2 ? rows.map((row) => row.dataset.path) : undefined;
-		});
-		step("fetch → Code Mode file read/write → file sheet refresh", paths.includes("items.json") && paths.includes("items.json.stats.json"), paths.join(", "));
+		await until(() => listed("items.json") && listed("items.json.stats.json"));
+		step("fetch → Code Mode file read/write → workspace refresh", true);
 
 		const file = await download("items.json");
 		const downloaded = await file.text();
-		step("download through Chat.readFile and an octet-stream Blob", file.type === "application/octet-stream" && JSON.parse(downloaded).items.join(",") === "1,2,3", `${file.size} bytes`);
-		filesScreenshot = await shot();
+		step("the panel reads a file the Engine wrote and downloads it as an octet-stream Blob", file.type === "application/octet-stream" && JSON.parse(downloaded).items.join(",") === "1,2,3", `${file.size} bytes`);
+		workspaceScreenshot = await shot();
 
-		const first = await storedFile("/workspace/items.json");
-		const again = await storedFile("/workspace/items.json");
-		const stats = JSON.parse(new TextDecoder().decode(await storedFile("/workspace/items.json.stats.json")));
-		step("files are persisted when IndexedDB is reopened", new TextDecoder().decode(first) === downloaded && new TextDecoder().decode(again) === downloaded && stats.characters === downloaded.length, JSON.stringify(stats));
-		click('.file-row[data-path="items.json.stats.json"] .file-remove');
-		(await until(() => document.querySelector<HTMLButtonElement>(".confirm-action"))).click();
-		await until(() => all(".file-row").length === 1);
-		step("file removal refreshes the sheet and deletes the stored bytes", all(".file-row")[0]?.dataset.path === "items.json" && await storedFile("/workspace/items.json.stats.json") === undefined);
-		click("#files-back");
-		await until(() => !document.querySelector("#files"));
+		click("#chat-tab");
 		click(".md-file-open");
-		await until(() => document.querySelector('.file-row[data-path="items.json"] .file-preview[data-status="text"]'));
+		await until(() => document.querySelector('#file[data-path="/workspace/items.json"] .file-preview[data-status="text"]'));
 		step("a file link in an answer opens that file's preview", true);
-		click("#files-back");
-		await until(() => !document.querySelector("#files"));
+		await closeFile();
 		document.querySelector<HTMLDetailsElement>('.tool[data-tool="fetch"]')!.open = true;
 		(await until(() => document.querySelector<HTMLElement>('.tool[data-tool="fetch"] [data-file-action="open"]'))).click();
-		await until(() => document.querySelector('.file-row[data-path="items.json"] .file-preview[data-status="text"]'));
+		await until(() => document.querySelector('#file[data-path="/workspace/items.json"] .file-preview[data-status="text"]'));
 		step("a tool card opens the file it saved", true);
-		click("#files-back");
+		await closeFile();
+		steps.push(...await testWorkspace());
 		steps.push(...await testAttachmentComposer());
 		const reopened = window.open(ext.runtime.getURL("panel.html"), "_blank");
 		try {
@@ -174,19 +166,21 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 
 		const fresh = async (text: string) => {
 			click("#new-chat");
+			await until(() => !document.querySelector(".msg.user"));
 			prompt.value = text;
 			prompt.dispatchEvent(new Event("input"));
 			await until(() => document.querySelector<HTMLButtonElement>("#send")?.disabled === false);
 			click("#send");
-			await until(() => { const button = document.querySelector<HTMLButtonElement>("#files-toggle"); return button && !button.hidden && !button.disabled; });
+			await until(() => document.querySelector(".msg.user"));
 		};
 		await fresh(`Download ${origin}/large.json`);
-		click("#files-toggle");
-		await until(() => document.body.dataset.busy === "false" && document.querySelector('.tool[data-tool="codemode"][data-status="done"]') && document.querySelector('.file-row[data-path="large.json.stats.json"]'), 30_000);
+		click("#workspace-tab");
+		await until(() => document.body.dataset.busy === "false" && document.querySelector('.tool[data-tool="codemode"][data-status="done"]') && listed("large.json.stats.json"), 30_000);
 		const large = await (await download("large.json")).text();
 		const measured = JSON.parse(await (await download("large.json.stats.json")).text());
 		step("Code Mode reads a >1M-character single line in chunks, without the preview limit", large.length > 1_000_000 && JSON.parse(large).ending === "complete" && measured.characters === large.length && measured.firstLine.length <= 160, `${measured.characters} characters`);
-		click("#files-back");
+		const before = all("#entries .entry").length;
+		click("#chat-tab");
 		for (const [method, path] of [["GET", "redirect-302"], ["POST", "redirect-307"]]) {
 			await fresh(`${method === "POST" ? "POST" : "Download"} ${origin}/${path}`);
 			const error = await until(() => {
@@ -195,30 +189,13 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 				card.open = true;
 				return card.querySelector(".tool-body")?.textContent || undefined;
 			}, 20_000);
-			click("#files-toggle");
-			await until(() => document.querySelector("#files .files-empty"));
-			step(`${method} ${path} refused without saving`, error.includes("request the final URL directly"));
-			click("#files-back");
+			click("#workspace-tab");
+			step(`${method} ${path} refused without saving`, error.includes("request the final URL directly") && all("#entries .entry").length === before);
+			click("#chat-tab");
 		}
 	} catch (error) {
 		step("self-test", false, String(error));
 	}
 	const screenshot = await shot();
-	await fetch(`${origin}/report`, { method: "POST", body: JSON.stringify({ steps, screenshot, filesScreenshot }) });
-}
-
-async function storedFile(path: string): Promise<Uint8Array | undefined> {
-	const request = <T>(req: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
-		req.onsuccess = () => resolve(req.result);
-		req.onerror = () => reject(req.error);
-	});
-	const db = await request(indexedDB.open("oshawott-files"));
-	try {
-		const store = db.transaction("data", "readonly").objectStore("data");
-		const keys = await request(store.getAllKeys());
-		const key = keys.find((key) => Array.isArray(key) && key[1] === path);
-		return key === undefined ? undefined : await request(store.get(key)) as Uint8Array;
-	} finally {
-		db.close();
-	}
+	await fetch(`${origin}/report`, { method: "POST", body: JSON.stringify({ steps, screenshot, workspaceScreenshot }) });
 }

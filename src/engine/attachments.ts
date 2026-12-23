@@ -8,84 +8,80 @@ import {
 } from "../lib/attachments.ts";
 import { toBase64 } from "../lib/base64.ts";
 import { ChordError } from "../lib/chord.ts";
-import { MAX_CHAT_FILE_BYTES } from "../lib/file-limits.ts";
 import { problem } from "../lib/problems.ts";
 import { composeUserContent, userEntry, userInput } from "../lib/user-message.ts";
+import { resolvePath } from "../lib/workspace-path.ts";
 import { invalid } from "./errors.ts";
-import { type FileBackend, resolvePath, WORKSPACE, workspaceBytes } from "./file-store.ts";
+import type { FileEntry } from "./workspace/entries.ts";
+import { chatRoot, type Workspace, WorkspaceFull } from "./workspace/workspace.ts";
 
 type PreparedAttachment = StoredAttachment & { created: boolean };
 
+const DIRECTORY_UNTIL_0_4 = "/workspace/attachments/";
+
 const safeId = (id: string) => id.replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 80);
 
+/** Messages from before 0.5 name attachments by their path at the time. */
 export function safeAttachmentPath(path: string): string {
-	if (resolvePath(WORKSPACE, path) !== path || !path.startsWith(`${ATTACHMENTS_DIR}/`) || path.length <= ATTACHMENTS_DIR.length + 1) {
+	const current = path.startsWith(DIRECTORY_UNTIL_0_4) ? `${ATTACHMENTS_DIR}/${path.slice(DIRECTORY_UNTIL_0_4.length)}` : path;
+	if (resolvePath("/", current) !== current || !current.startsWith(`${ATTACHMENTS_DIR}/`)) {
 		throw new ChordError({ code: "forbidden", message: `Not an attachment of this chat: ${path}` });
 	}
-	return path;
+	return current;
 }
 
-export async function storeAttachments(
-	files: FileBackend, chat: number, inputs: readonly AttachmentInput[], now: () => number,
-	scope: string, credit: readonly string[] = [],
-): Promise<PreparedAttachment[]> {
+async function storeAttachment(workspace: Workspace, chat: number, input: AttachmentInput, path: string): Promise<boolean> {
+	const stored = chatRoot(chat) + path;
+	const previous = await workspace.read((tx) => tx.get(stored)) as FileEntry | undefined;
+	if (!previous) {
+		await workspace.writeContent(input.data, undefined, (tx, parts) =>
+			tx.put(stored, { kind: "file", size: input.data.length, mtimeMs: workspace.now(), writer: null, parts }));
+		return true;
+	}
+	const old = new Uint8Array(await (await workspace.content.blobOf(previous.parts)).arrayBuffer());
+	if (old.length !== input.data.length || input.data.some((byte, index) => old[index] !== byte)) {
+		throw new Error(`${input.name}: this attachment ID was already used with different bytes.`);
+	}
+	return false;
+}
+
+export async function storeAttachments(workspace: Workspace, chat: number, inputs: readonly AttachmentInput[], scope: string): Promise<PreparedAttachment[]> {
 	if (!inputs.length) return [];
 	const validated = validateAttachmentBatch(inputs);
+	const prepared: PreparedAttachment[] = [];
 	try {
-		return await files.transact(chat, "readwrite", async (tx) => {
-			const directory = await tx.get(ATTACHMENTS_DIR);
-			if (directory && directory.kind !== "directory") throw new Error(`${ATTACHMENTS_DIR} is not a directory.`);
-			let used = await workspaceBytes(tx);
-			const paths = new Set<string>();
-			const owner = safeId(scope);
-			if (!owner) throw new Error("Every attachment batch needs a valid request ID.");
-			const planned = inputs.map((input, index) => {
-				const id = safeId(input.id);
-				if (!id) throw new Error("Every attachment needs a valid ID.");
-				const path = safeAttachmentPath(`${ATTACHMENTS_DIR}/${owner}-${id}-${cleanFileName(input.name)}`);
-				if (paths.has(path)) throw new Error("Attachment IDs must be unique within a message.");
-				paths.add(path);
-				return { input, path, metadata: validated[index]! };
-			});
-			for (const path of new Set(credit)) {
-				safeAttachmentPath(path);
-				if (paths.has(path)) continue;
-				const entry = await tx.get(path);
-				if (entry?.kind === "file") used -= entry.size;
-			}
-			const prepared: PreparedAttachment[] = [];
-			for (const { input, path, metadata } of planned) {
-				const previous = await tx.get(path);
-				if (previous?.kind === "directory") throw new Error(`${path} is a directory.`);
-				if (previous) {
-					const old = await tx.data(path);
-					const identical = old?.length === input.data.length && input.data.every((byte, index) => old[index] === byte);
-					if (!identical) throw new Error(`${input.name}: this attachment ID was already used with different bytes.`);
-				}
-				used += input.data.length - (previous?.size ?? 0);
-				if (used > MAX_CHAT_FILE_BYTES) throw problem("problem.quota");
-				prepared.push({ ...metadata, path, id: input.id, data: input.data, created: previous === undefined });
-			}
-			tx.put(ATTACHMENTS_DIR, { kind: "directory", size: 0, mtimeMs: now() });
-			for (const item of prepared) tx.put(item.path, { kind: "file", size: item.data.length, mtimeMs: now() }, item.data);
-			return prepared;
+		const owner = safeId(scope);
+		if (!owner) throw new Error("Every attachment batch needs a valid request ID.");
+		const paths = inputs.map((input) => {
+			const id = safeId(input.id);
+			if (!id) throw new Error("Every attachment needs a valid ID.");
+			return safeAttachmentPath(`${ATTACHMENTS_DIR}/${owner}-${id}-${cleanFileName(input.name)}`);
 		});
+		if (new Set(paths).size < paths.length) throw new Error("Attachment IDs must be unique within a message.");
+		for (const [index, input] of inputs.entries()) {
+			const path = paths[index]!;
+			const created = await storeAttachment(workspace, chat, input, path);
+			prepared.push({ ...validated[index]!, path, id: input.id, data: input.data, created });
+		}
+		return prepared;
 	} catch (error) {
+		await rollbackAttachments(workspace, chat, prepared);
 		if (error instanceof ChordError) throw error;
+		if (error instanceof WorkspaceFull) throw problem("problem.quota");
 		return invalid(error instanceof Error ? error.message : String(error));
 	}
 }
 
-export async function discardAttachments(files: FileBackend, chat: number, paths: readonly string[]): Promise<void> {
+export async function discardAttachments(workspace: Workspace, chat: number, paths: readonly string[]): Promise<void> {
 	if (!paths.length) return;
-	for (const path of paths) safeAttachmentPath(path);
-	await files.transact(chat, "readwrite", async (tx) => {
-		for (const path of paths) tx.delete(path);
+	const stored = paths.map((path) => chatRoot(chat) + safeAttachmentPath(path));
+	await workspace.write(async (tx) => {
+		for (const path of stored) await tx.delete(path);
 	});
 }
 
-export const rollbackAttachments = (files: FileBackend, chat: number, prepared: readonly PreparedAttachment[]) =>
-	discardAttachments(files, chat, prepared.filter((item) => item.created).map((item) => item.path)).catch(() => undefined);
+export const rollbackAttachments = (workspace: Workspace, chat: number, prepared: readonly PreparedAttachment[]) =>
+	discardAttachments(workspace, chat, prepared.filter((item) => item.created).map((item) => item.path)).catch(() => undefined);
 
 const imageOf = (item: StoredAttachment): ImageContent => ({ type: "image", data: toBase64(item.data), mimeType: item.mimeType });
 

@@ -2,11 +2,11 @@ import type { ConversationId, Harness, Tx } from "@earendil-works/pi-durable";
 import type { Context } from "../lib/chord.ts";
 import { discardAttachments, safeAttachmentPath } from "./attachments.ts";
 import { ChatsDoc, type ChatsState, type FileDelete, FileDeletesDoc } from "./docs.ts";
-import type { FileBackend } from "./file-store.ts";
+import type { Workspace } from "./workspace/workspace.ts";
 
 interface FileDeletesOptions {
 	readonly harness: Harness;
-	readonly files: FileBackend;
+	readonly workspace: Workspace;
 	readonly onError: (error: unknown) => void;
 }
 
@@ -17,13 +17,13 @@ export class FileDeletes {
 		this.#options = options;
 	}
 
-	async recordAttachments(tx: Tx, conversation: number, paths: readonly string[]) {
+	async recordAttachments(tx: Tx, chat: number, paths: readonly string[]) {
 		const unique = [...new Set(paths)].map(safeAttachmentPath);
-		if (unique.length) (await tx.doc(FileDeletesDoc)).pending.push({ kind: "attachments", id: crypto.randomUUID(), conversation, paths: unique });
+		if (unique.length) (await tx.doc(FileDeletesDoc)).pending.push({ kind: "attachments", id: crypto.randomUUID(), conversation: chat, paths: unique });
 	}
 
-	finishAttachments(conversation: number, context: Context) {
-		return this.#finishEach((intent) => intent.kind === "attachments" && intent.conversation === conversation, context);
+	finishAttachments(chat: number, context: Context) {
+		return this.#finishEach((intent) => intent.kind === "attachments" && intent.conversation === chat, context);
 	}
 
 	async deleteConversations(ids: readonly number[], remove: (state: ChatsState) => void, context: Context) {
@@ -47,13 +47,13 @@ export class FileDeletes {
 	}
 
 	async #finish(intent: FileDelete, context: Context) {
-		const { harness, files } = this.#options;
+		const { harness, workspace } = this.#options;
 		if (intent.kind === "attachments") {
-			await discardAttachments(files, intent.conversation, intent.paths);
+			await discardAttachments(workspace, intent.conversation, intent.paths);
 		} else {
 			const conversation = await harness.conversation(intent.conversation as ConversationId, context);
 			await conversation?.abort(context, { background: true });
-			await files.clear(intent.conversation);
+			await workspace.clearChat(intent.conversation);
 		}
 		await harness.commit(async (tx) => {
 			const outbox = await tx.doc(FileDeletesDoc);

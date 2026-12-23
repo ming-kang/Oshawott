@@ -113,7 +113,7 @@ export const SettingsSheet = defineComponent({
 				summary: summary.map((group) => ({ ...group, last: time(group.last) })),
 				errors: errors.map((error) => ({ ...error, at: time(error.at) })),
 			};
-			download(new TextEncoder().encode(JSON.stringify(report, null, "\t")), `oshawott-tool-errors-${exportedAt.slice(0, 10)}.json`, "application/json");
+			download(new Blob([JSON.stringify(report, null, "\t")], { type: "application/json" }), `oshawott-tool-errors-${exportedAt.slice(0, 10)}.json`);
 		});
 		const clearToolErrors = (event: MouseEvent) => controller.overlays.confirm(event, {
 			subject: t("settings.toolErrorsClearTitle"), action: t("settings.toolErrorsClear"),

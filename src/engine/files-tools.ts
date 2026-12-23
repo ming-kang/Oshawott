@@ -1,19 +1,22 @@
-import { defineExtension, defineTool, type Extension, section } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, type Extension, section, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
-import { arr, bool, int, map, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import { arr, bool, int, map, num, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { TOOL_PREVIEW_CHARS, type ToolDetails } from "../contracts/tool-details.ts";
 import { readBody } from "../lib/bytes.ts";
-import { MAX_FILE_BYTES } from "../lib/file-limits.ts";
+import type { Context } from "../lib/chord.ts";
+import { MAX_FETCH_PREVIEW_BYTES } from "../lib/file-limits.ts";
 import { sized } from "../lib/text.ts";
 import { approval, withdrawApproval } from "./approvals.ts";
-import { chatFiles } from "./files.ts";
 import { forgiving } from "./forgiving.ts";
+import { chatFiles } from "./workspace/chat-files.ts";
 
-const FETCH_TIMEOUT_MS = 60_000;
+const STALLED_MS = 60_000;
 const DEFAULT_MAX_CHARS = 20_000;
 const MAX_LISTED = 1_000;
-export const MAX_READ_CHARS = 1_000_000;
+const MAX_FETCH_CHARS = 1_000_000;
+export const MAX_READ_BYTES = 1_000_000;
+const LONGEST_CHARACTER_BYTES = 4;
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
 
@@ -23,18 +26,19 @@ const byteLength = (value: string) => encoder.encode(value).length;
 const lsTool = defineTool({
 	name: "ls",
 	description:
-		"List the files and directories below a directory of this chat's files, at any depth, with file sizes. Directories end in /.",
+		`List the files and directories below a directory, at any depth, with file sizes; only its top level when there are more than ${MAX_LISTED}. Directories end in /.`,
 	parameters: obj({ path: opt(str({ description: "Directory to list (relative or absolute); default the working directory." })) }),
 	structuredOutputSchema: arr(obj({ path: str(), kind: oneOf(["file", "directory"]), size: int() })),
 	replay: "safe",
 	execute: async (args, api, context) => {
 		const env = chatFiles(api);
 		const root = getOrThrow(await env.absolutePath(args.path ?? ".", context));
-		const listed = getOrThrow(await env.listTree(root, context)).slice(0, MAX_LISTED)
-			.map(({ path, kind, size }) => ({ path, kind, size }));
+		const tree = getOrThrow(await env.listTree(root, context));
+		const top = tree.length > MAX_LISTED ? tree.filter((entry) => !entry.path.includes("/")) : tree;
+		const listed = top.slice(0, MAX_LISTED).map(({ path, kind, size }) => ({ path, kind, size }));
 		const lines = listed.map((entry) => (entry.kind === "directory" ? `${entry.path}/` : `${entry.path}  (${entry.size} bytes)`));
-		const limit = listed.length >= MAX_LISTED ? MAX_LISTED : undefined;
-		if (limit) lines.push(`[Stopped at ${limit} entries.]`);
+		const limit = listed.length < tree.length ? listed.length : undefined;
+		if (limit) lines.push(`[${limit} of the ${tree.length} entries below ${root}: list a directory to see what is in it.]`);
 		return { output: text(lines.length ? lines.join("\n") : `${root} is empty.`), structuredOutput: listed,
 			details: { kind: "ls", root, entries: listed, ...(limit === undefined ? {} : { limit }) } satisfies ToolDetails };
 	},
@@ -50,27 +54,42 @@ const writeTool = {
 	},
 };
 
+function decodeChunk(bytes: Uint8Array, encoding: string, { first, last }: { first: boolean; last: boolean }): { text: string; bytes: number } {
+	for (let cut = 0; ; cut++) {
+		try {
+			const length = bytes.length - cut;
+			return { text: new TextDecoder(encoding, { fatal: true, ignoreBOM: !first }).decode(bytes.subarray(0, length)), bytes: length };
+		} catch (error) {
+			if (error instanceof RangeError) throw error;
+			if (last || cut + 1 >= Math.min(LONGEST_CHARACTER_BYTES, bytes.length)) {
+				throw new Error(`This chunk is not valid ${encoding}: pass the file's encoding, and as offset only 0 or a nextOffset.`, { cause: error });
+			}
+		}
+	}
+}
+
 const readTextTool = defineTool({
 	name: "read_text",
-	description: "Read complete text for a code mode program, including large single lines, in bounded character chunks. " +
-		"Use offset and concatenate text until eof. Offsets count decoded UTF-16 code units, not bytes. Default encoding UTF-8; a leading BOM is stripped. Each call reads the current file.",
+	description: "Read a file of any size for a code mode program, including huge single lines, in chunks that end between characters. " +
+		"Start at offset 0 and go on at nextOffset until eof; offsets count bytes. Default encoding UTF-8; a leading BOM is stripped.",
 	parameters: obj({
-		path: str({ description: "File path in this chat." }),
-		offset: opt(int({ minimum: 0, description: "Character offset, default 0; use nextOffset for the next chunk." })),
-		limit: opt(int({ description: "Characters per chunk, default and at most 1,000,000." })),
+		path: str({ description: "File path, relative or absolute." }),
+		offset: opt(int({ minimum: 0, description: "Byte offset, default 0: 0 or an earlier nextOffset." })),
+		limit: opt(int({ description: "Bytes per chunk, default and at most 1,000,000." })),
 		encoding: opt(str({ description: "TextDecoder encoding label, default utf-8." })),
 	}),
-	structuredOutputSchema: obj({ text: str(), offset: int(), nextOffset: int(), totalChars: int(), eof: bool() }),
+	structuredOutputSchema: obj({ text: str(), offset: int(), nextOffset: int(), totalBytes: int(), eof: bool() }),
 	callers: ["tools"],
 	replay: "safe",
 	execute: async (args, api, context) => {
-		const bytes = getOrThrow(await chatFiles(api).readBinaryFile(args.path, context));
-		const source = new TextDecoder(args.encoding ?? "utf-8", { fatal: true }).decode(bytes);
-		const start = Math.min(args.offset ?? 0, source.length);
-		const end = Math.min(start + sized(args.limit, MAX_READ_CHARS, MAX_READ_CHARS), source.length);
+		const { blob, info: { size } } = getOrThrow(await chatFiles(api).openContent(args.path, context));
+		const start = Math.min(args.offset ?? 0, size);
+		const end = Math.min(start + Math.max(sized(args.limit, MAX_READ_BYTES, MAX_READ_BYTES), LONGEST_CHARACTER_BYTES), size);
+		const chunk = decodeChunk(new Uint8Array(await blob.slice(start, end).arrayBuffer()), args.encoding ?? "utf-8", { first: start === 0, last: end === size });
+		const nextOffset = start + chunk.bytes;
 		return {
-			output: text(`Read ${end - start} characters of ${source.length} from ${args.path} at offset ${start}.`),
-			structuredOutput: { text: source.slice(start, end), offset: start, nextOffset: end, totalChars: source.length, eof: end === source.length },
+			output: text(`Read bytes ${start} to ${nextOffset} of ${size} from ${args.path}.`),
+			structuredOutput: { text: chunk.text, offset: start, nextOffset, totalBytes: size, eof: nextOffset === size },
 		};
 	},
 });
@@ -115,6 +134,42 @@ export function redirectGuesses(url: URL): string[] {
 	return [...guesses];
 }
 
+async function openResponse(url: URL, guess: boolean, attempt: (href: string) => Promise<Response>): Promise<Response> {
+	let failure: unknown;
+	for (const href of [url.href, ...(guess ? redirectGuesses(url).slice(0, 3) : [])]) {
+		try {
+			const response = await attempt(href);
+			if (![301, 302, 303, 307, 308].includes(response.status) && (href === url.href || response.ok)) return response;
+			failure ??= new TypeError("redirected");
+		} catch (error) {
+			if ((error as Error)?.name !== "TypeError") throw error;
+			failure ??= error;
+		}
+	}
+	throw new Error(`Could not fetch ${url.host}: ${(failure as Error).message}. Only redirects to the https or www form of the same address are followed; request the final URL directly, or open it with tab_open.`, { cause: failure });
+}
+
+/** Aborts once nothing arrives for a while, however long the whole transfer takes. */
+function stallTimer(host: string) {
+	const controller = new AbortController();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const restart = () => {
+		clearTimeout(timer);
+		timer = setTimeout(() => controller.abort(new Error(`${host} sent nothing for ${STALLED_MS / 1000} s.`)), STALLED_MS);
+	};
+	restart();
+	return {
+		signal: controller.signal,
+		watch: () => new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+			transform(chunk, stream) {
+				restart();
+				stream.enqueue(chunk);
+			},
+		}),
+		stop: () => clearTimeout(timer),
+	};
+}
+
 interface FilesToolsOptions {
 	readonly fetch: typeof fetch;
 	readonly confirmActions?: () => boolean;
@@ -125,8 +180,8 @@ function fetchTool({ fetch: request, confirmActions }: FilesToolsOptions) {
 		name: "fetch",
 		description:
 			"Request a URL over HTTP(S), without the user's cookies or logins. Returns the status and the body as text, " +
-			`at most maxChars characters (default ${DEFAULT_MAX_CHARS}); with saveTo, saves the whole body (any type, ` +
-			`up to ${MAX_FILE_BYTES / 1024 / 1024} MiB) to that file instead. A GET that is redirected to the https or www ` +
+			`at most maxChars characters (default ${DEFAULT_MAX_CHARS}); with saveTo, saves the whole body, of any type and size, ` +
+			"to that file instead. A GET that is redirected to the https or www " +
 			"form of the same address is followed; any other redirect is refused: request the final URL directly.",
 		parameters: obj({
 			url: str({ description: "An http or https URL." }),
@@ -165,8 +220,18 @@ function fetchTool({ fetch: request, confirmActions }: FilesToolsOptions) {
 				const park = await approval(api, confirmActions?.() === true, { tool: "fetch", target: `${method} ${url.href}`, site: url.host, origin: url.origin }, context);
 				if (park) return park;
 			}
-			const signal = AbortSignal.any([AbortSignal.timeout(FETCH_TIMEOUT_MS), ...(context.abortSignal ? [context.abortSignal] : [])]);
-			const attempt = (href: string) => request(href, {
+			const stall = stallTimer(url.host);
+			const signal = AbortSignal.any([stall.signal, ...(context.abortSignal ? [context.abortSignal] : [])]);
+			const receive = async (response: Response) => {
+				const received = method === "HEAD" ? null : response.body?.pipeThrough(stall.watch()) ?? null;
+				if (args.saveTo === undefined) {
+					const body = await readBody(new Response(received), MAX_FETCH_PREVIEW_BYTES);
+					return { body, size: body.length };
+				}
+				const { path, size } = getOrThrow(await chatFiles(api).save(args.saveTo, received ?? new Uint8Array(), context));
+				return { savedTo: path, size };
+			};
+			const { response, received } = await openResponse(url, method === "GET" || method === "HEAD", (href) => request(href, {
 				method,
 				...(args.headers ? { headers: args.headers } : {}),
 				...(args.body !== undefined && method !== "GET" && method !== "HEAD" ? { body: args.body } : {}),
@@ -176,43 +241,16 @@ function fetchTool({ fetch: request, confirmActions }: FilesToolsOptions) {
 				redirect: "error",
 				referrerPolicy: "no-referrer",
 				signal,
-			});
-			const refused = (response: Response) => [301, 302, 303, 307, 308].includes(response.status);
-			let response: Response | undefined;
-			let failure: unknown;
-			for (const href of [url.href, ...(method === "GET" || method === "HEAD" ? redirectGuesses(url).slice(0, 3) : [])]) {
-				try {
-					const answer = await attempt(href);
-					if (!refused(answer) && (href === url.href || answer.ok)) {
-						response = answer;
-						break;
-					}
-					failure ??= new TypeError("redirected");
-				} catch (error) {
-					if ((error as Error)?.name !== "TypeError") {
-						failure = error;
-						break;
-					}
-					failure ??= error;
-				}
-			}
-			if (!response) {
-				if ((failure as Error)?.name === "TimeoutError") throw new Error(`No response from ${url.host} within ${FETCH_TIMEOUT_MS / 1000} s.`);
-				if ((failure as Error)?.name === "TypeError") {
-					throw new Error(`Could not fetch ${url.host}: ${(failure as Error).message}. Only redirects to the https or www form of the same address are followed; request the final URL directly, or open it with tab_open.`, { cause: failure });
-				}
-				throw failure;
-			}
-			const body = method === "HEAD" ? new Uint8Array() : await readBody(response, MAX_FILE_BYTES);
+			})).then(async (response) => ({ response, received: await receive(response) })).finally(stall.stop);
 			const contentType = response.headers.get("content-type") ?? "";
 			const summary = {
 				status: response.status,
 				statusText: response.statusText,
 				url: response.url || url.href,
 				contentType,
-				bytes: body.length,
+				bytes: received.size,
 			};
-			const head = [`HTTP ${response.status} ${response.statusText}`.trim(), contentType || "no content type", `${body.length} bytes`];
+			const head = [`HTTP ${response.status} ${response.statusText}`.trim(), contentType || "no content type", `${received.size} bytes`];
 			if (summary.url !== url.href) head.push(`from ${summary.url}`);
 			const line = head.join(" · ");
 			const details = (preview: string): ToolDetails => ({
@@ -220,19 +258,16 @@ function fetchTool({ fetch: request, confirmActions }: FilesToolsOptions) {
 				preview: preview.length > TOOL_PREVIEW_CHARS ? `${preview.slice(0, TOOL_PREVIEW_CHARS)}\n…` : preview,
 			});
 
-			if (args.saveTo !== undefined) {
-				const env = chatFiles(api);
-				const path = getOrThrow(await env.absolutePath(args.saveTo, context));
-				getOrThrow(await env.writeFile(path, body, context));
-				const note = `Saved the body to ${path}.`;
-				return { output: text(`${line}\n${note}`), structuredOutput: { ...summary, savedTo: path }, details: details(note) };
+			if (!received.body) {
+				const note = `Saved the body to ${received.savedTo}.`;
+				return { output: text(`${line}\n${note}`), structuredOutput: { ...summary, savedTo: received.savedTo }, details: details(note) };
 			}
-			const decoded = decodeBody(contentType, body);
+			const decoded = decodeBody(contentType, received.body);
 			if (decoded === undefined) {
 				const note = "A binary body, not shown: pass saveTo to keep it as a file.";
 				return { output: text(`${line}\n${note}`), structuredOutput: summary, details: details(note) };
 			}
-			const max = sized(args.maxChars, DEFAULT_MAX_CHARS, MAX_READ_CHARS);
+			const max = sized(args.maxChars, DEFAULT_MAX_CHARS, MAX_FETCH_CHARS);
 			const truncated = decoded.length > max;
 			const shown = truncated ? decoded.slice(0, max) : decoded;
 			const note = truncated
@@ -250,14 +285,16 @@ export function filesExtension(options: FilesToolsOptions): Extension {
 			section(
 				"files",
 				() =>
-					"This chat has its own files; the working directory is /workspace. They stay across browser restarts and " +
-					"are deleted with the chat, and the user can see and download them in the panel. There is no shell: use " +
-					"read, write, edit and ls on files, and fetch for the web (saveTo keeps a whole download as a file; for several URLs at once, Promise.allSettled " +
-					"in a codemode script keeps one failure from losing the rest). To " +
-					"search, parse, transform or compute, write a codemode script; it calls the same tools, as in " +
-					"`await tools.read({ path })`. For complete text, including huge single-line JSON, use " +
-					"`tools.read_text({ path, offset, limit })`, counted in characters, and concatenate its text chunks until eof. User attachments are under " +
-					"/workspace/attachments/ and arrive with <attachment> metadata; read their bytes from the given path instead of asking for their contents. " +
+					"The working directory is /workspace: files all chats and the user share, which the user manages in the panel's Workspace tab. " +
+					"What is deleted from it the user can restore for 7 days; a file last changed by someone else must be read before it is overwritten. " +
+					"The user's attachments of this chat are in /attachments and arrive with <attachment> metadata; read their bytes from the given path instead of asking for their contents. " +
+					"/tmp is this chat's scratch space, deleted with the chat. " +
+					"In a user message, `@path` or `@\"path with spaces\"` names a file or folder relative to /workspace.\n" +
+					"Use read, write and edit to look at and change single files, " +
+					"and a codemode script for JavaScript and for calling other tools, as in `await tools.read({ path })`. " +
+					"There, `tools.read_text({ path, offset, limit })` gives complete text, including huge single-line JSON: offsets count bytes; concatenate its text chunks until eof. " +
+					"Use fetch for the web (saveTo keeps a whole download as a file; for several URLs at once, Promise.allSettled " +
+					"in a codemode script keeps one failure from losing the rest). " +
 					"When your answer presents a file, link it as [name](</workspace/path>): the user can preview and download it from that link.",
 				{ tag: false },
 			),

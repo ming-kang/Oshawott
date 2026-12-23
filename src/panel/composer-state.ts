@@ -1,6 +1,6 @@
 import { computed, shallowRef } from "vue";
 import type { AttachmentInput } from "../contracts/chat.ts";
-import { AttachmentPicker, pendingInput } from "./attachments.ts";
+import { AttachmentPicker, type KeepElsewhere, pendingInput } from "./attachments.ts";
 import type { ComposerDraft } from "./drafts.ts";
 import type { DraftSource } from "./draft-session.ts";
 
@@ -16,11 +16,11 @@ export class ComposerState implements DraftSource {
 	readonly attachments: AttachmentPicker;
 	readonly hasContent = computed(() => Boolean(this.text.trim() || this.attachments.items.length));
 
-	constructor(onChange: () => void) {
+	constructor(onChange: () => void, keepElsewhere: KeepElsewhere) {
 		this.attachments = new AttachmentPicker(() => {
 			this.#revision.value++;
 			onChange();
-		});
+		}, keepElsewhere);
 		this.onChange = onChange;
 	}
 
@@ -67,13 +67,19 @@ export class ComposerState implements DraftSource {
 		const focused = prompt && document.activeElement === prompt;
 		const start = focused ? prompt.selectionStart : this.text.length;
 		const end = focused ? prompt.selectionEnd : start;
-		const before = this.text.slice(0, start);
+		this.replaceText(start, end, `${/\S$/.test(this.text.slice(0, start)) ? " " : ""}${text}`);
+	}
+
+	/** Leaves the caret after `text` and a space. */
+	replaceText(start: number, end: number, text: string) {
+		const prompt = this.prompt.value;
+		const before = this.text.slice(0, start) + text;
 		const after = this.text.slice(end);
-		const insert = `${before && !/\s$/.test(before) ? " " : ""}${text}${after && !/^\s/.test(after) ? " " : ""}`;
-		this.editText(before + insert + after);
-		const caret = (before + insert).length;
-		prompt?.focus({ preventScroll: true });
-		prompt?.setSelectionRange(caret, caret);
+		this.editText(`${before} ${after.replace(/^ /, "")}`);
+		if (!prompt) return;
+		prompt.value = this.text;
+		prompt.focus({ preventScroll: true });
+		prompt.setSelectionRange(before.length + 1, before.length + 1);
 	}
 
 	resize() {

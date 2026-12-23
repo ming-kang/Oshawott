@@ -6,9 +6,8 @@ import { USER_ENTRY, userInput } from "../src/lib/user-message.ts";
 import { fromBase64, toBase64 } from "../src/lib/base64.ts";
 import { FileDeletesDoc } from "../src/engine/docs.ts";
 import { FileDeletes } from "../src/engine/file-deletes.ts";
-import type { FileBackend, FileTx } from "../src/engine/file-store.ts";
 import { obj } from "../src/lib/chord.ts";
-import { openFiles } from "./support/files.ts";
+import { filesSeenBy, openWorkspace } from "./support/files.ts";
 import { deferred, until } from "./support/wait.ts";
 import { type ChatRef, connectPanel, context, fakeBrowser, openEngine, persistentStorage, portPair, serveBrowser, useModel } from "./support/world.ts";
 
@@ -34,7 +33,7 @@ function visibleUsers(chat: ChatRef): string[] {
 	);
 }
 
-async function fixture(responses: FauxResponseStep[], options: { storage?: Storage; chatId?: number; modelInput?: ("text" | "image")[]; files?: FileBackend } = {}) {
+async function fixture(responses: FauxResponseStep[], options: { storage?: Storage; chatId?: number; modelInput?: ("text" | "image")[] } = {}) {
 	const started = deferred();
 	const release = deferred();
 	const hold = defineTool({
@@ -57,8 +56,9 @@ async function fixture(responses: FauxResponseStep[], options: { storage?: Stora
 	const credentials = new InMemoryCredentialStore();
 	const models = createModels({ credentials });
 	models.setProvider(faux.provider);
+	const workspace = await openWorkspace();
 	const engine = await openEngine(broker, {
-		storage: options.storage, models, credentials, files: options.files, pair: portPair,
+		storage: options.storage, models, credentials, workspace, pair: portPair,
 		extensions: [defineExtension({ name: "queue-test", tools: [hold] })],
 		onError,
 	});
@@ -68,7 +68,8 @@ async function fixture(responses: FauxResponseStep[], options: { storage?: Stora
 	const id = options.chatId ?? await chats.createChat({}, context);
 	const chat = await panel.chat(id);
 	return {
-		chat, chats, settings, providers, engine, id, started, release, faux, credentials,
+		chat, chats, settings, providers, engine, id, started, release, faux, credentials, workspace,
+		files: () => filesSeenBy(workspace, id),
 		async connectChat() {
 			const other = await connectPanel(engine, { pair: portPair, onError });
 			return { chat: await other.chat(id), close: () => other.close() };
@@ -268,16 +269,15 @@ test("image and text attachments reach the model and the same bytes are download
 		assert.equal(data.text, "");
 		assert.deepEqual(data.attachments.map((item) => item.name), ["pixel.png", "notes.txt"]);
 		assert.ok(!JSON.stringify(content).includes("full private file body"), "text files are not inlined");
-		const files = await f.chat.files(context);
-		assert.equal(files.length, 2);
-		const imageFile = files.find((file) => file.path.endsWith("pixel.png"));
-		assert.deepEqual(await f.chat.readFile({ path: imageFile!.path }, context), PNG);
+		assert.deepEqual((await f.files()).sort(), data.attachments.map((item) => item.path).sort());
+		const opened = await f.chat.openFile({ path: data.attachments[0]!.path }, context);
+		assert.deepEqual(new Uint8Array(await (await f.workspace.content.blobOf(opened!.parts)).arrayBuffer()), PNG);
 		assert.equal(f.chats.chats.value.find((chat) => chat.id === f.id)?.title, "pixel.png, notes.txt");
 		const duplicate = await f.chat.send({ text: "Not admitted twice", requestId: "attachments", attachments: [
 			{ id: "new-id", name: "orphan.txt", mimeType: "text/plain", data: utf8.encode("must not persist") },
 		] }, context);
 		assert.equal(duplicate, submission);
-		assert.equal((await f.chat.files(context)).length, 2, "a repeated request ID writes no new attachment files");
+		assert.equal((await f.files()).length, 2, "a repeated request ID writes no new attachment files");
 	} finally {
 		await f.close();
 	}
@@ -300,7 +300,7 @@ test("queued attachment edits preserve images, honor removals and clean cancelle
 		assert.equal(inputOf(queued(f.chat)[0]).text, "Edited");
 		assert.equal(inputOf(queued(f.chat)[0]).attachments.length, 1);
 		assert.equal(typeof content === "string" ? 0 : content.filter((block) => block.type === "image").length, 1);
-		await assert.rejects(f.chat.updateQueued({ id, removeAttachments: ["/workspace/attachments/../escape.txt"] }, context), /Not an attachment/);
+		await assert.rejects(f.chat.updateQueued({ id, removeAttachments: ["/attachments/../escape.txt"] }, context), /Not an attachment/);
 		assert.equal(await f.chat.updateQueued({
 			id, text: "Text only", requestId: "edit-attachments", removeAttachments: [inputOf(queued(f.chat)[0]).attachments[0]!.path],
 			attachments: [{ id: "replacement", name: "replacement.txt", mimeType: "text/plain", data: utf8.encode("replacement") }],
@@ -308,36 +308,19 @@ test("queued attachment edits preserve images, honor removals and clean cancelle
 		content = queued(f.chat)[0]!.content;
 		assert.deepEqual(inputOf(queued(f.chat)[0]).attachments.map((item) => item.name), ["replacement.txt"]);
 		assert.equal(typeof content === "string" ? 0 : content.filter((block) => block.type === "image").length, 0);
-		assert.equal((await f.chat.files(context)).some((file) => file.path.endsWith("pixel.png")), false);
+		assert.deepEqual(await f.files(), [inputOf(queued(f.chat)[0]).attachments[0]!.path]);
 		assert.equal(await f.chat.cancelQueued({ id }, context), "aborted");
-		assert.deepEqual(await f.chat.files(context), []);
+		assert.deepEqual(await f.files(), []);
 	} finally {
 		await f.close();
 	}
 });
 
-class DeleteFailureBackend implements FileBackend {
-	readonly inner: FileBackend;
-	readonly failures = new Set<string>();
-	constructor(inner: FileBackend) { this.inner = inner; }
-	transact<T>(chat: number, mode: "readonly" | "readwrite", fn: (tx: FileTx) => Promise<T>): Promise<T> {
-		return this.inner.transact(chat, mode, (tx) => fn({
-			...tx,
-			delete: (path) => {
-				if (this.failures.has(path)) throw new Error("injected delete failure");
-				tx.delete(path);
-			},
-		}));
-	}
-	clear(chat: number) { return this.inner.clear(chat); }
-}
-
-test("post-commit cleanup failure preserves new files and retries only the removed paths", async () => {
-	const files = new DeleteFailureBackend(await openFiles());
+test("post-commit cleanup failure preserves new files and retries only the removed paths", async (t) => {
 	const f = await fixture([
 		fauxAssistantMessage(fauxToolCall("hold", {}), { stopReason: "toolUse" }),
 		fauxAssistantMessage("unused"),
-	], { files });
+	]);
 	try {
 		await f.chat.send({ text: "Start", requestId: "start" }, context);
 		await f.started.promise;
@@ -345,21 +328,23 @@ test("post-commit cleanup failure preserves new files and retries only the remov
 			{ id: "old", name: "old.txt", mimeType: "text/plain", data: utf8.encode("old") },
 		] }, context);
 		const oldPath = (await until(() => inputOf(queued(f.chat)[0]).attachments[0], "the old attachment")).path;
-		files.failures.add(oldPath);
+		const { write } = f.workspace;
+		const failing = t.mock.method(f.workspace, "write", (work: never, stored?: never) => {
+			if (stored) return write.call(f.workspace, work, stored);
+			throw new Error("injected delete failure");
+		});
 		assert.equal(await f.chat.updateQueued({
 			id, requestId: "replacement-edit", removeAttachments: [oldPath],
 			attachments: [{ id: "new", name: "new.txt", mimeType: "text/plain", data: utf8.encode("new") }],
 		}, context), "updated");
-		const paths = (await f.chat.files(context)).map((file) => file.path);
+		const paths = await f.files();
 		assert.ok(paths.some((path) => path.endsWith("new.txt")), "the committed attachment is never rolled back by cleanup");
 		const intents = (await f.engine.harness.snapshot(FileDeletesDoc, context))?.pending ?? [];
 		assert.deepEqual(intents.map((intent) => intent.kind === "attachments" && intent.paths), [[oldPath]], "the edit's own commit recorded the deletion");
-		files.failures.delete(oldPath);
-		await new FileDeletes({ harness: f.engine.harness, files, onError: (error) => { throw error; } }).finishAttachments(f.id, context);
+		failing.mock.restore();
+		await new FileDeletes({ harness: f.engine.harness, workspace: f.workspace, onError: (error) => { throw error; } }).finishAttachments(f.id, context);
 		assert.deepEqual((await f.engine.harness.snapshot(FileDeletesDoc, context))?.pending, []);
-		const remaining = await f.chat.files(context);
-		assert.ok(!remaining.some((file) => file.path === oldPath.slice("/workspace/".length)));
-		assert.ok(remaining.some((file) => file.path.endsWith("new.txt")));
+		assert.deepEqual(await f.files(), paths.filter((path) => path !== oldPath));
 	} finally {
 		await f.close();
 	}
@@ -371,7 +356,7 @@ test("a text-only model rejects an image before admission and leaves no file", a
 		await assert.rejects(f.chat.send({ text: "Look", requestId: "no-vision", attachments: [
 			{ id: "pixel", name: "pixel.png", mimeType: "image/png", data: PNG },
 		] }, context), /cannot process images/);
-		assert.deepEqual(await f.chat.files(context), []);
+		assert.deepEqual(await f.files(), []);
 	} finally {
 		await f.close();
 	}
@@ -434,7 +419,7 @@ test("abort withdraws every queued input and records it unanswered", async () =>
 		f.release.resolve();
 		await aborting;
 		assert.deepEqual(visibleUsers(f.chat), ["Start"]);
-		assert.deepEqual(await f.chat.files(context), [], "withdrawing the queue also removes its unreferenced attachments");
+		assert.deepEqual(await f.files(), [], "withdrawing the queue also removes its unreferenced attachments");
 	} finally {
 		await f.close();
 	}
@@ -458,13 +443,12 @@ test("Stop deletes only withdrawn inputs' files; a placed steer keeps its attach
 		await f.chat.send({ text: "Later", requestId: "follow", whenBusy: "followUp", attachments: [
 			{ id: "dropped", name: "dropped.txt", mimeType: "text/plain", data: utf8.encode("withdrawn") },
 		] }, context);
-		const droppedPath = (await until(() => inputOf(queued(f.chat)[0]).attachments[0], "the queued follow-up")).path;
+		await until(() => inputOf(queued(f.chat)[0]).attachments[0], "the queued follow-up");
 		await f.chat.abort(context);
 		const status = await (await f.engine.harness.submission(steer as SubmissionId, context))!.status(context);
 		assert.equal(status.status, "unanswered", "the placed steer's run was stopped");
 		assert.ok(visibleUsers(f.chat).some((text) => text.startsWith("Placed")), "and its entry stays in the transcript");
-		assert.deepEqual(await f.chat.readFile({ path: keptPath }, context), utf8.encode("still referenced"));
-		await assert.rejects(f.chat.readFile({ path: droppedPath }, context));
+		assert.deepEqual(await f.files(), [keptPath]);
 		assert.deepEqual((await f.engine.harness.snapshot(FileDeletesDoc, context))?.pending, []);
 	} finally {
 		await f.close();

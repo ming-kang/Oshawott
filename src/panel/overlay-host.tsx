@@ -14,6 +14,12 @@ const ConfirmDialog = defineComponent<{ request: Confirmation; dismiss: () => vo
 		props.dismiss();
 		props.request.onCancel?.();
 	};
+	const finish = (chosen?: () => void) => {
+		if (!dialog.value?.open) return;
+		dialog.value.close();
+		props.dismiss();
+		chosen?.();
+	};
 	const submit = async () => {
 		if (pending.value || props.request.disabled?.()) return;
 		pending.value = true;
@@ -27,10 +33,7 @@ const ConfirmDialog = defineComponent<{ request: Confirmation; dismiss: () => vo
 			dialog.value?.querySelector<HTMLButtonElement>(".confirm-action")?.focus();
 			return;
 		}
-		if (!dialog.value?.open) return;
-		dialog.value.close();
-		props.dismiss();
-		props.request.onSuccess?.();
+		finish(props.request.onSuccess);
 	};
 	return () => (
 		<dialog class="confirm-dialog" ref={dialog} aria-labelledby="confirm-subject"
@@ -42,6 +45,8 @@ const ConfirmDialog = defineComponent<{ request: Confirmation; dismiss: () => vo
 				{error.value && <div class="confirm-error" role="alert">{error.value}</div>}
 				<div class="confirm-actions">
 					<button class="btn small confirm-cancel" type="button" autofocus disabled={pending.value} onClick={cancel}>{t("cancel")}</button>
+					{props.request.alternative && <button class="btn small confirm-alternative" type="button" disabled={pending.value}
+						onClick={() => finish(props.request.alternative!.choose)}>{props.request.alternative.action}</button>}
 					<button class="btn small danger confirm-action" type="button" aria-busy={pending.value} disabled={pending.value || props.request.disabled?.()} onClick={submit}>
 						{pending.value && <span class="spinner" />}{props.request.action}
 					</button>

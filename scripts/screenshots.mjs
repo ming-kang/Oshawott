@@ -113,7 +113,7 @@ try {
 	await until("the drawer", () => panel.$(".chat-item"));
 	await both("chats");
 	await panel.click(".chat-item [data-action='more']");
-	await until("the chat's actions", () => panel.$(".chat-actions-menu"));
+	await until("the chat's actions", () => panel.$(".action-menu"));
 	await both("chats-menu");
 	await panel.keyboard.press("Escape");
 	await panel.keyboard.press("Escape");
@@ -154,12 +154,15 @@ try {
 		document.body.dataset.busy === "false" && document.querySelector('.tool[data-tool="fetch"][data-status="done"]') && document.querySelector('.tool[data-tool="codemode"][data-status="done"]') || undefined,
 	), 30_000);
 	await both("file-chat");
-	await panel.click("#files-toggle");
-	await until("the file sheet", () => panel.$$eval(".file-row", (rows) => rows.length === 2 || undefined));
-	await panel.click('.file-row[data-path="items.json"] .file-info');
+	await panel.click("#workspace-tab");
+	await until("the saved files", () => panel.$$eval("#entries .entry", (rows) => rows.length === 2 || undefined));
+	await both("workspace");
+	await panel.click('.entry[data-path="/workspace/items.json"] .entry-main');
 	await until("the JSON preview", () => panel.$('.file-preview[data-status="text"] pre'));
-	await both("files");
-	await panel.click("#files-back");
+	await both("file");
+	await panel.click("#file-back");
+	await until("the preview closed", async () => !(await panel.$("#file")) || undefined);
+	await panel.click("#chat-tab");
 
 	await panel.click("#new-chat");
 	await panel.type("#prompt", zh ? "步骤" : "steps");

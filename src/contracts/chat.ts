@@ -1,10 +1,10 @@
 import type { ConversationView, Cursor, EntryId, EntryRecord, Page } from "@earendil-works/pi-durable";
-import { arr, bool, bytes, int, method, nul, num, obj, oneOf, opt, remote, type Static, str, uncheckedAs, union, unknown } from "../lib/chord.ts";
+import { arr, bytes, int, method, nul, num, obj, oneOf, opt, remote, type Static, str, uncheckedAs, union, unknown } from "../lib/chord.ts";
 import { MAX_ATTACHMENTS, MAX_TEXT_ATTACHMENT_BYTES } from "../lib/attachments.ts";
-import { MAX_FILE_BYTES } from "../lib/file-limits.ts";
 import { EngineHost } from "./hosts.ts";
 import { ChatConfiguration } from "./providers.ts";
 import { BusyMode } from "./settings.ts";
+import { OpenedFile } from "./workspace.ts";
 
 export const PANEL_LINK_LIMITS = { part: 256 * 1024 * 1024, decoded: 512 * 1024 * 1024 } as const;
 
@@ -18,10 +18,6 @@ const QueueUpdateResult = oneOf("updated", "not_found");
 type QueueUpdateResult = Static<typeof QueueUpdateResult>;
 const QueueCancelResult = oneOf("aborted", "already_placed", "settled", "not_found");
 type QueueCancelResult = Static<typeof QueueCancelResult>;
-
-const ChatFile = obj({ path: str(), size: int(), mtimeMs: num() });
-export const UploadResult = oneOf("uploaded", "exists", "quota", "invalid");
-export type UploadResult = Static<typeof UploadResult>;
 
 export const AttachmentInput = obj({
 	id: str({ min: 1, max: 100 }),
@@ -53,7 +49,7 @@ export const Chats = remote("oshawott.chats", {
 	methods: {
 		/** Returns the first version's id; a given configuration also becomes the default. */
 		createChat: method(obj({ configuration: opt(ChatConfiguration) }), int()),
-		/** Deletes the files; the conversation records stay in storage. */
+		/** Deletes the chat's attachments; the workspace and the conversation records stay. */
 		deleteChat: method(obj({ id: int() })),
 		/** A blank title shows the first message's beginning and still stops automatic titles. */
 		renameChat: method(obj({ id: int(), title: str({ max: 500 }) })),
@@ -72,7 +68,7 @@ const PanelEntryQuery = obj({
 type PanelEntryQuery = Static<typeof PanelEntryQuery>;
 
 export const Chat = remote("oshawott.chat", {
-	version: 12,
+	version: 13,
 	params: { id: int() },
 	hostAddress: () => EngineHost(),
 	state: {
@@ -106,7 +102,7 @@ export const Chat = remote("oshawott.chat", {
 		continueQueued: method(undefined, int()),
 		decide: method(obj({ id: str(), decision: ApprovalDecision })),
 		abort: method(),
-		/** Also cancels the run and its queued inputs; keeps the chat's files. */
+		/** Also cancels the run and its queued inputs; keeps the chat's attachments. */
 		reset: method(),
 		/** An omitted thinking level is clamped from the current one. */
 		configure: method(ChatConfiguration),
@@ -114,11 +110,9 @@ export const Chat = remote("oshawott.chat", {
 			obj({ query: PanelEntryQuery, limit: int({ min: 1, max: 200 }), cursor: opt(uncheckedAs<Cursor>(unknown())) }),
 			uncheckedAs<Page<EntryRecord, Cursor>>(unknown()),
 		),
-		/** Paths are relative to `/workspace`. */
-		files: method(undefined, arr(ChatFile)),
-		readFile: method(obj({ path: str() }), bytes({ max: MAX_FILE_BYTES })),
-		uploadFile: method(obj({ name: str({ min: 1, max: 500 }), data: bytes({ max: MAX_FILE_BYTES }) }), UploadResult),
-		/** False, with nothing deleted, if any of the files changed or disappeared. */
-		removeFiles: method(obj({ files: arr(ChatFile, { min: 1 }) }), bool()),
+		/** A file under a path as the chat names it, which may have moved since; null if it is gone. */
+		openFile: method(obj({ path: str() }), union([OpenedFile, nul()])),
+		/** Copies an attachment to the workspace and returns its path there. */
+		keepAttachment: method(obj({ path: str(), name: str({ max: 500 }) }), str()),
 	},
 });

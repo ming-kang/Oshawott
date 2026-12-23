@@ -7,13 +7,13 @@ import { testPageTools } from "./page-tools.ts";
 import { testPanel } from "./panel.ts";
 import { selftest } from "./run.ts";
 import { testToolCards } from "./tool-cards.ts";
-
+import { testWorkspace } from "./workspace.ts";
 
 export function installSelftest(engine: EngineRefs) {
 	const panelTests = (origin?: string) => testPanel(engine, origin);
 	(globalThis as { __oshawottTest?: unknown }).__oshawottTest = {
 		toolCards: testToolCards, markdown: testMarkdown, panel: panelTests,
-		attachments: testAttachmentComposer, pageTools: testPageTools, localFile: testLocalFilePage, framed: testFramedPage,
+		attachments: testAttachmentComposer, workspace: testWorkspace, pageTools: testPageTools, localFile: testLocalFilePage, framed: testFramedPage,
 	};
 	const origin = new URLSearchParams(location.search).get("selftest");
 	if (origin) void selftest(origin, panelTests);

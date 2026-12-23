@@ -14,6 +14,6 @@
 @import "./styles/drawers.css" layer(overlays);
 @import "./styles/settings.css" layer(overlays);
 @import "./styles/provider-editor.css" layer(overlays);
-@import "./styles/files.css" layer(overlays);
+@import "./styles/workspace.css" layer(overlays);
 @import "./styles/toasts.css" layer(overlays);
 @import "./styles/accessibility-responsive.css" layer(a11y);

@@ -3,7 +3,7 @@ import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { arr, int, num, obj, opt, str } from "@earendil-works/pi-schema";
 import type { ToolDetails } from "../../contracts/tool-details.ts";
 import { toBase64 } from "../../lib/base64.ts";
-import { chatFiles } from "../files.ts";
+import { chatFiles } from "../workspace/chat-files.ts";
 import { BrowserCall, type BrowserToolsOptions, reply, requirePage } from "./call.ts";
 import { tabId } from "./params.ts";
 

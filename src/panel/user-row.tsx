@@ -1,15 +1,14 @@
-import { defineComponent, nextTick, onBeforeUnmount, shallowRef, watch, type PropType } from "vue";
+import { computed, defineComponent, nextTick, onBeforeUnmount, shallowRef, watch, type PropType } from "vue";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { isImageAttachment, type AttachmentRef } from "../lib/attachments.ts";
-import { fromBase64 } from "../lib/base64.ts";
-import { blobPart } from "../lib/bytes.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { userInput } from "../lib/user-message.ts";
 import { CopyButton, Icon } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { t } from "./i18n/index.ts";
-import { download, toastError, useAction } from "./ui.ts";
+import { splitMentions } from "./mentions.ts";
+import { useAction } from "./ui.ts";
 import type { VersionSwitch } from "./versions.ts";
 
 const UserAttachment = defineComponent({
@@ -18,39 +17,44 @@ const UserAttachment = defineComponent({
 		attachment: { type: Object as PropType<AttachmentRef>, required: true }, native: { type: Object as PropType<ImageContent> },
 	},
 	setup(props) {
+		const { controller } = props;
 		const preview = shallowRef(props.native ? `data:${props.native.mimeType};base64,${props.native.data}` : "");
 		const failed = shallowRef(false);
-		const downloading = shallowRef(false);
-		let bytes: Promise<Uint8Array> | undefined;
+		const { pending, run } = useAction();
 		let objectUrl: string | undefined;
 		let disposed = false;
-		const load = () => {
-			bytes ??= props.native ? Promise.resolve(fromBase64(props.native.data)) : props.controller.session.opened.readFile({ path: props.attachment.path }, BACKGROUND_CONTEXT);
-			return bytes.catch((error) => { bytes = undefined; throw error; });
-		};
 		if (isImageAttachment(props.attachment) && !props.native) {
-			void load().then((data) => {
+			void (async () => {
+				const file = await controller.session.opened.openFile({ path: props.attachment.path }, BACKGROUND_CONTEXT);
+				if (!file) throw new Error(t("problem.missingFile", props.attachment.name));
+				const blob = await controller.workspace.blob(file);
 				if (disposed) return;
-				objectUrl = URL.createObjectURL(new Blob([blobPart(data)], { type: props.attachment.mimeType }));
+				objectUrl = URL.createObjectURL(blob.slice(0, blob.size, props.attachment.mimeType));
 				preview.value = objectUrl;
-			}).catch(() => { if (!disposed) failed.value = true; });
+			})().catch(() => { failed.value = true; });
 		}
 		onBeforeUnmount(() => { disposed = true; if (objectUrl) URL.revokeObjectURL(objectUrl); });
 		return () => (
 			<button class={{ "user-attachment": true, image: isImageAttachment(props.attachment), failed: failed.value }} type="button"
-				data-path={props.attachment.path} title={`${t("files.download")}: ${props.attachment.name}`} disabled={downloading.value}
-				onClick={async () => {
-					downloading.value = true;
-					try { download(await load(), props.attachment.name, props.attachment.mimeType); }
-					catch (error) { failed.value = true; toastError(error); }
-					finally { downloading.value = false; }
+				data-path={props.attachment.path} title={`${t("workspace.preview")}: ${props.attachment.name}`} disabled={pending.value}
+				onClick={(event) => {
+					const anchor = event.currentTarget as HTMLElement;
+					void run(() => controller.openChatFile(props.attachment.path, "open", anchor));
 				}}>
 				{preview.value ? <img class="user-attachment-preview" src={preview.value} alt="" />
 					: failed.value ? <Icon name="alert" size={17} /> : isImageAttachment(props.attachment) ? <span class="attachment-loading"><span class="spinner" /></span> : <Icon name="file" size={18} />}
 				<span class="attachment-name">{props.attachment.name}</span>
-				<Icon name="download" size={14} />
 			</button>
 		);
+	},
+});
+
+const UserText = defineComponent({
+	props: { text: { type: String, required: true } },
+	setup(props) {
+		const parts = computed(() => splitMentions(props.text));
+		return () => <div class="user-text">{parts.value.map(({ text, path }) => path === undefined ? text
+			: <span data-file={path}><button class="mention" type="button" data-file-action="open" title={path}>{text}</button></span>)}</div>;
 	},
 });
 
@@ -150,7 +154,7 @@ export const UserRow = defineComponent({
 					) : (
 						<>
 							<div class="bubble">
-								{text && <div class="user-text">{text}</div>}
+								{text && <UserText text={text} />}
 								{referenced.length > 0 && <div class="user-attachments">{referenced.map(({ attachment, native }) => (
 									<UserAttachment controller={props.controller} attachment={attachment} native={native} key={attachment.path} />
 								))}</div>}

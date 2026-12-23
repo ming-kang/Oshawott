@@ -8,7 +8,7 @@ const LANGUAGES: Record<string, string> = {
 const SNIFF_WINDOW = 8192;
 
 type PreviewKind =
-	| { type: "image"; mime: string }
+	| { type: "image" | "audio" | "video"; mime: string }
 	| { type: "text"; language?: string }
 	| { type: "binary" };
 
@@ -41,7 +41,8 @@ export function languageForPath(path: string): string | undefined {
 
 export function previewKind(path: string, bytes: Uint8Array): PreviewKind {
 	const mime = mimeForPath(path);
-	if (mime.startsWith("image/")) return { type: "image", mime };
+	const media = /^(image|audio|video)\//.exec(mime)?.[1] as "image" | "audio" | "video" | undefined;
+	if (media) return { type: media, mime };
 	if (TEXT_EXTENSIONS.has(extensionOf(path))) return { type: "text", language: languageForPath(path) };
 	return sniffText(bytes) ? { type: "text" } : { type: "binary" };
 }

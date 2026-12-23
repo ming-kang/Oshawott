@@ -8,18 +8,17 @@ import {
 } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { chatStatus } from "../src/engine/activity.ts";
-import type { FileBackend } from "../src/engine/file-store.ts";
-import { ChatFiles } from "../src/engine/files.ts";
+import type { Workspace } from "../src/engine/workspace/workspace.ts";
 import { SettingsDoc } from "../src/engine/docs.ts";
 import { DEFAULT_INSTRUCTIONS } from "../src/engine/instructions.ts";
 import { obj } from "../src/lib/chord.ts";
-import { openFiles } from "./support/files.ts";
+import { chatView, filesSeenBy, openWorkspace } from "./support/files.ts";
 import { deferred, until } from "./support/wait.ts";
 import { connectPanel, context, createNamedChat, fakeBrowser, openEngine, persistentStorage, serveBrowser, useModel, versionSummary } from "./support/world.ts";
 
 async function fixture(responses: FauxResponseStep[], options: {
 	storage?: Storage;
-	files?: FileBackend;
+	workspace?: Workspace;
 	extensions?: readonly Extension[];
 	titleTimeoutMs?: number;
 	now?: () => number;
@@ -43,14 +42,14 @@ async function fixture(responses: FauxResponseStep[], options: {
 	faux.setResponses(responses);
 	const models = createModels({ credentials: new InMemoryCredentialStore() });
 	models.setProvider(faux.provider);
-	const files = options.files ?? await openFiles();
-	const engine = await openEngine(broker, { ...options, models, files, onError });
+	const workspace = options.workspace ?? await openWorkspace();
+	const engine = await openEngine(broker, { ...options, models, workspace, onError });
 	resume = () => { if (!closed) engine.harness.resume(); };
 	const panel = await connectPanel(engine, { onError });
 	const { chats, settings, providers } = panel;
 	await useModel(settings, faux);
 	return {
-		faux, engine, chats, settings, providers, files, errors,
+		faux, engine, chats, settings, providers, workspace, errors,
 		chat: (id: number) => panel.chat(id),
 		async close() {
 			closed = true;
@@ -331,7 +330,7 @@ test("background status comes from Durable and reset cancels the old queue but k
 	try {
 		const id = await f.chats.createChat({}, context);
 		const chat = await f.chat(id);
-		getOrThrow(await new ChatFiles(f.files, id).writeFile("keep.txt", "keep me", context));
+		getOrThrow(await chatView(f.workspace, id).writeFile("/attachments/keep.txt", "keep me", context));
 		await chat.send({ text: "Start", requestId: "reset-start" }, context);
 		await started.promise;
 		await until(() => versionSummary(f.chats, id)?.status === "running" ? true : undefined, "the background running status");
@@ -346,11 +345,10 @@ test("background status comes from Durable and reset cancels the old queue but k
 		await resetting;
 		await until(() => versionSummary(f.chats, id)?.status === "idle" ? true : undefined, "the idle status after reset");
 		assert.ok(chat.view.value?.entries.some((entry) => entry.kind === "pi.reset"));
-		assert.deepEqual((await chat.files(context)).map((file) => file.path), ["keep.txt"]);
-		assert.equal(new TextDecoder().decode(await chat.readFile({ path: "keep.txt" }, context)), "keep me");
+		assert.deepEqual(await filesSeenBy(f.workspace, id), ["/attachments/keep.txt"]);
 		assert.equal(f.faux.state.callCount, 1, "the old queued input never reaches the model in the new context");
 		await f.chats.deleteChat({ id }, context);
-		assert.deepEqual(getOrThrow(await new ChatFiles(f.files, id).workspaceFiles(context)), []);
+		assert.deepEqual(await filesSeenBy(f.workspace, id), []);
 	} finally {
 		release.resolve();
 		await f.close();

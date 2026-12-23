@@ -5,17 +5,17 @@ import { ChordError } from "../lib/chord.ts";
 import type { ConversationActivity } from "./activity.ts";
 import type { Chats } from "./chats.ts";
 import type { FileDeletes } from "./file-deletes.ts";
-import type { FileBackend } from "./file-store.ts";
 import type { LoginSessions } from "./oauth.ts";
 import type { Providers } from "./providers.ts";
 import type { ChatTitles } from "./titles.ts";
+import type { Workspace } from "./workspace/workspace.ts";
 
 export interface EngineServices {
 	readonly harness: Harness;
 	readonly models: MutableModels;
 	readonly providers: Providers;
 	readonly logins: LoginSessions;
-	readonly files: FileBackend;
+	readonly workspace: Workspace;
 	readonly fileDeletes: FileDeletes;
 	readonly chats: Chats;
 	readonly now: () => number;

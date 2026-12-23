@@ -2,6 +2,7 @@ import type { ToolDiagnostic } from "@earendil-works/pi-durable";
 import { readToolDetails, TOOL_PREVIEW_CHARS, type ToolDetails } from "../../contracts/tool-details.ts";
 import { clip } from "../../lib/text.ts";
 import { hostOf } from "../../lib/urls.ts";
+import { resolvePath, WORKSPACE } from "../../lib/workspace-path.ts";
 import { h, type IconName } from "../ui.ts";
 
 export interface ToolResult {
@@ -27,11 +28,7 @@ export interface ToolView {
 	readonly body?: (args: ToolArgs, result?: ToolResult) => ToolBodyView | undefined;
 }
 
-export function chatFilePath(path: unknown): string | undefined {
-	if (typeof path !== "string") return undefined;
-	const relative = path.replace(/^\/workspace\//, "").replace(/^\.\//, "");
-	return relative.split("/").some((part) => !part || part === "." || part === "..") ? undefined : relative;
-}
+export const savedFilePath = (path: unknown): string | undefined => (typeof path === "string" && path ? resolvePath(WORKSPACE, path) : undefined);
 
 export const clampedText = (text: string): string => (text.length > TOOL_PREVIEW_CHARS ? `${text.slice(0, TOOL_PREVIEW_CHARS)}\n…` : text);
 export const joined = (...parts: (string | undefined)[]): string | undefined => parts.filter(Boolean).join(" · ") || undefined;

@@ -2,12 +2,15 @@ import { shallowRef } from "vue";
 import type { AttachmentInput } from "../contracts/chat.ts";
 import { MAX_ATTACHMENTS, MAX_IMAGE_DIMENSION, MAX_MESSAGE_ATTACHMENT_BYTES, validateAttachment } from "../lib/attachments.ts";
 import { blobPart } from "../lib/bytes.ts";
+import { MAX_WHOLE_FILE_BYTES } from "../lib/file-limits.ts";
 import { imageDimensions, sniffImage } from "../lib/image-format.ts";
 import { errorMessage } from "./ui.ts";
 import { t } from "./i18n/index.ts";
 
 type PendingAttachment = AttachmentInput & { previewUrl?: string };
 type AttachmentError = { id: string; name: string; message: string };
+/** Takes the files that cannot be attached; `stillHere` tells whether the composer still shows the same draft. */
+export type KeepElsewhere = (files: readonly File[], stillHere: () => boolean) => Promise<unknown>;
 
 export const pendingInput = (item: PendingAttachment): AttachmentInput => ({
 	id: item.id, name: item.name, mimeType: item.mimeType, data: item.data,
@@ -35,11 +38,15 @@ export class AttachmentPicker {
 	readonly #items = shallowRef<readonly PendingAttachment[]>([]);
 	readonly #errors = shallowRef<readonly AttachmentError[]>([]);
 	readonly #onChange: (() => void) | undefined;
+	readonly #keepElsewhere: KeepElsewhere | undefined;
 	#generation = 0;
 
-	constructor(onChange?: () => void) {
+	constructor(onChange?: () => void, keepElsewhere?: KeepElsewhere) {
 		this.#onChange = onChange;
+		this.#keepElsewhere = keepElsewhere;
 	}
+
+	get takesAnyFile() { return this.#keepElsewhere !== undefined; }
 
 	get items() { return this.#items.value; }
 	get errors() { return this.#errors.value; }
@@ -47,14 +54,13 @@ export class AttachmentPicker {
 
 	async addFiles(files: readonly File[]) {
 		const generation = this.#generation;
+		const unfit: File[] = [];
 		let changed = false;
 		for (const file of files) {
 			if (generation !== this.#generation) return;
-			if (this.items.length >= MAX_ATTACHMENTS) {
-				this.#errors.value = [...this.errors, { id: crypto.randomUUID(), name: file.name, message: t("problem.count", MAX_ATTACHMENTS) }];
-				break;
-			}
 			try {
+				if (this.items.length >= MAX_ATTACHMENTS) throw new Error(t("problem.count", MAX_ATTACHMENTS));
+				if (file.size > MAX_WHOLE_FILE_BYTES) throw new Error(t("problem.textSize", file.name));
 				let data = new Uint8Array(await file.arrayBuffer());
 				if (generation !== this.#generation) return;
 				const image = sniffImage(data);
@@ -77,12 +83,12 @@ export class AttachmentPicker {
 				changed = true;
 			} catch (error) {
 				if (generation !== this.#generation) return;
-				this.#errors.value = [...this.errors, {
-					id: crypto.randomUUID(), name: file.name || "attachment", message: errorMessage(error),
-				}];
+				if (this.#keepElsewhere) unfit.push(file);
+				else this.#errors.value = [...this.errors, { id: crypto.randomUUID(), name: file.name || "attachment", message: errorMessage(error) }];
 			}
 		}
 		if (generation === this.#generation && changed) this.#onChange?.();
+		if (unfit.length) await this.#keepElsewhere?.(unfit, () => generation === this.#generation);
 	}
 
 	remove(id: string) {

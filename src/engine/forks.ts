@@ -11,7 +11,6 @@ import { findVersion } from "./chats.ts";
 import { ChatsDoc, TargetDoc, type VersionRecord } from "./docs.ts";
 import { gone, invalid } from "./errors.ts";
 import type { EngineServices } from "./facet-services.ts";
-import { copyWorkspace } from "./file-store.ts";
 import { syncInstructions } from "./instructions.ts";
 import { retarget } from "./target.ts";
 
@@ -53,7 +52,7 @@ async function copyCurrentModelSelection(tx: Tx, from: ConversationId, to: Conve
 interface ForkRequest { version: number; entry: EntryId; text?: string; requestId: string; tabId?: number }
 
 export function forkChat(services: EngineServices, { version: parentId, entry, text, requestId, tabId }: ForkRequest, ctx: Context): Promise<number> {
-	const { harness, chats, files, fileDeletes, models, now } = services;
+	const { harness, chats, models, now } = services;
 	return chats.exclusive(parentId, ctx, async ({ chat, version }) => {
 		const parent = await chats.conversation(parentId, ctx);
 		const input = await inputAt(parent, entry, text, ctx);
@@ -77,17 +76,6 @@ export function forkChat(services: EngineServices, { version: parentId, entry, t
 		const begun = chat.versions.find((item) => item.fork?.requestId === requestId);
 		const target = begun && await harness.conversation(begun.id as ConversationId, ctx) || await createVersion();
 		if (await harness.commit((tx) => tx.submissionByRequest(target.id, requestId), ctx)) return target.id;
-		try {
-			await copyWorkspace(files, parentId, target.id, now);
-		} catch (error) {
-			await fileDeletes.deleteConversations([target.id], (state) => {
-				const found = findVersion(state, target.id);
-				if (!found) return;
-				found.chat.versions = found.chat.versions.filter((item) => item.id !== target.id);
-				if (found.chat.current === target.id) found.chat.current = parentId;
-			}, ctx);
-			throw error;
-		}
 		await target.commit(async (tx) => {
 			const { admitted } = await admitInput(services, tx, target, {
 				type: "input", content: input.content, ...(input.entry ? { entry: input.entry } : {}), requestId,

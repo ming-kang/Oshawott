@@ -1,5 +1,4 @@
 .composer[data-dragging="true"] {
-	position: relative;
 	border-color: var(--accent);
 }
 
@@ -23,7 +22,7 @@
 	z-index: 2;
 	display: flex;
 	flex-direction: column;
-	max-height: calc(100dvh - 76px);
+	max-height: calc(100dvh - 112px);
 	padding: var(--space-1) var(--space-3) var(--space-3);
 	background: var(--bg);
 }
@@ -40,6 +39,7 @@
 }
 
 .composer {
+	position: relative;
 	flex: none;
 	width: 100%;
 	max-width: 760px;

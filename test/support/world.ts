@@ -6,13 +6,14 @@ import { BrokerHost, type Principal, TabHost } from "../../src/contracts/hosts.t
 import { type Outline, Page } from "../../src/contracts/page.ts";
 import { Providers } from "../../src/contracts/providers.ts";
 import { Settings } from "../../src/contracts/settings.ts";
+import { Workspace } from "../../src/contracts/workspace.ts";
 import { type Engine, type EngineOptions, startEngine } from "../../src/engine/engine.ts";
 import {
 	BACKGROUND_CONTEXT, createHost, defineFacet, type Host, type Implementation, type Link, memoryLinkPair, type Reference,
 } from "../../src/lib/chord.ts";
 import { portLink } from "../../src/link/port-link.ts";
 import { fakePortPair } from "./fake-port.ts";
-import { openFiles } from "./files.ts";
+import { openWorkspace } from "./files.ts";
 
 export const context = BACKGROUND_CONTEXT;
 export const ignore = () => {};
@@ -24,6 +25,7 @@ export type ChatsRef = Reference<typeof Chats>;
 export type SettingsRef = Reference<typeof Settings>;
 export type ProvidersRef = Reference<typeof Providers>;
 export type ChatRef = Reference<typeof Chat>;
+export type WorkspaceRef = Reference<typeof Workspace>;
 
 const unused = async (): Promise<never> => {
 	throw new Error("unused");
@@ -111,7 +113,7 @@ export async function openEngine(broker: Host<Principal>, options: Partial<Engin
 		credentials,
 		storage: given.storage ?? new MemoryStorage(),
 		models: given.models ?? createModels({ credentials }),
-		files: given.files ?? await openFiles(),
+		workspace: given.workspace ?? await openWorkspace(),
 		onError: given.onError ?? ignore,
 		broker: given.broker ?? (async () => linkTo(broker, pair)),
 		tab: given.tab ?? (async () => { throw new Error("no tabs here"); }),
@@ -123,6 +125,7 @@ export interface Panel {
 	readonly chats: ChatsRef;
 	readonly settings: SettingsRef;
 	readonly providers: ProvidersRef;
+	readonly workspace: WorkspaceRef;
 	chat(id: number): Promise<ChatRef>;
 	close(): Promise<void>;
 }
@@ -133,19 +136,20 @@ export async function connectPanel(engine: Engine, options: { pair?: LinkPair; o
 	engine.acceptPanel(engineEnd, crypto.randomUUID());
 	host.connect(panelEnd, { principal: { kind: "engine" } }, context);
 	await host.load([], context);
-	const [chats, settings, providers] = [
+	const [chats, settings, providers, workspace] = [
 		await host.get(Chats, {}, context), await host.get(Settings, {}, context), await host.get(Providers, {}, context),
+		await host.get(Workspace, {}, context),
 	];
 	const open = new Set<ChatRef>();
 	return {
-		host, chats, settings, providers,
+		host, chats, settings, providers, workspace,
 		async chat(id) {
 			const chat = await host.get(Chat, { id }, context);
 			open.add(chat);
 			return chat;
 		},
 		async close() {
-			for (const reference of [...open, chats, settings, providers]) reference.release();
+			for (const reference of [...open, chats, settings, providers, workspace]) reference.release();
 			await host.close(context);
 		},
 	};

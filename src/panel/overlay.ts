@@ -2,7 +2,7 @@ import { onScopeDispose, shallowRef, type Component, type VNodeChild } from "vue
 import { t } from "./i18n/index.ts";
 
 type OverlayKind = "drawer" | "sheet" | "popover";
-type OverlayId = "chats" | "files" | "settings" | "provider" | "model" | "thinking" | "stop" | "chat-actions";
+type OverlayId = "chats" | "file" | "trash" | "settings" | "provider" | "model" | "thinking" | "stop" | "chat-actions" | "entry-actions" | "upload" | "sort";
 
 type OverlayPlacement = {
 	id: OverlayId;
@@ -19,6 +19,7 @@ export type ActiveOverlay = OverlayPlacement & { key: number; resumed?: boolean;
 export type Confirmation = {
 	subject: string;
 	action: string;
+	alternative?: { readonly action: string; choose(): void };
 	content?: (pending: boolean) => VNodeChild;
 	disabled?: () => boolean;
 	run?: () => Promise<unknown>;
@@ -73,6 +74,12 @@ export class Overlays {
 		const guard = (this.under.value ?? this.current.value)?.guard;
 		if (guard?.saving()) return;
 		return this.leave(!!guard?.dirty() || (includeEdits && this.hasEdits()), proceed);
+	}
+
+	request(request: Confirmation): boolean {
+		if (this.confirmation.value) return false;
+		this.confirmation.value = request;
+		return true;
 	}
 
 	confirm(event: Event, request: Confirmation) {

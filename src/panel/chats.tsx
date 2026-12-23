@@ -1,12 +1,12 @@
-import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, shallowRef, watch, type PropType } from "vue";
+import { computed, defineComponent, nextTick, onBeforeUnmount, shallowRef, watch, type PropType } from "vue";
 import type { ChatStatus, ChatSummary } from "../contracts/chat.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { nextApprovalVersion, ATTENTION, groupChats } from "./chat-groups.ts";
-import { Icon } from "./components.tsx";
+import { Icon, NameForm } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { t } from "./i18n/index.ts";
 import { ChatActionsMenu } from "./menus.tsx";
-import { toast, useAction } from "./ui.ts";
+import { toast } from "./ui.ts";
 
 const midnightTick = shallowRef(Date.now());
 let midnightTimer: ReturnType<typeof setTimeout> | undefined;
@@ -71,47 +71,10 @@ export const ChatsButton = defineComponent({
 	},
 });
 
-const RenameForm = defineComponent({
-	props: {
-		controller: { type: Object as PropType<PanelController>, required: true },
-		chat: { type: Object as PropType<ChatSummary>, required: true },
-		onClose: { type: Function as PropType<() => void>, required: true },
-	},
-	setup(props) {
-		const draft = shallowRef(props.chat.title);
-		const composing = shallowRef(false);
-		const { pending, run } = useAction();
-		const input = shallowRef<HTMLInputElement>();
-		onMounted(() => { input.value?.focus(); input.value?.select(); });
-		const save = async () => {
-			if (composing.value || pending.value) return;
-			await run(async () => {
-				const { id, title } = props.chat;
-				if (draft.value.trim() !== title) await props.controller.engine.chats.renameChat({ id, title: draft.value }, context);
-				props.onClose();
-			});
-			await nextTick();
-			input.value?.focus();
-		};
-		return () => (
-			<form class="rename-form" tabindex={-1} aria-label={t("chat.rename")} onKeydown={(event) => {
-				if (event.key !== "Escape") return;
-				event.stopPropagation();
-				if (pending.value || event.isComposing || event.keyCode === 229 || composing.value) return;
-				event.preventDefault();
-				props.onClose();
-			}} onSubmit={(event) => { event.preventDefault(); void save(); }}>
-				<input class="input rename-input" type="text" value={draft.value} maxlength={500} ref={input} readonly={pending.value}
-					aria-label={`${t("chat.rename")}: ${props.chat.title || t("chat.untitled")}`}
-					onInput={(event) => { draft.value = (event.target as HTMLInputElement).value; }}
-					onCompositionstart={() => { composing.value = true; }} onCompositionend={() => { composing.value = false; }} />
-				<button class="icon-btn small" type="submit" data-action="save" title={t("save")} aria-label={t("save")} disabled={pending.value}><Icon name="check" size={14} /></button>
-				<button class="icon-btn small" type="button" data-action="cancel" title={t("cancel")} aria-label={t("cancel")}
-					disabled={pending.value} onClick={props.onClose}><Icon name="x" size={14} /></button>
-			</form>
-		);
-	},
-});
+const RenameForm = ({ controller, chat, done }: { controller: PanelController; chat: ChatSummary; done: () => void }) => (
+	<NameForm name={chat.title} label={`${t("rename")}: ${chat.title || t("chat.untitled")}`} maxlength={500} onClose={done}
+		save={(title) => controller.engine.chats.renameChat({ id: chat.id, title }, context)} />
+);
 
 export const ChatTitle = defineComponent({
 	props: { controller: { type: Object as PropType<PanelController>, required: true } },
@@ -126,8 +89,8 @@ export const ChatTitle = defineComponent({
 		return () => {
 			const chat = store.chat.value;
 			const title = chat?.title || t("chat.untitled");
-			if (chat && editing.value) return <RenameForm controller={controller} chat={chat} onClose={close} />;
-			const label = `${t("chat.rename")}: ${title}`;
+			if (chat && editing.value) return <RenameForm controller={controller} chat={chat} done={close} />;
+			const label = `${t("rename")}: ${title}`;
 			return <h1 class="title" id="title">{chat ? <button type="button" ref={button} title={label} aria-label={label}
 				onClick={() => { editing.value = true; }}>{title}</button> : title}</h1>;
 		};
@@ -179,7 +142,7 @@ const ChatRow = defineComponent({
 					<div class={{ "chat-item": true, editing: renaming.value }} data-id={props.chat.id} ref={row}
 						data-current={props.current ? "true" : undefined} data-expanded={menuOpen.value ? "" : undefined}>
 						{renaming.value ? (
-							<RenameForm controller={props.controller} chat={props.chat} onClose={closeRename} />
+							<RenameForm controller={props.controller} chat={props.chat} done={closeRename} />
 						) : (
 							<div class="chat-row" onContextmenu={(event) => { event.preventDefault(); openMenu(); }}>
 								<button class="chat-select" title={title.value} type="button" data-action="select"
@@ -193,7 +156,7 @@ const ChatRow = defineComponent({
 									{status && <span class="chat-status-dot" data-status={props.status} title={status} />}
 									<span class="chat-title">{parts.match ? <>{parts.head}<mark>{parts.match}</mark>{parts.tail}</> : parts.head}</span>
 								</button>
-								<button class="icon-btn small chat-more" type="button" data-action="more" title={t("chat.more")} aria-label={`${t("chat.more")}: ${title.value}`}
+								<button class="icon-btn small chat-more" type="button" data-action="more" title={t("more")} aria-label={`${t("more")}: ${title.value}`}
 									aria-haspopup="menu" aria-expanded={menuOpen.value} ref={more} onClick={() => openMenu()}><Icon name="more" size={16} /></button>
 							</div>
 						)}

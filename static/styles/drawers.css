@@ -260,15 +260,15 @@
 	}
 }
 
-.chat-actions-menu {
+.action-menu {
 	width: max-content;
 	min-inline-size: 168px;
 	max-width: calc(100vw - 24px);
 	padding: 6px;
 }
 
-.chat-actions-menu .menu-item.danger,
-.chat-actions-menu .menu-item.danger .icon {
+.action-menu .menu-item.danger,
+.action-menu .menu-item.danger .icon {
 	color: var(--danger);
 }
 

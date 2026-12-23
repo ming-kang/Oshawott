@@ -16,8 +16,9 @@ export function safeImageUrl(value: string): string | undefined {
 	return url && /^https?:/i.test(url) ? url : undefined;
 }
 
-export function workspacePath(value: string): string | undefined {
-	const encoded = /^(?:sandbox:(?:\/\/)?|file:\/\/)?\/workspace\/(.+)$/i.exec(value.trim())?.[1];
+/** A file as the chat names it; its attachments and scratch files are its own. */
+export function filePath(value: string): string | undefined {
+	const encoded = /^(?:sandbox:(?:\/\/)?|file:\/\/)?\/((?:workspace|attachments|tmp)\/.+)$/i.exec(value.trim())?.[1];
 	if (!encoded) return;
 	let path: string;
 	try {
@@ -26,10 +27,10 @@ export function workspacePath(value: string): string | undefined {
 		path = encoded;
 	}
 	if (/[\u0000-\u001f\u007f-\u009f]/.test(path) || path.split("/").some((part) => !part || part === "." || part === "..")) return;
-	return path;
+	return `/${path}`;
 }
 
-const validateLink = (url: string) => safeUrl(url) !== undefined || workspacePath(url) !== undefined;
+const validateLink = (url: string) => safeUrl(url) !== undefined || filePath(url) !== undefined;
 const mathOptions = { strictDelimiters: true, commands: [], escapeExclamation: false } satisfies MathOptions;
 const parserOptions = {
 	markdownItOptions: { html: false, typographer: false, linkify: true, breaks: true, stream: false, validateLink },

@@ -3,15 +3,91 @@
 	z-index: 2;
 	display: flex;
 	align-items: center;
+	justify-content: space-between;
+	height: 44px;
+	padding: 0 var(--space-2);
+	border-bottom: var(--border-width) solid var(--line);
+	background: var(--bg);
+}
+
+.view-tabs {
+	display: flex;
+	align-self: stretch;
+}
+
+.view-tabs button {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 0 var(--space-3);
+	border: 0;
+	outline-offset: -4px;
+	background: transparent;
+	color: var(--text-2);
+	font-size: var(--text-lead);
+	font-weight: var(--weight-medium);
+	transition: var(--transition-press);
+}
+
+.view-tabs button[aria-selected="true"] {
+	color: var(--text);
+	font-weight: var(--weight-emphasis);
+}
+
+.view-tabs button[aria-selected="true"]::after {
+	content: "";
+	position: absolute;
+	right: var(--space-3);
+	bottom: -1px;
+	left: var(--space-3);
+	height: 2px;
+	border-radius: var(--radius-pill);
+	background: var(--accent);
+}
+
+@media (hover: hover) {
+	.view-tabs button:hover {
+		color: var(--text);
+	}
+}
+
+.views {
+	position: relative;
+	min-height: 0;
+}
+
+.view {
+	position: absolute;
+	inset: 0;
+	background: var(--bg);
+}
+
+/* Not display: none, so that a view keeps its scroll position. */
+.view[inert] {
+	visibility: hidden;
+}
+
+.chat-view {
+	display: grid;
+	grid-template-rows: auto minmax(0, 1fr) auto;
+	grid-template-columns: minmax(0, 1fr);
+}
+
+.viewbar {
+	z-index: 2;
+	display: flex;
+	align-items: center;
 	gap: 2px;
-	height: 52px;
-	padding: 0 8px;
+	flex: none;
+	height: 44px;
+	padding: 0 var(--space-2);
 	border-bottom: 1px solid transparent;
 	background: var(--bg);
 	transition: border-color var(--duration-base) var(--ease);
 }
 
-body[data-scrolled] .topbar {
+body[data-scrolled] .chat-view .viewbar {
 	border-bottom-color: var(--line);
 }
 
@@ -46,12 +122,12 @@ body[data-scrolled] .topbar {
 	color: var(--accent);
 }
 
-.topbar .rename-form {
+.viewbar .rename-form {
 	flex: 1;
 	min-width: 0;
 }
 
-.topbar:has(.rename-form) > .icon-btn {
+.viewbar:has(.rename-form) > .icon-btn {
 	display: none;
 }
 

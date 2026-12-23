@@ -1,6 +1,6 @@
 import { sleep } from "../../lib/time.ts";
-import { t } from "../i18n/index.ts";
 import { click, until } from "./dom.ts";
+import { closeFile } from "./workspace.ts";
 
 type AttachmentTestStep = { name: string; ok: boolean; detail?: string };
 
@@ -20,10 +20,8 @@ export async function testAttachmentComposer(): Promise<AttachmentTestStep[]> {
 		const input = document.querySelector<HTMLInputElement>("#attachment-input")!;
 		input.files = transfer.files;
 		input.dispatchEvent(new Event("change", { bubbles: true }));
-		const failure = await until(() => document.querySelector("#attachment-tray .attachment-error .attachment-message"));
-		step("attachment errors use the panel language and preserve the file name", chips().length === 1
-			&& failure.textContent === t("problem.encoding", "broken.txt"), failure.textContent ?? "");
-		click("#attachment-tray .attachment-error button");
+		await until(() => prompt.value.includes("@broken.txt"));
+		step("a file the composer cannot attach goes to the workspace and is mentioned", chips().length === 1 && !document.querySelector("#attachment-tray .attachment-error"));
 
 		const imageTransfer = new DataTransfer();
 		imageTransfer.items.add(new File([bytes(PNG)], "pixel.png", { type: "image/png" }));
@@ -45,7 +43,7 @@ export async function testAttachmentComposer(): Promise<AttachmentTestStep[]> {
 		prompt.dispatchEvent(new Event("input", { bubbles: true }));
 		await sleep(300);
 		click("#new-chat");
-		await until(() => document.querySelector<HTMLButtonElement>("#files-toggle")?.hidden && !prompt.value && chips().length === 0 || undefined);
+		await until(() => !prompt.value && chips().length === 0 || undefined);
 		step("a new chat has no rename action", !document.querySelector("#title button"));
 		click("#chats-toggle");
 		await until(() => document.querySelector(".chat-item .chat-select"));
@@ -62,54 +60,13 @@ export async function testAttachmentComposer(): Promise<AttachmentTestStep[]> {
 		}, 30_000);
 		const lastUser = () => [...document.querySelectorAll<HTMLElement>(".msg.user")].at(-1);
 		await until(() => lastUser()?.querySelector(".user-attachment-preview"));
-		step("history renders downloadable files and an image without exposing metadata", cards.every((card) => card.getAttribute("data-path")?.startsWith("/workspace/attachments/")) && !lastUser()?.textContent?.includes("oshawott-attachments"));
+		step("history renders files to open and an image without exposing metadata", cards.every((card) => card.getAttribute("data-path")?.startsWith("/attachments/")) && !lastUser()?.textContent?.includes("oshawott-attachments"));
 		step("a successful send clears only submitted composer content", !prompt.value && chips().length === 0);
 
-		let blob: Blob | undefined;
-		const original = URL.createObjectURL;
-		try {
-			URL.createObjectURL = (object) => {
-				if (object instanceof Blob) blob = object;
-				return original.call(URL, object);
-			};
-			const note = cards.find((card) => card.getAttribute("data-path")?.endsWith("notes.txt"));
-			if (!(note instanceof HTMLElement)) throw new Error("the text attachment card is missing");
-			note.click();
-			const downloaded = await until(() => blob);
-			step("history downloads the same text attachment bytes", await downloaded.text() === "attachment body\n第二行");
-		} finally {
-			URL.createObjectURL = original;
-		}
-		click("#files-toggle");
-		await until(() => document.querySelector('.file-row[data-path$="notes.txt"]'));
-		step("attachments are visible in the existing file lifecycle", Boolean(document.querySelector('.file-row[data-path$="pixel.png"]') && document.querySelector('.file-row[data-path$="table.csv"]')));
-		const rows = () => [...document.querySelectorAll<HTMLElement>(".file-row")].map((row) => row.dataset.path!).sort();
-		const before = rows();
-		const batch = new DataTransfer();
-		batch.items.add(new File(["local"], "direct.txt"));
-		batch.items.add(new File(["duplicate"], "direct.txt"));
-		batch.items.add(new File([bytes(PNG)], "direct.png"));
-		const picker = document.querySelector<HTMLInputElement>("#files-input")!;
-		picker.files = batch.files;
-		picker.dispatchEvent(new Event("change", { bubbles: true }));
-		await until(() => document.querySelector('.file-row[data-path="direct.png"]'));
-		step("direct upload reports collisions, continues the batch and lists new files without composing a message",
-			picker.multiple && !picker.value && !!document.querySelector("#files [role=alert]")?.textContent.includes("direct.txt")
-			&& rows().join() === [...before, "direct.png", "direct.txt"].sort().join() && !chips().length && !prompt.value);
-		for (const path of ["direct.png", "direct.txt"]) click(`.file-row[data-path="${path}"] .file-select`);
-		await until(() => document.querySelector("#files-delete-selected"));
-		click("#files-delete-selected");
-		const targets = await until(() => document.querySelector(".confirm-dialog .files-targets"));
-		click(".confirm-cancel");
-		await until(() => !document.querySelector(".confirm-dialog"));
-		step("batch confirmation names only selected files and cancellation keeps the selection",
-			[...targets.children].map((item) => item.textContent).join() === "direct.png,direct.txt" && document.querySelectorAll(".file-select:checked").length === 2);
-		click("#files-delete-selected");
-		await until(() => document.querySelector(".confirm-action"));
-		click(".confirm-action");
-		await until(() => !document.querySelector(".confirm-dialog"));
-		step("one confirmation removes only the selected files and clears the selection", rows().join() === before.join() && !document.querySelector("#files-delete-selected"));
-		click("#files-back");
+		(cards.find((card) => card.getAttribute("data-path")?.endsWith("notes.txt")) as HTMLElement).click();
+		const preview = await until(() => document.querySelector('#file .file-preview[data-status="text"]'));
+		step("history opens the same text attachment", preview.textContent === "attachment body\n第二行", preview.textContent ?? "");
+		await closeFile();
 	} catch (error) {
 		step("attachment browser self-test", false, String(error));
 	}

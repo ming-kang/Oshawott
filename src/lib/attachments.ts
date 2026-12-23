@@ -2,7 +2,7 @@ import { completeImage, IMAGE_MIME_TYPES, imageDimensions, type ImageMimeType, s
 import { extensionOf, IMAGE_EXTENSIONS, isTextMime, TEXT_EXTENSIONS } from "./mime.ts";
 import { problem } from "./problems.ts";
 
-export const ATTACHMENTS_DIR = "/workspace/attachments";
+export const ATTACHMENTS_DIR = "/attachments";
 export const MAX_ATTACHMENTS = 8;
 export const MAX_TEXT_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 const PI_INLINE_IMAGE_BASE64_CHARS = 4.5 * 1024 * 1024;

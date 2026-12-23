@@ -6,16 +6,15 @@ import { getOrThrow } from "@earendil-works/pi-durable/env";
 import type { Dialog, InputStep, Tab } from "../src/contracts/browser.ts";
 import type { ApprovalView } from "../src/contracts/chat.ts";
 import { DECLINED } from "../src/engine/approvals.ts";
-import type { FileBackend } from "../src/engine/file-store.ts";
-import { ChatFiles } from "../src/engine/files.ts";
+import type { Workspace } from "../src/engine/workspace/workspace.ts";
 import { readToolDetails } from "../src/contracts/tool-details.ts";
-import { openFiles } from "./support/files.ts";
+import { chatView, openWorkspace } from "./support/files.ts";
 import { until } from "./support/wait.ts";
 import { type BrowserMembers, blankPage, connectPanel, context, fakeBrowser, fakePage, linkTo, openEngine, type PageMembers, pageShowing, persistentStorage, serveBrowser, servePage, useModel, versionSummary } from "./support/world.ts";
 
 type ToolResult = { role: "toolResult"; toolName: string; isError: boolean; details?: unknown; content: { type: string; text?: string }[] };
 
-async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>; page?: Partial<PageMembers>; frames?: Record<number, Partial<PageMembers>>; fetch?: typeof fetch; files?: FileBackend; storage?: Storage; vision?: false; now?: () => number } = {}) {
+async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>; page?: Partial<PageMembers>; frames?: Record<number, Partial<PageMembers>>; fetch?: typeof fetch; workspace?: Workspace; storage?: Storage; vision?: false; now?: () => number } = {}) {
 	const opened: string[] = [];
 	const clicks: number[] = [];
 	const broker = await serveBrowser(fakeBrowser({
@@ -45,7 +44,7 @@ async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>
 	models.setProvider(faux.provider);
 	const open = async () => {
 		const engine = await openEngine(broker, {
-			models, files: options.files, storage: options.storage, tab: async ({ tabId, frameId }) => linkTo(await page(tabId, frameId)), ...(options.fetch ? { fetch: options.fetch } : {}),
+			models, workspace: options.workspace, storage: options.storage, tab: async ({ tabId, frameId }) => linkTo(await page(tabId, frameId)), ...(options.fetch ? { fetch: options.fetch } : {}),
 			...(options.now ? { now: options.now } : {}),
 		});
 		return { engine, panel: await connectPanel(engine) };
@@ -483,14 +482,14 @@ test("actions of one turn run in order, and one that fails keeps the ones after 
 });
 
 test("page_upload sends a chat file's name, type and bytes to the page; a missing path never reaches it", async () => {
-	const files = await openFiles();
+	const workspace = await openWorkspace();
 	const uploads: { ref: string; files: { name: string; type: string; data: Uint8Array }[] }[] = [];
 	const f = await fixture([tab(7, "example.com")], {
-		files,
+		workspace,
 		page: { upload: async (args) => { uploads.push(args); return { detail: "" }; } },
 	});
 	try {
-		getOrThrow(await new ChatFiles(files, f.chatId).writeFile("docs/a.pdf", new Uint8Array([37, 80, 68, 70]), context));
+		getOrThrow(await chatView(workspace, f.chatId).writeFile("docs/a.pdf", new Uint8Array([37, 80, 68, 70]), context));
 		const result = await f.call("page_upload", { ref: "e1", paths: ["docs/a.pdf"] }, 7);
 		assert.equal(result.isError, false);
 		assert.equal(uploads.length, 1);
@@ -1078,10 +1077,10 @@ test("page_screenshot with saveTo keeps the captured pixels as a chat file, also
 		getContext() { return { drawImage() {} }; }
 		async convertToBlob({ type }: { type: string }) { return new Blob([new Uint8Array([1, 2, 3])], { type }); }
 	};
-	const files = await openFiles();
+	const workspace = await openWorkspace();
 	const captures: unknown[] = [];
 	const f = await fixture([tab(7, "example.com")], {
-		files,
+		workspace,
 		vision: false,
 		browser: { capture: async (args) => { captures.push(args); return { dataUrl: "data:image/jpeg;base64,AAAA" }; } },
 		page: { viewport: async () => ({ width: 1280, height: 800, dpr: 2 }) },
@@ -1091,7 +1090,7 @@ test("page_screenshot with saveTo keeps the captured pixels as a chat file, also
 		assert.equal(result.isError, false);
 		assert.match(textOf(result), /saved to \/workspace\/shots\/top\.png \(1280×800 px\)/);
 		assert.deepEqual(captures, [{ tabId: 7, native: true }]);
-		assert.deepEqual([...getOrThrow(await new ChatFiles(files, f.chatId).readBinaryFile("shots/top.png", context))], [1, 2, 3]);
+		assert.deepEqual([...getOrThrow(await chatView(workspace, f.chatId).readBinaryFile("shots/top.png", context))], [1, 2, 3]);
 		const shown = await f.call("page_screenshot", {}, 7);
 		assert.equal(shown.isError, true);
 		assert.match(textOf(shown), /cannot see images: pass saveTo/);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CodeBlockNode, HeadingNode, ImageNode, LinkNode, ParsedNode, StrongNode } from "stream-markdown-parser";
-import { parseMarkdown, safeImageUrl, safeUrl, workspacePath } from "../src/panel/markdown.ts";
+import { parseMarkdown, safeImageUrl, safeUrl, filePath } from "../src/panel/markdown.ts";
 
 function children(node: ParsedNode): ParsedNode[] {
 	const n = node as { children?: ParsedNode[]; items?: ParsedNode[]; rows?: ParsedNode[]; cells?: ParsedNode[]; header?: ParsedNode };
@@ -49,12 +49,13 @@ test("links to the chat's files parse in every form models write, and never leav
 	const name = "大Bench时代生存指南.md";
 	for (const streaming of [false, true]) {
 		for (const href of [`sandbox:/workspace/${name}`, `/workspace/${name}`, `file:///workspace/${name}`, `</workspace/${name}>`]) {
-			assert.deepEqual(links(`[下载《${name}》](${href})`, streaming).map(workspacePath), [name], href);
+			assert.deepEqual(links(`[下载《${name}》](${href})`, streaming).map(filePath), [`/workspace/${name}`], href);
 		}
 	}
-	assert.deepEqual(links("[a](</workspace/out/my report.md>)").map(workspacePath), ["out/my report.md"]);
+	assert.deepEqual(links("[a](</workspace/out/my report.md>)").map(filePath), ["/workspace/out/my report.md"]);
+	assert.deepEqual(links("[a](/tmp/bash-1.log) [b](/attachments/pic.png)").map(filePath), ["/tmp/bash-1.log", "/attachments/pic.png"]);
 	for (const url of ["/workspace/../secret", "/workspace/%2e%2e/secret", "/workspace/", "file:///etc/passwd", "https://e.com/workspace/a.md"]) {
-		assert.equal(workspacePath(url), undefined, url);
+		assert.equal(filePath(url), undefined, url);
 	}
 });
 

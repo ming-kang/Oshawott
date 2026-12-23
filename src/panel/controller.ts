@@ -1,15 +1,17 @@
-import { shallowRef } from "vue";
+import { nextTick, shallowRef } from "vue";
 import type { EntryId } from "@earendil-works/pi-durable";
 import { type AttachmentInput, Chats, type ChatSummary } from "../contracts/chat.ts";
 import { type ChatConfiguration, Providers } from "../contracts/providers.ts";
 import { Settings } from "../contracts/settings.ts";
+import { type OpenedFile, Workspace, type WorkspaceEntry } from "../contracts/workspace.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
+import { nameOf, WORKSPACE } from "../lib/workspace-path.ts";
 import { updatedAt } from "./chat-groups.ts";
 import { ChatDrawer } from "./chats.tsx";
 import { ComposerState } from "./composer-state.ts";
 import { engineConnector, type PanelHost } from "./connection.ts";
 import { DraftSession } from "./draft-session.ts";
-import { FilesSheet } from "./files.tsx";
+import { mentionOf } from "./mentions.ts";
 import { ModelMenu, StopConfirmMenu, ThinkingMenu } from "./menus.tsx";
 import { supportsVision } from "./models.ts";
 import { Overlays } from "./overlay.ts";
@@ -21,9 +23,14 @@ import { PanelStore } from "./store.ts";
 import { TabTracker } from "./tab.ts";
 import { ThreadScroll } from "./thread-scroll.ts";
 import { t } from "./i18n/index.ts";
-import { download, toastError } from "./ui.ts";
+import { download, toast, toastError } from "./ui.ts";
+import { FileSheet } from "./workspace/preview.tsx";
+import { WorkspaceState } from "./workspace/state.ts";
+import { TrashSheet } from "./workspace/trash.tsx";
+import type { LocalFile } from "./workspace/uploads.ts";
 
 const context = BACKGROUND_CONTEXT;
+export type PanelView = "chat" | "workspace";
 type Origin = { id: number | undefined; revision: number; load: number };
 
 export class PanelController {
@@ -33,10 +40,11 @@ export class PanelController {
 	readonly composer: ComposerState;
 	readonly drafts: DraftSession;
 	readonly overlays = new Overlays();
+	readonly workspace = new WorkspaceState(() => this.engine.workspace, this.overlays);
+	readonly view = shallowRef<PanelView>("chat");
 	readonly tabs = new TabTracker();
 	readonly scroll = new ThreadScroll();
 	readonly chatsButton = shallowRef<HTMLButtonElement>();
-	readonly filesButton = shallowRef<HTMLButtonElement>();
 	readonly settingsButton = shallowRef<HTMLButtonElement>();
 	readonly #siteAccess = new SiteAccess();
 	#viewFrame: number | undefined;
@@ -45,7 +53,8 @@ export class PanelController {
 		this.host = host;
 		this.session = new ChatSession(host, () => this.#scheduleView());
 		this.store = new PanelStore(this.session);
-		this.composer = new ComposerState(() => this.drafts.schedule());
+		this.composer = new ComposerState(() => this.drafts.schedule(), (files, stillHere) =>
+			this.#keepAndMention(files.map((file) => ({ file, path: file.name })), stillHere));
 		this.drafts = new DraftSession(this.composer, () => this.session.id);
 	}
 
@@ -67,11 +76,12 @@ export class PanelController {
 		this.tabs.start();
 		await engineConnector(this.host, (reconnecting) => { this.store.reconnecting.value = reconnecting; })();
 		await this.host.load([], context);
-		const [chats, settings, providers] = await Promise.all([
-			this.host.get(Chats, {}, context), this.host.get(Settings, {}, context), this.host.get(Providers, {}, context),
+		const [chats, settings, providers, workspace] = await Promise.all([
+			this.host.get(Chats, {}, context), this.host.get(Settings, {}, context), this.host.get(Providers, {}, context), this.host.get(Workspace, {}, context),
 		]);
-		const engine = { chats, settings, providers };
+		const engine = { chats, settings, providers, workspace };
 		this.session.attach(engine);
+		await this.workspace.attach(workspace);
 		const versionIds = (chats: readonly ChatSummary[]) => chats.flatMap((chat) => chat.versions.map((version) => version.id));
 		await this.store.attach(engine, async (previous, next) => {
 			const current = new Set(versionIds(next));
@@ -90,7 +100,7 @@ export class PanelController {
 	async #open(id: number | undefined, options: { preserveComposer?: boolean; discardPrevious?: boolean } = {}) {
 		if (id === this.session.id && this.session.loaded && (id === undefined ? this.drafts.ready : this.session.chat)) return;
 		await this.session.open(id, (commit) => this.drafts.switchTo(id, options, () => {
-			this.overlays.closeIf("files");
+			this.overlays.closeIf("file");
 			commit();
 			this.store.beginConversation(id);
 			this.store.publishView();
@@ -204,22 +214,87 @@ export class PanelController {
 		});
 	}
 
-	openFiles(preview?: string, anchor: HTMLElement | undefined = this.filesButton.value) {
-		if (!anchor || !this.session.chat) return;
-		this.overlays.open({ id: "files", kind: "sheet", anchor, component: FilesSheet, props: { controller: this, preview } });
+	showView(view: PanelView) {
+		this.view.value = view;
 	}
 
-	async downloadFile(path: string) {
-		const bytes = await this.session.opened.readFile({ path }, context);
-		download(bytes, path.split("/").at(-1) || "download");
+	async mention(entries: readonly Pick<WorkspaceEntry, "path" | "kind">[]) {
+		this.overlays.close(false);
+		this.showView("chat");
+		await nextTick();
+		this.composer.insertText(entries.map(({ path, kind }) => mentionOf(path, kind === "directory")).join(" "));
+	}
+
+	async showInWorkspace(path: string) {
+		this.overlays.close(false);
+		this.showView("workspace");
+		await this.workspace.reveal(path).catch(toastError);
+		document.querySelector<HTMLElement>(`#entries [data-path="${CSS.escape(path)}"] .entry-main`)?.focus();
+	}
+
+	async addDropped(files: readonly LocalFile[]) {
+		const inFolders = files.filter(({ path }) => path.includes("/"));
+		const draft = this.drafts.generation;
+		await this.composer.attachments.addFiles(files.filter(({ path }) => !path.includes("/")).map(({ file }) => file));
+		await this.#keepAndMention(inFolders, () => draft === this.drafts.generation);
+	}
+
+	async #keepAndMention(files: readonly LocalFile[], stillHere: () => boolean) {
+		if (!files.length) return;
+		try {
+			const added = await this.workspace.uploads.upload(files, WORKSPACE, "keep");
+			if (!added.length) return;
+			const mentions = new Set(added.map((path) => {
+				const [name, inside] = path.slice(WORKSPACE.length + 1).split("/", 2);
+				return mentionOf(`${WORKSPACE}/${name}`, inside !== undefined);
+			}));
+			if (stillHere()) this.composer.insertText([...mentions].join(" "));
+			toast(added.length === 1 ? t("workspace.saved", nameOf(added[0]!)) : t("workspace.savedCount", added.length));
+		} catch (error) {
+			toastError(error);
+		}
+	}
+
+	#openFile(file: OpenedFile, anchor: HTMLElement, reopen: () => Promise<OpenedFile | null>, fromChat: boolean) {
+		const current = this.overlays.current.value;
+		this.overlays.open({
+			id: "file", kind: "sheet", anchor: current?.id === "file" ? current.anchor : anchor, component: FileSheet,
+			props: { controller: this, file, reopen, fromChat },
+		});
+	}
+
+	async previewWorkspaceFile(path: string, anchor: HTMLElement) {
+		const reopen = () => this.engine.workspace.open({ path }, context);
+		try {
+			const file = await reopen();
+			if (file) this.#openFile(file, anchor, reopen, false);
+			else toast(t("problem.missingFile", nameOf(path)), "error");
+		} catch (error) {
+			toastError(error);
+		}
+	}
+
+	/** `path` is as the open chat names it. */
+	async openChatFile(path: string, action: string | undefined, anchor: HTMLElement) {
+		const reopen = () => this.session.opened.openFile({ path }, context);
+		try {
+			const file = await reopen();
+			if (!file) toast(t("problem.missingFile", nameOf(path)), "error");
+			else if (action === "download") download(await this.workspace.blob(file), nameOf(file.path));
+			else this.#openFile(file, anchor, reopen, this.view.value === "chat");
+		} catch (error) {
+			toastError(error);
+		}
 	}
 
 	followFileLink(event: MouseEvent) {
 		const button = (event.target as Element).closest<HTMLElement>("[data-file-action]");
 		const path = button?.closest<HTMLElement>("[data-file]")?.dataset.file;
-		if (!button || !path) return;
-		if (button.dataset.fileAction === "download") void this.downloadFile(path).catch(toastError);
-		else this.openFiles(path, this.overlays.current.value?.id === "files" ? undefined : button);
+		if (button && path) void this.openChatFile(path, button.dataset.fileAction, button);
+	}
+
+	openTrash(anchor: HTMLElement) {
+		this.overlays.open({ id: "trash", kind: "sheet", anchor, component: TrashSheet, props: { controller: this } });
 	}
 
 	openSettings(anchor = this.settingsButton.value) {

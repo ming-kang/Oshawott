@@ -5,7 +5,8 @@ import {
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { Chat } from "../contracts/chat.ts";
 import type { Principal } from "../contracts/hosts.ts";
-import { ChordError, type Context, type FacetHost } from "../lib/chord.ts";
+import { cleanFileName } from "../lib/attachments.ts";
+import type { Context, FacetHost } from "../lib/chord.ts";
 import { problem } from "../lib/problems.ts";
 import { admitInput } from "./admission.ts";
 import { ApprovalsDoc, decideApproval, forgetAllowedSites } from "./approvals.ts";
@@ -17,10 +18,12 @@ import { findVersion, touchVersion } from "./chats.ts";
 import { ChatsDoc, SettingsDoc, TargetDoc } from "./docs.ts";
 import { invalid } from "./errors.ts";
 import { type EngineServices, requirePanel } from "./facet-services.ts";
-import { resolvePath, WORKSPACE } from "./file-store.ts";
-import { ChatFiles } from "./files.ts";
 import { retarget } from "./target.ts";
 import { titleOf } from "./titles.ts";
+import { orFullProblem } from "./workspace-facet.ts";
+import { ChatFiles } from "./workspace/chat-files.ts";
+import { UserFiles } from "./workspace/user-files.ts";
+import { chatRoot } from "./workspace/workspace.ts";
 
 async function noteFirstInput(tx: Tx, id: number, title: string): Promise<boolean> {
 	const chat = findVersion(await tx.doc(ChatsDoc), id)?.chat;
@@ -30,19 +33,20 @@ async function noteFirstInput(tx: Tx, id: number, title: string): Promise<boolea
 }
 
 export function serveChat(host: FacetHost<Principal>, services: EngineServices) {
-	const { harness, chats, providers, fileDeletes } = services;
+	const { harness, chats, providers, fileDeletes, workspace } = services;
+	const userFiles = new UserFiles(workspace);
 	host.serve(Chat, ({ id }, principal, self) => {
 		requirePanel(principal);
 		const conversationId = id as ConversationId;
-		const exclusive = <T>(ctx: Context, operation: (target: Conversation) => Promise<T>) =>
-			chats.exclusive(id, ctx, async () => operation(await chats.conversation(id, ctx)));
-		const finishDeletes = (ctx: Context) => fileDeletes.finishAttachments(id, ctx).catch(services.onError);
-		const withdrawInputs = (target: Conversation, ctx: Context, only?: number): Promise<boolean> => target.commit(async (tx) => {
+		const exclusive = <T>(ctx: Context, operation: (target: Conversation, chat: number) => Promise<T>) =>
+			chats.exclusive(id, ctx, async ({ chat }) => operation(await chats.conversation(id, ctx), chat.id));
+		const finishDeletes = (chat: number, ctx: Context) => fileDeletes.finishAttachments(chat, ctx).catch(services.onError);
+		const withdrawInputs = (target: Conversation, chat: number, ctx: Context, only?: number): Promise<boolean> => target.commit(async (tx) => {
 			const inbox = await tx.doc(InboxDoc, target.id);
 			const withdraws = (item: InboxItem) => item.mode !== "write" && (only === undefined || item.id === only);
 			const withdrawn = inbox.items.filter(withdraws);
 			for (const item of withdrawn) tx.settleSubmission(item.id, { status: "unanswered", reason: "aborted" });
-			await fileDeletes.recordAttachments(tx, id, withdrawn.flatMap((item) => attachmentPaths(item as QueuedInput)));
+			await fileDeletes.recordAttachments(tx, chat, withdrawn.flatMap((item) => attachmentPaths(item as QueuedInput)));
 			inbox.items = inbox.items.filter((item) => !withdraws(item));
 			return withdrawn.length > 0;
 		}, ctx);
@@ -53,21 +57,16 @@ export function serveChat(host: FacetHost<Principal>, services: EngineServices) 
 		});
 		const target = createAndFollowDoc(TargetDoc);
 		const approvals = createAndFollowDoc(ApprovalsDoc);
-		const files = new ChatFiles(services.files, id, services.now);
-		const inWorkspace = (path: string) => {
-			const resolved = resolvePath(WORKSPACE, path);
-			if (!resolved.startsWith(`${WORKSPACE}/`)) throw new ChordError({ code: "forbidden", message: `Not a file of this chat: ${path}` });
-			return resolved;
-		};
+		const filesOf = async (ctx: Context) => new ChatFiles({ workspace, chat: (await chats.version(id, ctx)).chat.id, version: id });
 		return {
 			view,
 			target: self.derive([target], ([value]) => value.tabId),
 			approvals: self.derive([approvals], ([value]) => value.items.map(({ taskId: _taskId, ...item }) => item)),
-			send: ({ text, requestId, tabId, whenBusy, attachments = [] }, ctx) => exclusive(ctx, async (target) => {
+			send: ({ text, requestId, tabId, whenBusy, attachments = [] }, ctx) => exclusive(ctx, async (target, chat) => {
 				if (!text.trim() && !attachments.length) throw problem("problem.empty");
 				const known = await harness.commit((tx) => tx.submissionByRequest(target.id, requestId), ctx);
 				if (known) return known.id;
-				const prepared = await storeAttachments(services.files, id, attachments, services.now, requestId);
+				const prepared = await storeAttachments(workspace, chat, attachments, requestId);
 				let kept = false;
 				try {
 					const { submissionId, admitted, untitled } = await target.commit(async (tx) => {
@@ -83,16 +82,15 @@ export function serveChat(host: FacetHost<Principal>, services: EngineServices) 
 					if (untitled) services.titles.schedule(id, submissionId);
 					return submissionId;
 				} finally {
-					if (!kept) await rollbackAttachments(services.files, id, prepared);
+					if (!kept) await rollbackAttachments(workspace, chat, prepared);
 				}
 			}),
-			updateQueued: ({ id: submissionId, text, whenBusy, requestId, attachments = [], removeAttachments = [] }, ctx) => exclusive(ctx, async (target) => {
+			updateQueued: ({ id: submissionId, text, whenBusy, requestId, attachments = [], removeAttachments = [] }, ctx) => exclusive(ctx, async (target, chat) => {
 				if (text === undefined && whenBusy === undefined && !attachments.length && !removeAttachments.length) return invalid("Nothing to update.");
 				if (attachments.length && !requestId) return invalid("Attachment edits need a request ID.");
 				for (const path of removeAttachments) safeAttachmentPath(path);
 				const removed = new Set(removeAttachments);
-				const prepared = await storeAttachments(services.files, id, attachments, services.now,
-					requestId ?? `edit-${submissionId}`, removeAttachments);
+				const prepared = await storeAttachments(workspace, chat, attachments, requestId ?? `edit-${submissionId}`);
 				let result: "updated" | "not_found" = "not_found";
 				try {
 					result = await target.commit(async (tx) => {
@@ -107,22 +105,22 @@ export function serveChat(host: FacetHost<Principal>, services: EngineServices) 
 							if (next.entry) item.entry = next.entry as typeof item.entry;
 							else delete item.entry;
 							const added = new Set(prepared.map((attachment) => attachment.path));
-							await fileDeletes.recordAttachments(tx, id, [...removed].filter((path) => !added.has(path)));
+							await fileDeletes.recordAttachments(tx, chat, [...removed].filter((path) => !added.has(path)));
 						}
 						if (whenBusy !== undefined) item.mode = whenBusy;
 						return "updated" as const;
 					}, ctx);
 				} finally {
-					if (result !== "updated") await rollbackAttachments(services.files, id, prepared);
+					if (result !== "updated") await rollbackAttachments(workspace, chat, prepared);
 				}
-				await finishDeletes(ctx);
+				await finishDeletes(chat, ctx);
 				return result;
 			}),
-			cancelQueued: ({ id: submissionId }, ctx) => exclusive(ctx, async (target) => {
-				if (!await withdrawInputs(target, ctx, submissionId)) {
+			cancelQueued: ({ id: submissionId }, ctx) => exclusive(ctx, async (target, chat) => {
+				if (!await withdrawInputs(target, chat, ctx, submissionId)) {
 					return await harness.abortSubmission(submissionId as SubmissionId, ctx, conversationId);
 				}
-				await finishDeletes(ctx);
+				await finishDeletes(chat, ctx);
 				return "aborted" as const;
 			}),
 			continueQueued: (ctx) => exclusive(ctx, async (target) => {
@@ -138,21 +136,21 @@ export function serveChat(host: FacetHost<Principal>, services: EngineServices) 
 				await decideApproval(harness, conversationId, approval, decision, ctx);
 				return null;
 			},
-			abort: (ctx) => exclusive(ctx, async (target) => {
-				await withdrawInputs(target, ctx);
+			abort: (ctx) => exclusive(ctx, async (target, chat) => {
+				await withdrawInputs(target, chat, ctx);
 				await target.abort(ctx);
-				await finishDeletes(ctx);
+				await finishDeletes(chat, ctx);
 				return null;
 			}),
-			reset: (ctx) => exclusive(ctx, async (target) => {
-				await withdrawInputs(target, ctx);
+			reset: (ctx) => exclusive(ctx, async (target, chat) => {
+				await withdrawInputs(target, chat, ctx);
 				await target.abort(ctx);
 				await target.reset(undefined, ctx);
 				await harness.commit(async (tx) => {
 					await forgetAllowedSites(tx, target.id);
 					await touchVersion(tx, id, services.now());
 				}, ctx);
-				await finishDeletes(ctx);
+				await finishDeletes(chat, ctx);
 				return null;
 			}),
 			configure: (input, ctx) => exclusive(ctx, async (target) => {
@@ -160,16 +158,18 @@ export function serveChat(host: FacetHost<Principal>, services: EngineServices) 
 				return null;
 			}),
 			entries: async ({ query, limit, cursor }, ctx) => (await chats.conversation(id, ctx)).entries(query, limit, cursor, ctx),
-			files: async (ctx) => {
-				await chats.version(id, ctx);
-				return [...getOrThrow(await files.workspaceFiles(ctx))];
+			openFile: async ({ path }, ctx) => {
+				const files = await filesOf(ctx);
+				const opened = await files.openedFile(path, ctx);
+				if (opened.ok) return opened.value;
+				if (opened.error.code !== "not_found") throw opened.error;
+				const place = await files.moved(path);
+				return place ? getOrThrow(await files.openedFile(place, ctx)) : null;
 			},
-			readFile: async ({ path }, ctx) => {
-				await chats.version(id, ctx);
-				return getOrThrow(await files.readBinaryFile(inWorkspace(path), ctx));
+			keepAttachment: async ({ path, name }, ctx) => {
+				const { chat } = await chats.version(id, ctx);
+				return orFullProblem(userFiles.keep(chatRoot(chat.id) + safeAttachmentPath(path), cleanFileName(name)));
 			},
-			uploadFile: ({ name, data }, ctx) => exclusive(ctx, async () => getOrThrow(await files.uploadFile(name, data, ctx))),
-			removeFiles: ({ files: selected }, ctx) => exclusive(ctx, async () => getOrThrow(await files.removeWorkspaceFiles(selected, ctx))),
 		};
 	});
 }

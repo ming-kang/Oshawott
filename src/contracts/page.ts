@@ -1,6 +1,6 @@
 import type { Properties } from "@earendil-works/pi-schema";
 import { about, arr, bool, bytes, choice, int, map, method, nul, num, obj, opt, remote, type Static, str, union } from "../lib/chord.ts";
-import { MAX_FILE_BYTES } from "../lib/file-limits.ts";
+import { MAX_PAGE_UPLOAD_BYTES } from "../lib/file-limits.ts";
 import { ClickCount, Modifiers, MouseButton } from "./browser.ts";
 import { TabHost } from "./hosts.ts";
 import { LIMITS } from "./page-limits.ts";
@@ -137,7 +137,7 @@ export const pageChanges = {
 const PageChanges = obj(pageChanges);
 export type PageChanges = Static<typeof PageChanges>;
 
-const Upload = obj({ name: str(), type: str(), data: bytes({ max: MAX_FILE_BYTES }) });
+const Upload = obj({ name: str(), type: str(), data: bytes({ max: MAX_PAGE_UPLOAD_BYTES }) });
 export type Upload = Static<typeof Upload>;
 
 export const Page = remote("oshawott.page", {

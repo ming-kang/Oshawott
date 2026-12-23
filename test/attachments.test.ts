@@ -5,8 +5,7 @@ import { imageDimensions, sniffImage } from "../src/lib/image-format.ts";
 import { attachmentMetadata, composeUserContent, USER_ENTRY, userInput } from "../src/lib/user-message.ts";
 import { inputForSend, inputForUpdate, type QueuedInput, safeAttachmentPath, storeAttachments } from "../src/engine/attachments.ts";
 import { fromBase64 } from "../src/lib/base64.ts";
-import { MAX_CHAT_FILE_BYTES } from "../src/lib/file-limits.ts";
-import { openFiles } from "./support/files.ts";
+import { filesSeenBy, openWorkspace } from "./support/files.ts";
 
 const PNG = fromBase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
 const encoder = new TextEncoder();
@@ -15,7 +14,7 @@ const of = (input: QueuedInput) => userInput(input.entry, input.content);
 const imagesOf = (input: QueuedInput) => typeof input.content === "string" ? 0 : input.content.filter((block) => block.type === "image").length;
 const stored = (id: string, name: string, mimeType: string, data: Uint8Array) => {
 	const metadata = validateAttachment({ name, mimeType, data });
-	return { ...metadata, id, path: `/workspace/attachments/${id}-${metadata.name}`, data };
+	return { ...metadata, id, path: `/attachments/${id}-${metadata.name}`, data };
 };
 
 test("text attachments retain metadata but never inline their body", () => {
@@ -80,8 +79,9 @@ test("unsupported binary, invalid UTF-8 and excess attachment counts have action
 test("file names are confined and attachment paths reject traversal", () => {
 	const cleaned = cleanFileName("../../<secret>.txt");
 	assert.ok(!cleaned.startsWith(".") && !/[\\/<>]/.test(cleaned));
+	assert.equal(safeAttachmentPath("/workspace/attachments/from-0.4.txt"), "/attachments/from-0.4.txt");
 	assert.throws(() => safeAttachmentPath("/workspace/other/file.txt"), /Not an attachment/);
-	assert.throws(() => safeAttachmentPath("/workspace/attachments/../other.txt"), /Not an attachment/);
+	assert.throws(() => safeAttachmentPath("/attachments/../other.txt"), /Not an attachment/);
 	assert.throws(() => safeAttachmentPath("attachments/file.txt"), /Not an attachment/);
 	const genuine = stored("genuine", "real.txt", "text/plain", encoder.encode("real"));
 	const markup = attachmentMetadata([genuine]);
@@ -102,33 +102,25 @@ test("queued edits preserve image blocks and metadata, and removals are explicit
 	assert.deepEqual(of(removed).attachments.map((item) => item.path), [second.path, added.path]);
 	assert.equal(imagesOf(removed), 1);
 	assert.equal(of(removed).text, "");
-	assert.throws(() => inputForUpdate(original, "bad", [], new Set(["/workspace/attachments/missing.txt"])), /does not belong/);
+	assert.throws(() => inputForUpdate(original, "bad", [], new Set(["/attachments/missing.txt"])), /does not belong/);
 	const plain = inputForUpdate(removed, "Only text", [], new Set([second.path, added.path]));
 	assert.deepEqual(plain, { content: "Only text", entry: undefined }, "removing every attachment returns to a pi.user input");
 	const legacy = inputForUpdate({ content: [{ type: "image", data: "AA==", mimeType: "image/png" }] }, "Caption", [], new Set());
 	assert.equal(imagesOf(legacy), 1, "image blocks without attachment metadata are kept");
 });
 
-test("attachment storage enforces message quotas and isolates chats", async () => {
-	const files = await openFiles();
+test("attachment storage enforces the message limits, survives retries and isolates chats", async () => {
+	const workspace = await openWorkspace({ limit: 8 });
 	const big = new Uint8Array(5 * 1024 * 1024);
 	const inputs = Array.from({ length: 8 }, (_, index) => input(`file-${index}`, `${index}.txt`, "text/plain", big));
-	await assert.rejects(storeAttachments(files, 1, inputs, () => 1, "batch"), /24 MiB/);
-	assert.deepEqual(await files.transact(1, "readonly", async (tx) => tx.below("/workspace")), []);
+	await assert.rejects(storeAttachments(workspace, 1, inputs, "batch"), /24 MiB/);
 	const small = input("one", "one.txt", "text/plain", encoder.encode("one"));
-	const [saved] = await storeAttachments(files, 1, [small], () => 1, "request");
+	const [saved] = await storeAttachments(workspace, 1, [small], "request");
 	assert.equal(saved?.created, true);
-	assert.equal((await storeAttachments(files, 2, [small], () => 1, "request"))[0]?.created, true, "another chat has its own namespace");
-	assert.equal((await storeAttachments(files, 1, [small], () => 1, "request"))[0]?.created, false, "a retry replaces its deterministic path");
-	await assert.rejects(storeAttachments(files, 1, [input("one", "one.txt", "text/plain", encoder.encode("changed"))], () => 1, "request"), /different bytes/);
-	assert.deepEqual(await files.transact(1, "readonly", async (tx) => tx.data(saved!.path)), encoder.encode("one"));
-	await files.transact(3, "readwrite", async (tx) => {
-		tx.put("/workspace/full", { kind: "file", size: MAX_CHAT_FILE_BYTES, mtimeMs: 1 }, new Uint8Array());
-	});
-	await assert.rejects(storeAttachments(files, 3, [small], () => 1, "request"), /100 MiB file quota/);
-	await files.transact(4, "readwrite", async (tx) => {
-		tx.put("/workspace/full", { kind: "file", size: MAX_CHAT_FILE_BYTES - 3, mtimeMs: 1 }, new Uint8Array());
-		tx.put("/workspace/attachments/old.txt", { kind: "file", size: 3, mtimeMs: 1 }, new Uint8Array(3));
-	});
-	await storeAttachments(files, 4, [small], () => 1, "replacement", ["/workspace/attachments/old.txt"]);
+	assert.equal((await storeAttachments(workspace, 2, [small], "request"))[0]?.created, true, "another chat has its own namespace");
+	assert.equal((await storeAttachments(workspace, 1, [small], "request"))[0]?.created, false, "a retry keeps the stored file");
+	await assert.rejects(storeAttachments(workspace, 1, [input("one", "one.txt", "text/plain", encoder.encode("changed"))], "request"), /different bytes/);
+	await assert.rejects(storeAttachments(workspace, 3, [input("a", "a.txt", "text/plain", encoder.encode("a")), small], "over"), /workspace is full/);
+	assert.deepEqual(await filesSeenBy(workspace, 1), [saved!.path]);
+	assert.deepEqual(await filesSeenBy(workspace, 3), [], "a batch is stored whole or not at all");
 });

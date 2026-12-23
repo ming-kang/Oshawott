@@ -1,8 +1,8 @@
-import { defineComponent, onBeforeUnmount, shallowRef, watch, type PropType } from "vue";
+import { defineComponent, nextTick, onBeforeUnmount, onMounted, shallowRef, watch, type PropType } from "vue";
 import { ATTACHMENT_ACCEPT } from "../lib/attachments.ts";
 import type { AttachmentPicker } from "./attachments.ts";
 import { t } from "./i18n/index.ts";
-import { copyText, iconShapes, type IconName, toast } from "./ui.ts";
+import { copyText, iconShapes, type IconName, toast, useAction } from "./ui.ts";
 
 export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
 	return (
@@ -33,6 +33,48 @@ export const CopyButton = defineComponent({
 				<Icon name={copied.value ? "check" : "copy"} size={14} />
 			</button>;
 		};
+	},
+});
+
+export const NameForm = defineComponent({
+	props: {
+		name: { type: String, required: true }, label: { type: String, required: true }, maxlength: { type: Number, required: true },
+		/** How much of the name is selected at first. */
+		selected: Number,
+		save: { type: Function as PropType<(name: string) => Promise<unknown>>, required: true },
+		onClose: { type: Function as PropType<() => void>, required: true },
+	},
+	setup(props) {
+		const draft = shallowRef(props.name);
+		const composing = shallowRef(false);
+		const { pending, run } = useAction();
+		const input = shallowRef<HTMLInputElement>();
+		onMounted(() => { input.value?.focus(); input.value?.setSelectionRange(0, props.selected ?? props.name.length); });
+		const save = async () => {
+			if (composing.value || pending.value) return;
+			await run(async () => {
+				if (draft.value.trim() !== props.name) await props.save(draft.value.trim());
+				props.onClose();
+			});
+			await nextTick();
+			input.value?.focus();
+		};
+		return () => (
+			<form class="rename-form" tabindex={-1} aria-label={t("rename")} onKeydown={(event) => {
+				if (event.key !== "Escape") return;
+				event.stopPropagation();
+				if (pending.value || event.isComposing || event.keyCode === 229 || composing.value) return;
+				event.preventDefault();
+				props.onClose();
+			}} onSubmit={(event) => { event.preventDefault(); void save(); }}>
+				<input class="input rename-input" type="text" value={draft.value} maxlength={props.maxlength} ref={input} readonly={pending.value} aria-label={props.label}
+					onInput={(event) => { draft.value = (event.target as HTMLInputElement).value; }}
+					onCompositionstart={() => { composing.value = true; }} onCompositionend={() => { composing.value = false; }} />
+				<button class="icon-btn small" type="submit" data-action="save" title={t("save")} aria-label={t("save")} disabled={pending.value}><Icon name="check" size={14} /></button>
+				<button class="icon-btn small" type="button" data-action="cancel" title={t("cancel")} aria-label={t("cancel")}
+					disabled={pending.value} onClick={props.onClose}><Icon name="x" size={14} /></button>
+			</form>
+		);
 	},
 });
 
@@ -115,7 +157,7 @@ export const AttachmentButton = defineComponent({
 			<>
 				<button class="icon-btn attachment-add" id={props.id} type="button" title={t("attachments.add")} aria-label={t("attachments.add")}
 					disabled={props.disabled} onClick={() => input.value?.click()}><Icon name="paperclip" size={17} /></button>
-				<input class="attachment-input" id={props.inputId} type="file" multiple accept={ATTACHMENT_ACCEPT} hidden ref={input}
+				<input class="attachment-input" id={props.inputId} type="file" multiple accept={props.picker.takesAnyFile ? undefined : ATTACHMENT_ACCEPT} hidden ref={input}
 					onChange={() => {
 						void props.picker.addFiles([...input.value?.files ?? []]);
 						if (input.value) input.value.value = "";

@@ -5,6 +5,7 @@ import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { IndexedDbStorage } from "@earendil-works/pi-durable/storage/indexeddb";
 import { PORTS } from "../contracts/hosts.ts";
 import { BACKGROUND_CONTEXT, type Context, type Link } from "../lib/chord.ts";
+import { ContentStore } from "../lib/content-store.ts";
 import { type PortLink, portLink } from "../link/port-link.ts";
 import { ext, type RuntimePort } from "../platform/webext.ts";
 import { Arrivals } from "./arrivals.ts";
@@ -13,9 +14,9 @@ import { workerCodemodeSandbox } from "./codemode.ts";
 import { IndexedDbCredentialStore } from "./credentials.ts";
 import { IndexedDbModelsStore } from "./models-store.ts";
 import { type Engine, startEngine } from "./engine.ts";
-import { ChatFiles } from "./files.ts";
-import { IndexedDbFileBackend } from "./files-idb.ts";
 import { type FrameId, withBrowser, withPage } from "./remotes.ts";
+import { ChatFiles } from "./workspace/chat-files.ts";
+import { Workspace } from "./workspace/workspace.ts";
 
 const ATTACH_TIMEOUT_MS = 10_000;
 const SCRIPT_ONLY_TOOL_DECLARATION_TOKENS = 1000;
@@ -67,7 +68,8 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 	});
 
 	await holdEngineLock();
-	void navigator.storage?.persist?.();
+	// Firefox caps an origin at 10 GiB until its storage is persistent.
+	await navigator.storage.persist().catch(() => false);
 
 	const credentials = new IndexedDbCredentialStore();
 	const modelsStore = new IndexedDbModelsStore();
@@ -84,7 +86,7 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 	}
 
 	const sandbox = workerCodemodeSandbox(new URL("codemode-worker.js", location.href));
-	const files = await IndexedDbFileBackend.open();
+	const workspace = await Workspace.open({ content: await ContentStore.open() });
 	engine = await startEngine(
 		{
 			storage: await IndexedDbStorage.open("oshawott"),
@@ -92,7 +94,8 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 			credentials,
 			modelsStore,
 			oauth: BROWSER_OAUTH,
-			files,
+			workspace,
+			legacyFiles: "oshawott-files",
 			broker: (ctx) => options.broker(ctx, brokers),
 			tab: (frame, ctx) =>
 				tabs.obtain(frameKey(frame), ATTACH_TIMEOUT_MS, ctx, () =>
@@ -110,7 +113,7 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 		(globalThis as { oshawott?: unknown }).oshawott = {
 			engine,
 			codemode: (code: string) => sandbox.execute(code),
-			files: (chat: number) => new ChatFiles(files, chat),
+			files: (chat: number) => new ChatFiles({ workspace, chat }),
 			page: (tabId: number, method: string, args: { files?: { data: unknown }[] }, frameId = 0) => {
 				for (const file of args.files ?? []) file.data = new Uint8Array(Object.values(file.data as object));
 				return withPage(host, { tabId, frameId }, context, (page) => invoke(page, method, args));

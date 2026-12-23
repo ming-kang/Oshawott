@@ -3,12 +3,15 @@ import { shallowRef } from "vue";
 import { type ApprovalView, Chat, type Chats } from "../contracts/chat.ts";
 import type { ChatConfiguration, Providers } from "../contracts/providers.ts";
 import type { Settings } from "../contracts/settings.ts";
+import type { Workspace } from "../contracts/workspace.ts";
 import { BACKGROUND_CONTEXT, type Reference } from "../lib/chord.ts";
 import type { PanelHost } from "./connection.ts";
 import { toastError } from "./ui.ts";
 import { watchMember } from "./watch-member.ts";
 
-export type EngineRefs = { chats: Reference<typeof Chats>; settings: Reference<typeof Settings>; providers: Reference<typeof Providers> };
+export type EngineRefs = {
+	chats: Reference<typeof Chats>; settings: Reference<typeof Settings>; providers: Reference<typeof Providers>; workspace: Reference<typeof Workspace>;
+};
 export type ChatRef = Reference<typeof Chat>;
 
 type ChatSessionStatus = "new" | "loading" | "open";

@@ -40,7 +40,8 @@
 }
 
 @media (max-width: 380px) {
-	.topbar {
+	.topbar,
+	.viewbar {
 		padding: 0 4px;
 	}
 

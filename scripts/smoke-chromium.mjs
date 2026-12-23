@@ -130,47 +130,58 @@ try {
 	await confirmActions(false);
 	await tab.$eval("#snapshot-preview-fixture", (fixture) => fixture.remove());
 
+	const entry = (path) => `#entries .entry[data-path="/workspace/${path}"]`;
+	const saveFile = async (path) => {
+		await panel.locator(`${entry(path)} .entry-main`).click();
+		await panel.locator('#file [data-action="download"]').click();
+		const text = await until(`${path} downloaded`, () => readFile(join(downloads, path), "utf8"));
+		await panel.click("#file-back");
+		await until("the preview closed", async () => !(await panel.$("#file")) || undefined);
+		return text;
+	};
 	await ask(`Download and measure ${site.url}items.json`);
-	await panel.click("#files-toggle");
+	await panel.click("#workspace-tab");
 	await until("fetch and Code Mode finished", () => panel.evaluate(() => {
 		const fetch = document.querySelector('.tool[data-tool="fetch"]');
 		const code = document.querySelector('.tool[data-tool="codemode"]');
 		return document.body.dataset.busy === "false" && fetch?.dataset.status === "done" && code?.dataset.status === "done" || undefined;
 	}), 30_000);
-	const files = await until("the file sheet refreshed after the run", () => panel.$$eval(".file-row", (rows) => rows.length === 2 ? rows.map((r) => r.dataset.path) : undefined));
-	step("fetch → Code Mode file read/write → file sheet refresh", files.includes("items.json") && files.includes("items.json.stats.json"), files.join(", "));
+	const names = () => panel.$$eval("#entries .entry", (rows) => rows.map((row) => row.dataset.path.slice("/workspace/".length)));
+	const files = await until("the workspace refreshed after the run", async () => { const found = await names(); return found.length === 2 && found; });
+	step("fetch → Code Mode file read/write → workspace refresh", files.includes("items.json") && files.includes("items.json.stats.json"), files.join(", "));
 
-	await panel.click('.file-row[data-path="items.json"] .file-download');
-	const downloaded = await until("a real browser download", () => readFile(join(downloads, "items.json"), "utf8"));
-	step("download through Chat.readFile and a Blob URL", downloaded === TEST_DOWNLOAD, `${Buffer.byteLength(downloaded)} UTF-8 bytes`);
-	await panel.screenshot({ path: join(artifacts, "files.png") });
-	await panel.click("#files-back");
+	const downloaded = await saveFile("items.json");
+	step("the panel reads a file the Engine wrote and downloads it", downloaded === TEST_DOWNLOAD, `${Buffer.byteLength(downloaded)} UTF-8 bytes`);
+	await panel.screenshot({ path: join(artifacts, "workspace.png") });
 
 	await evaluateIn(worker, "chrome.offscreen.closeDocument()");
 	await until("the old Engine gone", async () => !(await browser.targets()).some(isEngine) || undefined, 5_000);
 	await until("a new Engine", async () => (await browser.targets()).some(isEngine) || undefined);
-	await panel.click("#files-toggle");
-	await until("files on the new Engine", () => panel.$$eval(".file-row", (rows) => rows.length === 2 || undefined));
-	await panel.click('.file-row[data-path="items.json.stats.json"] .file-download');
-	const stats = JSON.parse(await until("the Code Mode file after eviction", () => readFile(join(downloads, "items.json.stats.json"), "utf8")));
+	const stats = JSON.parse(await saveFile("items.json.stats.json"));
 	step("files survive Engine eviction, including Code Mode writes", stats.characters === TEST_DOWNLOAD.length && stats.path === "/workspace/items.json", JSON.stringify(stats));
 
-	const remove = '.file-row[data-path="items.json.stats.json"] .file-remove';
-	await panel.click(remove);
+	await panel.click(`${entry("items.json.stats.json")} .entry-mark input`);
+	await panel.click('.selection [data-action="remove"]');
+	await until("the file removed", async () => (await names()).join() === "items.json" || undefined);
+	await panel.click("#trash-toggle");
+	const purge = '#trash [data-action="purge"]';
+	await panel.locator(purge).click();
+	await panel.waitForSelector(".confirm-dialog");
 	await panel.keyboard.press("Tab");
 	const keyboardReady = await panel.evaluate(() => document.activeElement?.matches(".confirm-action"));
 	await panel.keyboard.press("Escape");
-	await until("file deletion cancelled", () => panel.evaluate(() => document.activeElement?.matches(".file-remove") && !document.querySelector(".confirm-dialog")));
-	await panel.click(remove);
+	await until("the purge cancelled", () => panel.evaluate((purge) => document.activeElement?.matches(purge) && !document.querySelector(".confirm-dialog"), purge));
+	await panel.click(purge);
+	await panel.waitForSelector(".confirm-dialog");
 	await panel.mouse.click(4, 4);
-	await until("file deletion dismissed outside", async () => !(await panel.$(".confirm-dialog")) || undefined);
-	step("Tab reaches confirmation; Escape and outside clicks keep the files sheet intact", keyboardReady && await panel.$$eval(".file-row", (rows) => rows.length === 2));
-	await panel.click(remove);
-	await panel.click(".confirm-action");
-	const remaining = await until("the file removed", () => panel.$$eval(".file-row", (rows) => rows.length === 1 ? rows[0]?.dataset.path : undefined));
-	step("file removal refreshes the sheet", remaining === "items.json", remaining);
-	await panel.click("#files-back");
-	await until("the file sheet closed", async () => !(await panel.$("#files")) || undefined);
+	await until("the purge dismissed outside", async () => !(await panel.$(".confirm-dialog")) || undefined);
+	step("Tab reaches confirmation; Escape and outside clicks keep the sheet and the file", keyboardReady && Boolean(await panel.$(purge)));
+	await panel.click('#trash [data-action="restore"]');
+	await until("the trash emptied", async () => !(await panel.$(purge)) || undefined);
+	await panel.click("#trash-back");
+	await until("the restored file", async () => (await names()).length === 2 || undefined);
+	step("a deleted file comes back from the trash", true);
+	for (const { name, ok, detail } of await panel.evaluate(() => globalThis.__oshawottTest.workspace())) step(name, ok, detail);
 	for (const { name, ok, detail } of await panel.evaluate(() => globalThis.__oshawottTest.attachments())) step(name, ok, detail);
 	await panel.evaluate(() => {
 		const transfer = new DataTransfer();
@@ -200,13 +211,9 @@ try {
 	for (const { name, ok, detail } of await panel.evaluate((origin) => globalThis.__oshawottTest.panel(origin), site.url)) step(name, ok, detail);
 	step("local model API receives an actual high-thinking chat request", models.requests.some((request) => request.model === "local-reasoning" && request.reasoning_effort === "high"), `${models.requests.length} request(s)`);
 	await panel.click("#new-chat");
-	await until("the new chat ready", () => panel.$eval("#files-toggle", (button) => button.hidden || undefined));
+	await until("the new chat ready", async () => !(await panel.$(".msg.user")) || undefined);
 	await ask("And again?");
 	await until("the second answer", () => panel.$$eval(".msg.assistant .md :is(h2, h3)", (h) => h.length === 1 || undefined), 20_000);
-	await panel.click("#files-toggle");
-	const empty = await until("the new chat has no files", () => panel.$("#files .files-empty"));
-	step("new chats have independent file trees", Boolean(empty));
-	await panel.click("#files-back");
 	await panel.click("#chats-toggle");
 	const chats = await until("the chat list", () => panel.$$eval(".chat-item", (items) => (items.length ? items.length : undefined)));
 	step("after the offscreen document closed, the panel works on the next Engine", chats === 3, `${chats} chats kept`);
@@ -216,32 +223,31 @@ try {
 
 	const fresh = async (text) => {
 		await panel.click("#new-chat");
-		await until("a fresh chat", () => panel.$eval("#files-toggle", (button) => button.hidden || undefined));
+		await until("a fresh chat", async () => !(await panel.$(".msg.user")) || undefined);
 		await ask(text);
-		await until("the fresh chat opened", () => panel.$("#files-toggle:not([hidden]):not([disabled])"));
+		await until("the fresh chat opened", () => panel.$(".msg.user"));
 	};
 	await fresh(`Download ${site.url}large.json`);
-	await panel.click("#files-toggle");
-	await until("large text processed in Code Mode", () => panel.evaluate(() =>
-		document.body.dataset.busy === "false" && document.querySelector('.tool[data-tool="codemode"][data-status="done"]') && document.querySelector('.file-row[data-path="large.json.stats.json"]') || undefined,
-	), 30_000);
-	await panel.click('.file-row[data-path="large.json"] .file-download');
-	const large = await until("the large file downloaded", () => readFile(join(downloads, "large.json"), "utf8"));
-	await panel.click('.file-row[data-path="large.json.stats.json"] .file-download');
-	const measured = JSON.parse(await until("the large file statistics", () => readFile(join(downloads, "large.json.stats.json"), "utf8")));
+	await panel.click("#workspace-tab");
+	await until("large text processed in Code Mode", () => panel.evaluate((stats) =>
+		document.body.dataset.busy === "false" && document.querySelector('.tool[data-tool="codemode"][data-status="done"]') && document.querySelector(stats) || undefined,
+	entry("large.json.stats.json")), 30_000);
+	const large = await saveFile("large.json");
+	const measured = JSON.parse(await saveFile("large.json.stats.json"));
 	step("Code Mode reads a >1M-character single line in chunks, without the preview limit", large === TEST_LARGE_DOWNLOAD && measured.characters === TEST_LARGE_DOWNLOAD.length && measured.firstLine.length <= 160, `${measured.characters} characters`);
-	await panel.click("#files-back");
-	await until("large file sheet closed", async () => !(await panel.$("#files")) || undefined);
 	const layouts = [];
 	for (const width of [280, 420]) {
 		await panel.setViewport({ width, height: 820 });
-		layouts.push(await panel.evaluate(() => ({
-			viewport: innerWidth, document: document.documentElement.scrollWidth,
-			files: document.querySelector("#files-toggle").getBoundingClientRect().right,
-		})));
+		for (const view of ["workspace", "chat"]) {
+			await panel.click(`#${view}-tab`);
+			layouts.push(await panel.evaluate((control) => ({
+				viewport: innerWidth, document: document.documentElement.scrollWidth, control: document.querySelector(control).getBoundingClientRect().right,
+			}), view === "chat" ? "#new-chat" : "#upload"));
+		}
 	}
-	step("long URLs and JSON do not push controls outside a narrow panel", layouts.every((size) => size.document <= size.viewport + 1 && size.files <= size.viewport + 1), JSON.stringify(layouts));
+	step("long URLs and JSON do not push controls outside a narrow panel", layouts.every((size) => size.document <= size.viewport + 1 && size.control <= size.viewport + 1), JSON.stringify(layouts));
 
+	const saved = await names();
 	for (const [method, path] of [["GET", "redirect-302"], ["POST", "redirect-307"]]) {
 		await fresh(`${method === "POST" ? "POST" : "Download"} ${site.url}${path}`);
 		const error = await until(`${method} redirect refused`, () => panel.evaluate(() => {
@@ -250,11 +256,9 @@ try {
 			card.open = true;
 			return card.querySelector(".tool-body")?.textContent || undefined;
 		}), 20_000);
-		await panel.click("#files-toggle");
-		const empty = await until("no file from the redirect", () => panel.$("#files .files-empty"));
-		step(`${method} ${path} refused without saving`, error.includes("request the final URL directly") && Boolean(empty));
-		await panel.click("#files-back");
-		await until("redirect file sheet closed", async () => !(await panel.$("#files")) || undefined);
+		await panel.click("#workspace-tab");
+		step(`${method} ${path} refused without saving`, error.includes("request the final URL directly") && (await names()).join() === saved.join());
+		await panel.click("#chat-tab");
 	}
 	const redirects = site.redirectHits();
 	step("redirect destinations receive no request", redirects.get302 === 1 && redirects.post307 === 1 && redirects.target === 0, JSON.stringify(redirects));

@@ -1,5 +1,4 @@
 import { nextTick, shallowRef, watch, type ComputedRef } from "vue";
-import { blobPart } from "../lib/bytes.ts";
 import { ChordError } from "../lib/chord.ts";
 import { problems } from "../lib/problems.ts";
 import { t } from "./i18n/index.ts";
@@ -53,6 +52,12 @@ const ICONS = {
 	scroll: ["M12 3.5v17", "m8 7.5 4-4 4 4", "m8 16.5 4 4 4-4"],
 	move: ["M12 3v18", "M3 12h18", "m9 6 3-3 3 3", "m9 18 3 3 3-3", "m6 9-3 3 3 3", "m18 9 3 3-3 3"],
 	tabs: ["M3 8.5 12 4l9 4.5-9 4.5Z", "m3 13 9 4.5 9-4.5", "m3 17 9 4.5 9-4.5"],
+	upload: ["M12 15V3", "m7 8 5-5 5 5", "M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"],
+	folderPlus: ["M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z", "M12 10.5v6", "M9 13.5h6"],
+	sort: ["M4 7h16", "M4 12h10", "M4 17h5"],
+	transfer: ["M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z", "M8 13.5h7", "m12.5 10.5 3 3-3 3"],
+	mention: [{ circle: [12, 12, 4] }, "M16 8v5a3 3 0 0 0 5 2.2V12a9 9 0 1 0-3.6 7.2"],
+	terminal: [{ rect: [3, 4, 18, 16, 2.5] }, "m7 9 3 3-3 3", "M13 15h4"],
 	external: ["M14 4h6v6", "M20 4l-8.5 8.5", "M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"],
 	code: ["m8 8-4 4 4 4", "m16 8 4 4-4 4", "m13.5 5-3 14"],
 	wrap: ["M4 7h16", "M4 12h12a4 4 0 0 1 0 8h-5", "m13 17-3 3 3 3"],
@@ -107,20 +112,23 @@ export function icon(name: IconName, size = 16): SVGSVGElement {
 
 let toasts: HTMLElement | undefined;
 
-export function toast(text: string, tone: "info" | "error" = "info") {
+type ToastAction = { readonly label: string; run(): void };
+
+export function toast(text: string, tone: "info" | "error" = "info", action?: ToastAction) {
 	if (!toasts?.isConnected) {
 		toasts = h("div", { class: "toasts" });
 		document.body.appendChild(toasts);
 	}
-	for (const shown of [...toasts.children]) if (shown.textContent === text) shown.remove();
-	const node = h("div", { class: "toast", "data-tone": tone, role: tone === "error" ? "alert" : "status" }, text);
+	const undo = action && h("button", { class: "toast-action", type: "button", onclick: () => action.run() }, action.label);
+	const node = h("div", { class: "toast", "data-tone": tone, role: tone === "error" ? "alert" : "status" }, text, undo);
+	for (const shown of [...toasts.children]) if (shown.textContent === node.textContent) shown.remove();
 	toasts.appendChild(node);
 	const leave = () => {
 		clearTimeout(timer);
 		node.classList.add("leaving");
 		setTimeout(() => node.remove(), 300);
 	};
-	const timer = setTimeout(leave, Math.min(10_000, (tone === "error" ? 4000 : 2000) + text.length * 60));
+	const timer = setTimeout(leave, action ? 8000 : Math.min(10_000, (tone === "error" ? 4000 : 2000) + text.length * 60));
 	node.addEventListener("click", leave);
 }
 
@@ -177,8 +185,8 @@ export function useAction() {
 	return { pending, run };
 }
 
-export function download(bytes: Uint8Array, name: string, type = "application/octet-stream") {
-	const url = URL.createObjectURL(new Blob([blobPart(bytes)], { type }));
+export function download(content: Blob, name: string) {
+	const url = URL.createObjectURL(content.slice(0, content.size, "application/octet-stream"));
 	const link = h("a", { href: url, download: name, hidden: true });
 	document.body.append(link);
 	link.click();

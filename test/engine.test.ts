@@ -234,16 +234,9 @@ test("forkChat makes an edit a new version of the chat and leaves the original u
 		return attachments.length ? attachments : undefined;
 	}, "the resent input's attachments");
 	assert.deepEqual(resent.map((item) => item.path), [attachPath]);
-	const relative = attachPath.replace("/workspace/", "");
-	const file = await until(async () => (await filesBranch.files(context)).find((item) => item.path === relative), "the copied attachment file");
-	assert.ok(file);
-	assert.deepEqual(new Uint8Array(await filesBranch.readFile({ path: file.path }, context)), bytes);
-
-	assert.equal(await filesBranch.uploadFile({ name: "branch.bin", data: bytes }, context), "uploaded");
-	assert.deepEqual(await fileChat.files(context), [file]);
-	assert.equal(await filesBranch.removeFiles({ files: await filesBranch.files(context) }, context), true);
-	assert.deepEqual(await filesBranch.files(context), []);
-	assert.deepEqual(new Uint8Array(await fileChat.readFile({ path: relative }, context)), bytes);
+	assert.deepEqual(await filesBranch.openFile({ path: attachPath }, context), await fileChat.openFile({ path: attachPath }, context), "versions share the chat's attachments");
+	assert.equal(await filesBranch.keepAttachment({ path: attachPath, name: "note.txt" }, context), "/workspace/note.txt");
+	assert.equal((await panel.workspace.open({ path: "/workspace/note.txt" }, context))?.size, bytes.length);
 
 	const deletion = panel.chats.deleteChat({ id }, context);
 	const racingFork = panel.chats.forkChat({ version: branchId, entry: resentInput, requestId: "concurrent" }, context);

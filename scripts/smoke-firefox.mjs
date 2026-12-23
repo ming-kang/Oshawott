@@ -58,7 +58,7 @@ try {
 	]);
 	for (const { name, ok, detail } of results.steps) step(name, ok, detail);
 	step("local model API receives an actual high-thinking chat request", models.requests.some((request) => request.model === "local-reasoning" && request.reasoning_effort === "high"), `${models.requests.length} request(s)`);
-	for (const [key, name] of [["screenshot", "panel"], ["filesScreenshot", "files"]]) {
+	for (const [key, name] of [["screenshot", "panel"], ["workspaceScreenshot", "workspace"]]) {
 		if (!results[key]) continue;
 		const path = join(artifacts, `${name}.png`);
 		await writeFile(path, Buffer.from(results[key].split(",")[1], "base64"));

@@ -9,7 +9,7 @@ import { reconcileChildren, updateText } from "./dom-update.ts";
 import { t } from "./i18n/index.ts";
 import { CodeBlockView } from "./markdown-code.ts";
 import { MathView } from "./markdown-math.ts";
-import { parseMarkdown, safeImageUrl, safeUrl, workspacePath } from "./markdown.ts";
+import { parseMarkdown, safeImageUrl, safeUrl, filePath } from "./markdown.ts";
 import { h, icon } from "./ui.ts";
 
 // The upstream union includes arbitrary extension nodes with `type: string`.
@@ -33,8 +33,8 @@ function keyOf(node: ParsedNode, index: number): string {
 		case "heading": return `${index}:heading:${n.level}`;
 		case "list": return `${index}:list:${n.ordered}`;
 		case "table_cell": return `${index}:cell:${n.header}`;
-		case "link": return `${index}:link:${n.markup === "html" ? "html" : n.loading ? "pending" : workspacePath(n.href) ? "file" : safeUrl(n.href) ? "resolved" : "pending"}`;
-		case "image": return `${index}:image:${!n.loading && workspacePath(n.src) ? "file" : "remote"}`;
+		case "link": return `${index}:link:${n.markup === "html" ? "html" : n.loading ? "pending" : filePath(n.href) ? "file" : safeUrl(n.href) ? "resolved" : "pending"}`;
+		case "image": return `${index}:image:${!n.loading && filePath(n.src) ? "file" : "remote"}`;
 		default: return `${index}:${node.type}`;
 	}
 }
@@ -124,9 +124,9 @@ function fileLink(): { element: HTMLElement; label: HTMLElement; point(path: str
 		element, label,
 		point: (path) => {
 			attr(element, "data-file", path);
-			attr(open, "title", `${t("files.preview")}: ${path}`);
-			attr(save, "title", `${t("files.download")}: ${path}`);
-			attr(save, "aria-label", `${t("files.download")}: ${path}`);
+			attr(open, "title", `${t("workspace.preview")}: ${path}`);
+			attr(save, "title", `${t("workspace.download")}: ${path}`);
+			attr(save, "aria-label", `${t("workspace.download")}: ${path}`);
 		},
 	};
 }
@@ -160,10 +160,10 @@ function render(data: ParsedNode, context: Context): View {
 		}
 		case "link": {
 			if (node.markup === "html") return literal((n) => n.raw);
-			if (!context.inLink && !node.loading && workspacePath(node.href)) {
+			if (!context.inLink && !node.loading && filePath(node.href)) {
 				const file = fileLink();
 				const children = new NodeList(file.label, { ...context, inLink: true });
-				return bind<LinkNode>(file.element, (n) => { children.update(n.children); file.point(workspacePath(n.href)!); }, () => children.dispose());
+				return bind<LinkNode>(file.element, (n) => { children.update(n.children); file.point(filePath(n.href)!); }, () => children.dispose());
 			}
 			if (context.inLink || node.loading || !safeUrl(node.href)) return container<LinkNode>(h("span", { class: "md-link-pending" }), context, (n) => n.children);
 			return container<LinkNode>(h("a", { target: "_blank", rel: "noopener noreferrer" }), { ...context, inLink: true }, (n) => n.children, (element, n) => {
@@ -172,10 +172,10 @@ function render(data: ParsedNode, context: Context): View {
 			});
 		}
 		case "image": {
-			if (!context.inLink && !node.loading && workspacePath(node.src)) {
+			if (!context.inLink && !node.loading && filePath(node.src)) {
 				const file = fileLink();
 				return bind<ImageNode>(file.element, (n) => {
-					const path = workspacePath(n.src)!;
+					const path = filePath(n.src)!;
 					file.label.textContent = n.alt || path;
 					file.point(path);
 				});

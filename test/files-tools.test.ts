@@ -3,18 +3,18 @@ import { createServer } from "node:http";
 import { test } from "node:test";
 import type { ToolExecutionApi, ToolExecutionResult, ToolPark } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
-import { ChatFiles } from "../src/engine/files.ts";
-import { filesExtension, MAX_READ_CHARS, redirectGuesses } from "../src/engine/files-tools.ts";
+import { filesExtension, MAX_READ_BYTES, redirectGuesses } from "../src/engine/files-tools.ts";
+import type { ChatFiles } from "../src/engine/workspace/chat-files.ts";
 import { type Context } from "../src/lib/chord.ts";
 import { readToolDetails } from "../src/contracts/tool-details.ts";
-import { MAX_FILE_BYTES } from "../src/lib/file-limits.ts";
-import { openFiles } from "./support/files.ts";
+import { MAX_FETCH_PREVIEW_BYTES } from "../src/lib/file-limits.ts";
+import { chatView, openWorkspace } from "./support/files.ts";
 import { context } from "./support/world.ts";
 
 type FetchCall = (args: Record<string, unknown>, ctx?: Context) => Promise<ToolExecutionResult | ToolPark>;
 
-async function withFetch(network: typeof fetch, use: (call: FetchCall, files: ChatFiles) => Promise<void>) {
-	const files = new ChatFiles(await openFiles(), 1);
+async function withFetch(network: typeof fetch, use: (call: FetchCall, files: ChatFiles) => Promise<void>, limit?: number) {
+	const files = chatView(await openWorkspace({ limit }));
 	const tool = filesExtension({ fetch: network }).tools!.find((tool) => tool.name === "fetch")!;
 	const call: FetchCall = (args, ctx = context) => tool.execute(args, { env: files } as unknown as ToolExecutionApi, ctx);
 	await use(call, files);
@@ -78,17 +78,25 @@ test("fetch records HTTP UI details for non-2xx responses without changing the m
 	});
 });
 
-test("fetch cancels an oversized body and does not replace the destination file", async () => {
-	let cancelled = false;
-	await withFetch(async () => new Response(new ReadableStream<Uint8Array>({
-		start(controller) { controller.enqueue(new Uint8Array(MAX_FILE_BYTES + 1)); },
-		cancel() { cancelled = true; },
-	})), async (call, files) => {
-		getOrThrow(await files.writeFile("kept.txt", "old", context));
-		await assert.rejects(call({ url: "https://data.example/large", saveTo: "kept.txt" }), /larger than 20 MiB/);
-		assert.equal(cancelled, true);
-		assert.equal(getOrThrow(await files.readTextFile("kept.txt", context)), "old");
-	});
+test("fetch saves a body of any size as it arrives, and cancels one that does not fit anywhere", async () => {
+	let cancelled = 0;
+	const bodyOf = (chunks: number) => new Response(new ReadableStream<Uint8Array>({
+		pull(controller) {
+			if (chunks-- > 0) controller.enqueue(new Uint8Array(1024 * 1024));
+			else controller.close();
+		},
+		cancel() { cancelled++; },
+	}));
+	const megabytes = MAX_FETCH_PREVIEW_BYTES / 1024 / 1024;
+	await withFetch(async (url) => bodyOf(Number(new URL(String(url)).pathname.slice(1))), async (call, files) => {
+		const saved = valueOf(await call({ url: `https://data.example/${megabytes + 1}`, saveTo: "kept.bin" }));
+		assert.equal(saved.bytes, MAX_FETCH_PREVIEW_BYTES + 1024 * 1024);
+		await assert.rejects(call({ url: `https://data.example/${megabytes + 10}` }), /larger than 20 MiB/);
+		assert.equal(cancelled, 1);
+		await assert.rejects(call({ url: `https://data.example/${megabytes + 10}`, saveTo: "kept.bin" }), /workspace is full/);
+		assert.equal(cancelled, 2);
+		assert.equal(getOrThrow(await files.fileInfo("kept.bin", context)).size, saved.bytes);
+	}, 2 * MAX_FETCH_PREVIEW_BYTES);
 });
 
 test("fetch rejects redirects instead of sending an unchecked request to a different host", async () => {
@@ -114,40 +122,32 @@ test("fetch rejects redirects instead of sending an unchecked request to a diffe
 	}
 });
 
-test("read_text keeps full large single lines available to programs in bounded chunks", async () => {
-	const files = new ChatFiles(await openFiles(), 1);
+test("read_text chunks reassemble a file of any encoding without splitting its characters", async () => {
+	const files = chatView(await openWorkspace());
 	const tool = filesExtension({ fetch }).tools!.find((tool) => tool.name === "read_text")!;
 	const api = { env: files } as unknown as ToolExecutionApi;
-	const source = "x".repeat(MAX_READ_CHARS + 3) + "💧end";
-	getOrThrow(await files.writeFile("large.txt", `\ufeff${source}`, context));
-	const first = await tool.execute({ path: "large.txt" }, api, context);
-	const chunk = first.structuredOutput as { text: string; nextOffset: number; totalChars: number; eof: boolean };
-	assert.equal(chunk.text.length, MAX_READ_CHARS);
-	assert.equal(chunk.eof, false);
-	assert.equal(chunk.totalChars, source.length);
-	const next = (await tool.execute({ path: "large.txt", offset: chunk.nextOffset }, api, context)).structuredOutput as typeof chunk;
-	assert.equal(chunk.text + next.text, source);
-	assert.equal(next.eof, true);
-	assert.deepEqual(tool.callers, ["tools"]);
-	assert.ok((first.output?.map((block) => block.type === "text" ? block.text : "").join("") ?? "").length < 1000, "the preview does not dump the full chunk");
-});
-
-test("read_text character chunks reassemble Unicode, strip BOM and support explicit encodings", async () => {
-	const files = new ChatFiles(await openFiles(), 1);
-	const tool = filesExtension({ fetch }).tools!.find((tool) => tool.name === "read_text")!;
-	const api = { env: files } as unknown as ToolExecutionApi;
-	getOrThrow(await files.writeFile("unicode.txt", "\ufeffab💧汉字z", context));
+	const read = async (args: { path: string; limit?: number; encoding?: string }) => {
+		const chunks: string[] = [];
+		for (let offset = 0; ; ) {
+			const result = await tool.execute({ ...args, offset }, api, context);
+			const { text, nextOffset, eof } = result.structuredOutput as { text: string; nextOffset: number; eof: boolean };
+			assert.ok(JSON.stringify(result.output).length < 1000, "the preview does not dump the chunk");
+			chunks.push(text);
+			if (eof) return chunks;
+			offset = nextOffset;
+		}
+	};
+	const line = `${"x".repeat(MAX_READ_BYTES - 1)}💧end`;
+	getOrThrow(await files.writeFile("large.txt", `\ufeff${line}`, context));
+	const chunks = await read({ path: "large.txt" });
+	assert.equal(chunks.length, 2);
+	assert.equal(chunks.join(""), line);
+	getOrThrow(await files.writeFile("mixed.txt", "ab💧汉字\ufeffz", context));
+	assert.equal((await read({ path: "mixed.txt", limit: 5 })).join(""), "ab💧汉字\ufeffz");
 	getOrThrow(await files.writeFile("latin.txt", new Uint8Array([233]), context));
-	const parts: string[] = [];
-	for (let offset = 0; ; ) {
-		const result = (await tool.execute({ path: "unicode.txt", offset, limit: 3 }, api, context)).structuredOutput as { text: string; nextOffset: number; eof: boolean };
-		parts.push(result.text);
-		if (result.eof) break;
-		offset = result.nextOffset;
-	}
-	assert.equal(parts.join(""), "ab💧汉字z");
-	assert.equal(((await tool.execute({ path: "latin.txt", encoding: "windows-1252" }, api, context)).structuredOutput as { text: string }).text, "é");
-	await assert.rejects(tool.execute({ path: "latin.txt" }, api, context));
+	assert.deepEqual(await read({ path: "latin.txt", encoding: "windows-1252" }), ["é"]);
+	await assert.rejects(read({ path: "latin.txt" }), /not valid utf-8/);
+	assert.deepEqual(tool.callers, ["tools"]);
 });
 
 test("fetch follows a redirect only to the https or www form of the same address", async () => {

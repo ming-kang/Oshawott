@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseCodemodeResult } from "../src/panel/tool-views/codemode.ts";
 import { toolLook, toolViewFor } from "../src/panel/tool-views/index.ts";
-import { chatFilePath } from "../src/panel/tool-views/view.ts";
+import { savedFilePath } from "../src/panel/tool-views/view.ts";
 
 test("an unknown tool falls back to its raw name and the generic icon", () => {
 	const look = toolLook("some_future_tool", { anything: 1 });
@@ -27,9 +27,10 @@ test("the wait result stays readable after the target tab changes sites", () => 
 	assert.notEqual(toolViewFor("page_wait")?.resultMeta?.(result, "#ready"), undefined);
 });
 
-test("relative and absolute tool paths name the same chat file, and none leaves the workspace", () => {
-	for (const path of ["out/100% 报告.md", "./out/100% 报告.md", "/workspace/out/100% 报告.md"]) assert.equal(chatFilePath(path), "out/100% 报告.md");
-	for (const path of ["../a.md", "/etc/passwd", "/workspace/", undefined]) assert.equal(chatFilePath(path), undefined);
+test("relative and absolute tool paths name the same file", () => {
+	for (const path of ["out/100% 报告.md", "./out/100% 报告.md", "/workspace/out/100% 报告.md"]) assert.equal(savedFilePath(path), "/workspace/out/100% 报告.md");
+	assert.equal(savedFilePath("/tmp/page.html"), "/tmp/page.html");
+	assert.equal(savedFilePath(undefined), undefined);
 });
 
 test("the codemode result header parses into status and output", () => {

@@ -21,7 +21,7 @@ async function fixture(fetcher?: typeof fetch, modelsStore = new InMemoryModelsS
 	const { chats, settings, providers } = panel;
 	await until(() => providers.providers.value.length > 0, "the provider list");
 	return {
-		credentials, modelsStore, models, faux, engine, storage, chats, settings, providers, host: panel.host,
+		credentials, modelsStore, models, faux, engine, storage, chats, settings, providers, workspace: panel.workspace, host: panel.host,
 		chat: (id: number) => panel.chat(id),
 		close: async () => {
 			await panel.close();
