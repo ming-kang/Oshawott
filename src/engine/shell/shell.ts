@@ -1,8 +1,8 @@
 import {
 	err, ExecutionError, FileError, type FileErrorCode, getOrThrow, ok, type Result, type ShellExecOptions, type ShellExecResult, StreamDecoder,
 } from "@earendil-works/pi-durable/env";
-import type { Context } from "../../lib/chord.ts";
-import { blobPart } from "../../lib/bytes.ts";
+import { type Context, withoutAbortSignal } from "../../lib/chord.ts";
+import { blobPart, formatBytes } from "../../lib/bytes.ts";
 import type { ChatFiles, Shell } from "../workspace/chat-files.ts";
 import type { ShellFiles } from "./file-system.ts";
 import type { BashHooks, BashRequest, BashResult, OutputStream } from "./run.ts";
@@ -10,6 +10,7 @@ import type { BashHooks, BashRequest, BashResult, OutputStream } from "./run.ts"
 export const DEFAULT_TIMEOUT_SECONDS = 120;
 export const MAX_TIMEOUT_SECONDS = 600;
 const GRACE_MS = 5_000;
+const ABORT_GRACE_MS = 1_000;
 
 export type BashRunner = (request: BashRequest, files: ShellFiles, hooks: BashHooks) => Promise<BashResult>;
 
@@ -19,19 +20,30 @@ export type FileReply =
 	| { readonly error: { readonly code: FileErrorCode; readonly message: string; readonly path?: string } };
 export type ToWorker =
 	| { readonly type: "run"; readonly request: BashRequest; readonly wasm: WebAssembly.Module }
-	| { readonly type: "reply"; readonly id: number; readonly reply: FileReply };
+	| { readonly type: "reply"; readonly id: number; readonly reply: FileReply }
+	| { readonly type: "abort" };
 export type FromWorker =
 	| { readonly type: "call"; readonly id: number; readonly call: FileCall }
 	| { readonly type: "output"; readonly stream: OutputStream; readonly bytes: Uint8Array }
 	| { readonly type: "done"; readonly result: BashResult };
 
 function shellFiles(files: ChatFiles, context: Context): ShellFiles {
+	// Output of commands that had finished is still written after an abort.
+	const unaborted = withoutAbortSignal(context);
 	return {
 		stat: async (path) => getOrThrow(await files.fileInfo(path, context)) as Awaited<ReturnType<ShellFiles["stat"]>>,
 		list: async (path) => getOrThrow(await files.listDir(path, context)) as Awaited<ReturnType<ShellFiles["list"]>>,
-		open: async (path) => getOrThrow(await files.openContent(path, context)).blob,
+		open: async (path, maxBytes = Infinity) => {
+			const { size } = getOrThrow(await files.fileInfo(path, context));
+			if (size > maxBytes) {
+				throw new FileError("invalid", `the file is ${formatBytes(size)}, more than the ${formatBytes(maxBytes)} this can load at once. ` +
+					"Pipe it with `cat FILE | …`: grep and most others then take up to 100 MB, awk much more; " +
+					"`head`, `tail` and `wc` take a FILE of any size. Or use tools.read_text in a codemode script");
+			}
+			return getOrThrow(await files.openContent(path, context)).blob;
+		},
 		write: async (path, bytes) => getOrThrow(await files.writeFile(path, bytes, context)),
-		append: async (path, bytes) => getOrThrow(await files.appendFile(path, bytes, context)),
+		append: async (path, bytes) => getOrThrow(await files.appendFile(path, bytes, unaborted)),
 		mkdir: async (path, recursive) => getOrThrow(await files.createDir(path, { recursive }, context)),
 		remove: async (path, recursive) => getOrThrow(await files.remove(path, { recursive }, context)),
 		rename: async (from, to) => getOrThrow(await files.renameFile(from, to, context)),
@@ -76,8 +88,12 @@ export function workerRunner(url: URL): BashRunner {
 				stop();
 				resolve(result);
 			};
-			const abort = () => finish({ failure: "aborted", message: "Command aborted" });
-			const timer = setTimeout(() => finish({ failure: "timeout", message: "Command timed out" }), request.timeoutMs + GRACE_MS);
+			let timer = setTimeout(() => finish({ failure: "timeout", message: "Command timed out" }), request.timeoutMs + GRACE_MS);
+			const abort = () => {
+				clearTimeout(timer);
+				timer = setTimeout(() => finish({ failure: "aborted", message: "Command aborted" }), ABORT_GRACE_MS);
+				post({ type: "abort" });
+			};
 			signal?.addEventListener("abort", abort, { once: true });
 			worker.onerror = (event) => {
 				stop();

@@ -223,6 +223,7 @@
 	tab-size: 2;
 }
 
+.tool[data-tool="bash"] .tool-code,
 .tool-raw-pre,
 .tool-view .tv-preview {
 	white-space: pre-wrap;

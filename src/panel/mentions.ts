@@ -14,7 +14,7 @@ export function openMention(text: string): { start: number; query: string } | un
 	return match ? { start: match.index, query: match[1]!.replace(/^"/, "") } : undefined;
 }
 
-type MentionPart = { readonly text: string; readonly path?: string };
+type MentionPart = { readonly text: string; readonly path?: string; readonly folder?: boolean };
 
 export function splitMentions(text: string): MentionPart[] {
 	const parts: MentionPart[] = [];
@@ -22,10 +22,10 @@ export function splitMentions(text: string): MentionPart[] {
 	for (const match of text.matchAll(MENTION)) {
 		const bare = match[2]?.replace(/\.+$/, "");
 		const name = match[1] ?? bare!;
-		if (bare !== undefined && !/[./]/.test(bare)) continue;
+		if (bare !== undefined && !/(?:\/|\.[A-Za-z0-9]{1,10})$/.test(bare)) continue;
 		const mention = match[1] === undefined ? `@${bare}` : match[0];
 		if (match.index > at) parts.push({ text: text.slice(at, match.index) });
-		parts.push({ text: mention, path: `${WORKSPACE}/${name.replace(/\/+$/, "")}` });
+		parts.push({ text: mention, path: `${WORKSPACE}/${name.replace(/\/+$/, "")}`, folder: name.endsWith("/") });
 		at = match.index + mention.length;
 	}
 	if (at < text.length) parts.push({ text: text.slice(at) });

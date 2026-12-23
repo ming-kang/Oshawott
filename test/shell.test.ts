@@ -80,7 +80,7 @@ test("the shell's cat, head, tail, wc and touch answer as the GNU ones", async (
 });
 
 test("a file too large to load is streamed, and a command that would load it says how", async () => {
-	const { files, bash, execute } = await openShell();
+	const { workspace, files, bash, execute } = await openShell();
 	const lines = new TextEncoder().encode("some line of text 2\n".repeat(400_000));
 	getOrThrow(await files.save("big", new Blob([...Array(9).fill(lines), "end\n"]), context));
 	assert.deepEqual(await bash("cat big | awk '{n+=$5} END{print n}'; tail -n 1 big; wc -l big; cat big | head -n 1"), {
@@ -89,6 +89,9 @@ test("a file too large to load is streamed, and a command that would load it say
 	const refused = await bash("sort big");
 	assert.match(refused.stderr, /big.*68\.7 MiB.*cat FILE/);
 	assert.notEqual(refused.exitCode, 0);
+	const other = new ChatFiles({ workspace, chat: 2 });
+	assert.equal((await other.readTextFile("big", context)).ok, false);
+	assert.equal((await other.writeFile("big", "not seen", context)).ok, false);
 	const { result } = await execute("cat big big | wc -l");
 	assert.match(result.ok ? "" : result.error.message, /100 MB/);
 });
@@ -109,6 +112,14 @@ test("a write that is refused reaches the command", async () => {
 		assert.match(full.stderr, /workspace is full/, command);
 		assert.notEqual(full.exitCode, 0, command);
 	}
+
+	const original = "some line of text\n".repeat(4_000);
+	for (const command of ["cat x > y && mv y x", "cat x > y; ls; mv y x", "cat x | grep text > y && cp y x", "tail -n +2 x > /tmp/y && cat /tmp/y > x"]) {
+		const nearlyFull = await openShell(100_000);
+		getOrThrow(await nearlyFull.files.writeFile("x", original, context));
+		assert.notEqual((await nearlyFull.bash(command)).exitCode, 0, command);
+		assert.equal(await nearlyFull.text("x"), original, command);
+	}
 });
 
 test("a command that takes too long or is aborted ends, and long output is kept whole", async () => {
@@ -121,8 +132,9 @@ test("a command that takes too long or is aborted ends, and long output is kept 
 
 	const controller = new AbortController();
 	setTimeout(() => controller.abort(), 50);
-	const aborted = await execute("sleep 20", undefined, { ...context, abortSignal: controller.signal } as Context);
+	const aborted = await execute("echo kept | cat > g; sleep 20", undefined, { ...context, abortSignal: controller.signal } as Context);
 	assert.ok(!aborted.result.ok && aborted.result.error.code === "aborted");
+	assert.equal(await text("g"), "kept\n");
 
 	const long = getOrThrow((await execute("seq 1 5000", { spill })).result);
 	assert.match(long.spillPath!, /^\/tmp\/bash-.*\.log$/);

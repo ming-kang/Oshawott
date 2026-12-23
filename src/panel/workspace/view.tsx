@@ -116,7 +116,12 @@ const EntryRow = defineComponent({
 				<div class="entry" role="listitem" data-path={path} data-kind={kind} data-selected={props.selected || undefined}
 					onContextmenu={(event) => { event.preventDefault(); openMenu(); }}>
 					<label class="entry-mark">
-						<input type="checkbox" checked={props.selected} aria-label={t("workspace.select", name.value)} onClick={(event) => props.onSelect(event)} />
+						<input type="checkbox" checked={props.selected} aria-label={t("workspace.select", name.value)} onClick={(event) => {
+							const box = event.currentTarget as HTMLInputElement;
+							props.onSelect(event);
+							// Vue leaves a box alone whose row stays selected, but the click has unchecked it.
+							void nextTick(() => { box.checked = props.selected; });
+						}} />
 						<Icon name={kind === "directory" ? "folder" : "file"} size={18} />
 					</label>
 					{props.renaming ? (
@@ -173,6 +178,10 @@ export const WorkspaceView = defineComponent({
 		const renaming = shallowRef<string>();
 		const shown = shallowRef(PAGE);
 		const entries = computed(() => workspace.entries.value ?? []);
+		const rows = computed(() => {
+			const wanted = entries.value.findIndex(({ path }) => path === (renaming.value ?? workspace.revealed.value));
+			return entries.value.slice(0, Math.max(shown.value, wanted + 1));
+		});
 		let anchor: string | undefined;
 
 		watch([() => controller.view.value === "workspace", () => workspace.usage.value?.revision, workspace.query], ([visible]) => {
@@ -190,11 +199,19 @@ export const WorkspaceView = defineComponent({
 			const index = previous.findIndex((entry) => entry.path === row.dataset.path);
 			await nextTick();
 			if (document.activeElement !== document.body) return;
-			const rows = list.value?.querySelectorAll<HTMLElement>(".entry-main");
-			(rows?.[Math.min(Math.max(index, 0), rows.length - 1)] ?? search.value)?.focus({ preventScroll: true });
+			const items = list.value?.querySelectorAll<HTMLElement>(".entry-main");
+			(items?.[Math.min(Math.max(index, 0), items.length - 1)] ?? search.value)?.focus({ preventScroll: true });
 		}, { flush: "pre" });
 
-		const upload = (picked: readonly LocalFile[]) => workspace.uploads.upload(picked, workspace.folder.value).catch(toastError);
+		const upload = async (picked: readonly LocalFile[] | Promise<readonly LocalFile[]>) => {
+			const folder = workspace.folder.value;
+			workspace.query.value = "";
+			try {
+				await workspace.uploads.upload(await picked, folder);
+			} catch (error) {
+				toastError(error);
+			}
+		};
 		const openUploads = (event: MouseEvent) => overlays.open({
 			id: "upload", kind: "popover", anchor: event.currentTarget as HTMLElement, align: "end", component: ActionMenu,
 			props: { controller, label: t("workspace.upload"), actions: [
@@ -226,11 +243,11 @@ export const WorkspaceView = defineComponent({
 		};
 		const keydown = (event: KeyboardEvent) => {
 			if (event.defaultPrevented || event.target instanceof HTMLInputElement && event.target.type !== "checkbox") return;
-			const rows = [...list.value!.querySelectorAll<HTMLElement>(".entry")];
-			const current = rows.indexOf((event.target as HTMLElement).closest<HTMLElement>(".entry")!);
-			const path = rows[current]?.dataset.path;
-			const next = event.key === "ArrowDown" ? current + 1 : event.key === "ArrowUp" ? current - 1 : event.key === "Home" ? 0 : event.key === "End" ? rows.length - 1 : -1;
-			if (rows[next]) rows[next].querySelector<HTMLElement>(".entry-main")?.focus();
+			const items = [...list.value!.querySelectorAll<HTMLElement>(".entry")];
+			const current = items.indexOf((event.target as HTMLElement).closest<HTMLElement>(".entry")!);
+			const path = items[current]?.dataset.path;
+			const next = event.key === "ArrowDown" ? current + 1 : event.key === "ArrowUp" ? current - 1 : event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : -1;
+			if (items[next]) items[next].querySelector<HTMLElement>(".entry-main")?.focus();
 			else if (event.key === "F2" && path) renaming.value = path;
 			else if (event.key === "Delete" && path) {
 				void workspace.remove(workspace.selected.value.has(path) ? [...workspace.selected.value] : [path]).catch(toastError);
@@ -256,7 +273,7 @@ export const WorkspaceView = defineComponent({
 							onClick={() => { workspace.query.value = ""; search.value?.focus(); }}><Icon name="x" size={14} /></button>}
 					</div>
 					<button class="icon-btn" id="workspace-sort" type="button" hidden={workspace.query.value.trim() !== ""} title={t("workspace.sort")} aria-label={t("workspace.sort")} aria-haspopup="menu" onClick={openSort}><Icon name="sort" size={17} /></button>
-					<button class="icon-btn" id="new-folder" type="button" title={t("workspace.newFolder")} aria-label={t("workspace.newFolder")} onClick={() => void createFolder()}><Icon name="folderPlus" size={18} /></button>
+					<button class="icon-btn" id="new-folder" type="button" hidden={workspace.query.value.trim() !== ""} title={t("workspace.newFolder")} aria-label={t("workspace.newFolder")} onClick={() => void createFolder()}><Icon name="folderPlus" size={18} /></button>
 					<button class="btn small" id="upload" type="button" aria-haspopup="menu" onClick={openUploads}><Icon name="upload" size={14} />{t("workspace.upload")}</button>
 				</>
 			);
@@ -296,7 +313,7 @@ export const WorkspaceView = defineComponent({
 						if (!event.dataTransfer?.types.includes("Files")) return;
 						event.preventDefault();
 						dragging.value = false;
-						void droppedFiles(event.dataTransfer).then(upload).catch(toastError);
+						void upload(droppedFiles(event.dataTransfer));
 					}}>
 					<div class="viewbar">{toolbar()}</div>
 					<input hidden type="file" multiple id="upload-files" ref={files} onChange={() => void upload(pickedFiles(files.value!))} />
@@ -306,7 +323,7 @@ export const WorkspaceView = defineComponent({
 					<div class="entry-list" id="entries" role="list" ref={list} data-selecting={workspace.selected.value.size > 0 || undefined} onKeydown={keydown}>
 						{workspace.error.value ? <div class="list-empty" role="alert">{workspace.error.value}</div>
 							: workspace.entries.value?.length === 0 && <div class="list-empty" role="status">{t(searching ? "workspace.noMatch" : "workspace.empty")}</div>}
-						{entries.value.slice(0, shown.value).map((entry) => (
+						{rows.value.map((entry) => (
 							<EntryRow controller={controller} entry={entry} key={entry.path} selected={workspace.selected.value.has(entry.path)} showFolder={searching}
 								renaming={renaming.value === entry.path} onSelect={(event) => select(entry.path, event)}
 								onRename={(active) => {
@@ -314,13 +331,13 @@ export const WorkspaceView = defineComponent({
 									if (!active) void nextTick(() => list.value?.querySelector<HTMLElement>(`[data-path="${CSS.escape(entry.path)}"] .entry-main`)?.focus());
 								}} />
 						))}
-						{entries.value.length > shown.value && <button class="btn small" type="button" onClick={() => { shown.value += PAGE; }}>{t("tool.more", entries.value.length - shown.value)}</button>}
+						{entries.value.length > rows.value.length && <button class="btn small" type="button" onClick={() => { shown.value = rows.value.length + PAGE; }}>{t("tool.more", entries.value.length - rows.value.length)}</button>}
 					</div>
 					{carried.length > 0 && <div class="carry" role="toolbar" aria-label={t("workspace.transfer")}>
 						<span>{carried.length === 1 ? nameOf(carried[0]!) : t("tool.items", carried.length)}</span>
 						<button class="btn small ghost" type="button" data-action="cancel" onClick={() => { workspace.carried.value = []; }}>{t("cancel")}</button>
-						<button class="btn small" type="button" data-action="copy" onClick={() => void workspace.put("copy").catch(toastError)}>{t("workspace.copyHere")}</button>
-						<button class="btn small primary" type="button" data-action="move" onClick={() => void workspace.put("move").catch(toastError)}>{t("workspace.moveHere")}</button>
+						<button class="btn small" type="button" data-action="copy" disabled={searching} onClick={() => void workspace.put("copy").catch(toastError)}>{t("workspace.copyHere")}</button>
+						<button class="btn small primary" type="button" data-action="move" disabled={searching} onClick={() => void workspace.put("move").catch(toastError)}>{t("workspace.moveHere")}</button>
 					</div>}
 					<UsageBar controller={controller} />
 				</div>

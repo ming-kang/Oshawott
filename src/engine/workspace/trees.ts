@@ -1,4 +1,5 @@
 import { isWithin, nameOf, numberedName, parentOf, prefixOf } from "../../lib/workspace-path.ts";
+import { problem } from "../../lib/problems.ts";
 import { type Entry, type EntryTx, type FileEntry, TRASH } from "./entries.ts";
 
 export async function tree(tx: EntryTx, path: string): Promise<(readonly [string, Entry])[]> {
@@ -42,20 +43,28 @@ export async function trashed(tx: EntryTx): Promise<Trashed[]> {
 		entry.kind === "directory" && entry.trashed ? [{ id: nameOf(path), ...entry.trashed }] : []).sort((a, b) => b.at - a.at);
 }
 
+/** `path`, or the same name next to the file that took the name of one of its folders. */
+export async function reachable(tx: EntryTx, root: string, path: string): Promise<string> {
+	for (let directory = parentOf(path); directory !== root; directory = parentOf(directory)) {
+		if ((await tx.get(directory))?.kind === "file") return prefixOf(parentOf(directory)) + nameOf(path);
+	}
+	return path;
+}
+
 /** Creates the missing directories above `path`, up to `root`. */
 export async function ensureParents(tx: EntryTx, root: string, path: string, now: number) {
 	const missing: string[] = [];
 	for (let directory = parentOf(path); directory !== root && isWithin(root, directory); directory = parentOf(directory)) {
 		const entry = await tx.get(directory);
-		if (entry?.kind === "file") throw new Error(`Not a directory: ${directory}`);
+		if (entry?.kind === "file") throw problem("problem.nameTaken", nameOf(directory));
 		if (entry) break;
 		missing.push(directory);
 	}
 	for (const directory of missing.reverse()) await tx.put(directory, { kind: "directory", mtimeMs: now });
 }
 
-export async function freePath(tx: EntryTx, path: string, kind: Entry["kind"]): Promise<string> {
+export async function freePath(tx: EntryTx, path: string, kind: Entry["kind"], reserved?: ReadonlySet<string>): Promise<string> {
 	let free = path;
-	for (let number = 2; await tx.get(free); number++) free = prefixOf(parentOf(path)) + numberedName(nameOf(path), kind, number);
+	for (let number = 2; reserved?.has(free) || await tx.get(free); number++) free = prefixOf(parentOf(path)) + numberedName(nameOf(path), kind, number);
 	return free;
 }

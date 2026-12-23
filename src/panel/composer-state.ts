@@ -70,6 +70,16 @@ export class ComposerState implements DraftSource {
 		this.replaceText(start, end, `${/\S$/.test(this.text.slice(0, start)) ? " " : ""}${text}`);
 	}
 
+	/** For what arrives while the user may be typing: keeps the focus, and the caret unless it is at the end. */
+	appendText(text: string) {
+		const prompt = this.prompt.value;
+		const caret = prompt && prompt.selectionStart < this.text.length ? [prompt.selectionStart, prompt.selectionEnd] as const : undefined;
+		this.editText(`${this.text}${/\S$/.test(this.text) ? " " : ""}${text} `);
+		if (!prompt) return;
+		prompt.value = this.text;
+		prompt.setSelectionRange(...caret ?? [this.text.length, this.text.length]);
+	}
+
 	/** Leaves the caret after `text` and a space. */
 	replaceText(start: number, end: number, text: string) {
 		const prompt = this.prompt.value;

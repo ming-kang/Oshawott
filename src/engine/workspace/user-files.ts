@@ -3,7 +3,7 @@ import type { StoredContent } from "../../lib/content-store.ts";
 import { problem } from "../../lib/problems.ts";
 import { isFileName, isWithin, nameOf, parentOf, prefixOf, resolvePath, WORKSPACE } from "../../lib/workspace-path.ts";
 import { type Entry, type EntryTx, type FileEntry, TRASH } from "./entries.ts";
-import { copyTree, ensureParents, filesOf, freePath, moveTree, removeTree, trashed, trashTree, tree } from "./trees.ts";
+import { copyTree, ensureParents, filesOf, freePath, moveTree, reachable, removeTree, trashed, trashTree, tree } from "./trees.ts";
 import type { Workspace } from "./workspace.ts";
 
 const entryOf = (path: string, entry: Entry): WorkspaceEntry =>
@@ -17,7 +17,13 @@ function workspacePath(path: string): string {
 }
 
 function itemPath(path: string): string {
-	if (workspacePath(path) === WORKSPACE || !path.slice(WORKSPACE.length + 1).split("/").every(isFileName)) throw problem("problem.fileName", nameOf(path));
+	if (workspacePath(path) === WORKSPACE) throw problem("problem.path", path);
+	return path;
+}
+
+/** Chats may have given existing items names that users cannot give. */
+function newPath(path: string): string {
+	if (!itemPath(path).slice(WORKSPACE.length + 1).split("/").every(isFileName)) throw problem("problem.fileName", nameOf(path));
 	return path;
 }
 
@@ -91,17 +97,16 @@ export class UserFiles {
 
 	taken(paths: readonly string[]): Promise<string[]> {
 		return this.#workspace.read(async (tx) => {
-			const found = await Promise.all(paths.map(async (path) => await tx.get(itemPath(path)) ? [path] : []));
+			const found = await Promise.all(paths.map(async (path) => await tx.get(newPath(path)) ? [path] : []));
 			return found.flat();
 		});
 	}
 
 	async add(path: string, parts: readonly StoredContent[], replace: boolean): Promise<string> {
-		itemPath(path);
+		newPath(path);
 		const { now } = this.#workspace;
 		const checked = await Promise.all(parts.map(async (part) => ({ id: part.id, size: (await this.#workspace.content.blob(part)).size })));
 		const size = checked.reduce((sum, part) => sum + part.size, 0);
-		await this.#workspace.makeRoom(size);
 		return this.#workspace.write(async (tx) => {
 			await ensureParents(tx, WORKSPACE, path, now());
 			const old = await tx.get(path);
@@ -113,7 +118,7 @@ export class UserFiles {
 	}
 
 	createFolder(path: string): Promise<string> {
-		itemPath(path);
+		newPath(path);
 		return this.#workspace.write(async (tx) => {
 			await this.#requireDirectory(tx, parentOf(path));
 			const target = await freePath(tx, path, "directory");
@@ -124,7 +129,7 @@ export class UserFiles {
 
 	rename(path: string, name: string): Promise<string> {
 		itemPath(path);
-		const target = itemPath(`${prefixOf(parentOf(path))}${name}`);
+		const target = newPath(`${prefixOf(parentOf(path))}${name}`);
 		if (target === path) return Promise.resolve(path);
 		return this.#workspace.write(async (tx) => {
 			await this.#require(tx, path);
@@ -150,11 +155,9 @@ export class UserFiles {
 		});
 	}
 
-	async copy(paths: readonly string[], to: string): Promise<string[]> {
+	copy(paths: readonly string[], to: string): Promise<string[]> {
 		workspacePath(to);
 		const sources = topmost(paths);
-		const files = await this.#workspace.read(async (tx) => Promise.all(sources.map((path) => filesOf(tx, path))));
-		await this.#workspace.makeRoom(files.flat().reduce((sum, file) => sum + file.size, 0));
 		return this.#workspace.write(async (tx) => {
 			await this.#requireDirectory(tx, to);
 			const copied: string[] = [];
@@ -170,9 +173,8 @@ export class UserFiles {
 	}
 
 	/** Copies a chat's own file, named by its stored path, to the top of the workspace. */
-	async keep(stored: string, name: string): Promise<string> {
-		const target = itemPath(`${WORKSPACE}/${name}`);
-		await this.#workspace.makeRoom((await this.#workspace.read((tx) => filesOf(tx, stored))).reduce((sum, file) => sum + file.size, 0));
+	keep(stored: string, name: string): Promise<string> {
+		const target = newPath(`${WORKSPACE}/${name}`);
 		return this.#workspace.write(async (tx) => {
 			if (!await tx.get(stored)) throw problem("problem.missingFile", name);
 			const free = await freePath(tx, target, "file");
@@ -209,8 +211,9 @@ export class UserFiles {
 				if (!ids.includes(id)) continue;
 				const [item] = await tx.children(`${TRASH}/${id}`);
 				if (item) {
-					await ensureParents(tx, WORKSPACE, from, this.#workspace.now());
-					const target = await freePath(tx, from, item[1].kind);
+					const place = await reachable(tx, WORKSPACE, from);
+					await ensureParents(tx, WORKSPACE, place, this.#workspace.now());
+					const target = await freePath(tx, place, item[1].kind);
 					await moveTree(tx, item[0], target);
 					restored.push(target);
 				}

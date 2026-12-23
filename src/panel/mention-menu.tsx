@@ -24,10 +24,14 @@ export function useMentions(controller: PanelController) {
 		if (mention?.start !== dismissed) dismissed = undefined;
 		open.value = mention && dismissed === undefined ? { ...mention, end } : undefined;
 	};
-	const close = () => {
+	const hide = () => { open.value = undefined; };
+	const dismiss = () => {
 		dismissed = open.value?.start;
-		open.value = undefined;
+		hide();
 	};
+	watch(() => composer.text, (text) => {
+		if (dismissed !== undefined && text[dismissed] !== "@") dismissed = undefined;
+	});
 	watch(() => open.value?.query, async (query, _previous, onCleanup) => {
 		if (query === undefined || !controller.session.engine) return;
 		let current = true;
@@ -40,17 +44,17 @@ export function useMentions(controller: PanelController) {
 		if (!open.value) return;
 		const { start, end } = open.value;
 		composer.replaceText(start, end, mentionOf(path, kind === "directory"));
-		open.value = undefined;
+		hide();
 	};
 	const { list, active, navigate } = useCombobox(options, pick);
 
 	return {
 		update: () => void nextTick(update),
-		close,
+		hide,
 		/** Whether the open list used the key. */
 		keydown(event: KeyboardEvent): boolean {
 			if (!options.value.length || event.isComposing || event.keyCode === 229 || event.shiftKey) return false;
-			if (event.key === "Escape") close();
+			if (event.key === "Escape") dismiss();
 			else if (event.key === "Tab") pick(options.value[active.value]!);
 			else if (["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) navigate(event);
 			else return false;

@@ -1,5 +1,5 @@
 export * from "@earendil-works/chord";
-export { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/chord/context";
+export { BACKGROUND_CONTEXT, type Context, withAbortSignal, withoutAbortSignal } from "@earendil-works/chord/context";
 
 import type { Schema } from "@earendil-works/chord";
 import { oneOf as enumOf } from "@earendil-works/pi-schema";

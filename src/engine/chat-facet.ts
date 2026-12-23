@@ -8,6 +8,7 @@ import type { Principal } from "../contracts/hosts.ts";
 import { cleanFileName } from "../lib/attachments.ts";
 import type { Context, FacetHost } from "../lib/chord.ts";
 import { problem } from "../lib/problems.ts";
+import { resolvePath } from "../lib/workspace-path.ts";
 import { admitInput } from "./admission.ts";
 import { ApprovalsDoc, decideApproval, forgetAllowedSites } from "./approvals.ts";
 import {
@@ -21,7 +22,7 @@ import { type EngineServices, requirePanel } from "./facet-services.ts";
 import { retarget } from "./target.ts";
 import { titleOf } from "./titles.ts";
 import { orFullProblem } from "./workspace-facet.ts";
-import { ChatFiles } from "./workspace/chat-files.ts";
+import { ChatFiles, TMP } from "./workspace/chat-files.ts";
 import { UserFiles } from "./workspace/user-files.ts";
 import { chatRoot } from "./workspace/workspace.ts";
 
@@ -166,9 +167,11 @@ export function serveChat(host: FacetHost<Principal>, services: EngineServices) 
 				const place = await files.moved(path);
 				return place ? getOrThrow(await files.openedFile(place, ctx)) : null;
 			},
-			keepAttachment: async ({ path, name }, ctx) => {
+			keepFile: async ({ path, name }, ctx) => {
 				const { chat } = await chats.version(id, ctx);
-				return orFullProblem(userFiles.keep(chatRoot(chat.id) + safeAttachmentPath(path), cleanFileName(name)));
+				const resolved = resolvePath("/", path);
+				const own = resolved.startsWith(`${TMP}/`) ? resolved : safeAttachmentPath(path);
+				return orFullProblem(userFiles.keep(chatRoot(chat.id) + own, cleanFileName(name)));
 			},
 		};
 	});

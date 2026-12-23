@@ -235,7 +235,7 @@ test("forkChat makes an edit a new version of the chat and leaves the original u
 	}, "the resent input's attachments");
 	assert.deepEqual(resent.map((item) => item.path), [attachPath]);
 	assert.deepEqual(await filesBranch.openFile({ path: attachPath }, context), await fileChat.openFile({ path: attachPath }, context), "versions share the chat's attachments");
-	assert.equal(await filesBranch.keepAttachment({ path: attachPath, name: "note.txt" }, context), "/workspace/note.txt");
+	assert.equal(await filesBranch.keepFile({ path: attachPath, name: "note.txt" }, context), "/workspace/note.txt");
 	assert.equal((await panel.workspace.open({ path: "/workspace/note.txt" }, context))?.size, bytes.length);
 
 	const deletion = panel.chats.deleteChat({ id }, context);

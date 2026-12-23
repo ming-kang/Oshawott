@@ -12,10 +12,10 @@ import type { ContentSource, StoredContent } from "../../lib/content-store.ts";
 import { MAX_WHOLE_FILE_BYTES } from "../../lib/file-limits.ts";
 import { isWithin, nameOf, parentOf, prefixOf, resolvePath, WORKSPACE } from "../../lib/workspace-path.ts";
 import type { DirectoryEntry, Entry, EntryTx, FileEntry } from "./entries.ts";
-import { copyTree, ensureParents, filesOf, moveTree, removeTree, trashTree } from "./trees.ts";
+import { copyTree, ensureParents, moveTree, removeTree, trashTree } from "./trees.ts";
 import { chatRoot, versionOf, type Workspace } from "./workspace.ts";
 
-const TMP = "/tmp";
+export const TMP = "/tmp";
 const ROOTS = [ATTACHMENTS_DIR, TMP, WORKSPACE] as const;
 const ALWAYS_THERE: DirectoryEntry = { kind: "directory", mtimeMs: 0 };
 const READ_CHUNK_BYTES = 4 * 1024 * 1024;
@@ -158,7 +158,7 @@ export class ChatFiles implements ExecutionEnv {
 		const relative = path.slice(WORKSPACE.length);
 		const folders = this.#options.version === undefined ? undefined : await this.#workspace.importedFolders(this.#options.version);
 		if (!folders) return undefined;
-		const places = isWithin(ATTACHMENTS_DIR, relative) ? [relative] : folders.map((folder) => folder + relative);
+		const places = [...folders.map((folder) => folder + relative), ...(isWithin(ATTACHMENTS_DIR, relative) ? [relative] : [])];
 		return this.#workspace.read(async (tx) => {
 			for (const place of places) if (await this.#get(tx, place)) return place;
 			return undefined;
@@ -227,10 +227,14 @@ export class ChatFiles implements ExecutionEnv {
 		return ok(`${absolute ? "/" : ""}${normalized.join("/")}` || ".");
 	}
 
-	async #content(target: string): Promise<{ info: FileInfo; blob: Blob; entry: FileEntry }> {
+	async #content(target: string, maxBytes = Infinity): Promise<{ info: FileInfo; blob: Blob; entry: FileEntry }> {
 		const entry = await this.#workspace.read((tx) => this.#file(tx, target));
+		if (entry.size > maxBytes) {
+			refuse("invalid", `${target} is ${formatBytes(entry.size)}, more than the ${formatBytes(maxBytes)} that can be loaded at once: read a part of it, or stream it through bash`, target);
+		}
+		const blob = await this.#workspace.content.blobOf(entry.parts);
 		this.#workspace.noteSeen(this.#chat, entry);
-		return { info: this.#info(target, entry), blob: await this.#workspace.content.blobOf(entry.parts), entry };
+		return { info: this.#info(target, entry), blob, entry };
 	}
 
 	/** The content is read lazily: read it before the file could have been replaced for a minute. */
@@ -249,10 +253,7 @@ export class ChatFiles implements ExecutionEnv {
 	}
 
 	async #wholeFile(target: string): Promise<Uint8Array> {
-		const { blob, info } = await this.#content(target);
-		if (info.size > MAX_WHOLE_FILE_BYTES) {
-			refuse("invalid", `${target} is ${formatBytes(info.size)}, more than the ${formatBytes(MAX_WHOLE_FILE_BYTES)} that can be loaded at once: read a part of it, or stream it through bash`, target);
-		}
+		const { blob } = await this.#content(target, MAX_WHOLE_FILE_BYTES);
 		return new Uint8Array(await blob.arrayBuffer());
 	}
 
@@ -440,18 +441,11 @@ export class ChatFiles implements ExecutionEnv {
 	async copyFile(sourcePath: string, destinationPath: string, context: Context): Promise<Result<void, FileError>> {
 		const source = this.#resolve(sourcePath);
 		const destination = this.#resolve(destinationPath);
-		return this.#run(context, source, async () => {
-			const bytes = await this.#workspace.read(async (tx) => {
-				await this.#existing(tx, source);
-				return (await filesOf(tx, this.#writable(source))).reduce((sum, file) => sum + file.size, 0);
-			});
-			await this.#workspace.makeRoom(bytes);
-			await this.#workspace.write(async (tx) => {
-				const from = await this.#existing(tx, source);
-				await this.#checkPlace(tx, source, from, destination);
-				await copyTree(tx, this.#writable(source), this.#writable(destination), this.#chat, this.#workspace.now());
-			});
-		});
+		return this.#run(context, source, () => this.#workspace.write(async (tx) => {
+			const from = await this.#existing(tx, source);
+			await this.#checkPlace(tx, source, from, destination);
+			await copyTree(tx, this.#writable(source), this.#writable(destination), this.#chat, this.#workspace.now());
+		}));
 	}
 
 	async fileInfo(path: string, context: Context): Promise<Result<FileInfo, FileError>> {

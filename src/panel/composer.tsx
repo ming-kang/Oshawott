@@ -90,7 +90,7 @@ export const Composer = defineComponent({
 						if (!event.dataTransfer?.types.includes("Files")) return;
 						event.preventDefault();
 						delete root.value?.dataset.dragging;
-						void droppedFiles(event.dataTransfer).then((files) => controller.addDropped(files)).catch(toastError);
+						void controller.addDropped(droppedFiles(event.dataTransfer)).catch(toastError);
 					}}>
 					{mentions.menu()}
 					<UploadStrip controller={controller} />
@@ -116,7 +116,7 @@ export const Composer = defineComponent({
 							composer.editText((event.target as HTMLTextAreaElement).value);
 							mentions.update();
 						}}
-						onClick={mentions.update} onBlur={mentions.close}
+						onClick={mentions.update} onBlur={mentions.hide}
 						onKeyup={(event) => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) mentions.update(); }}
 						onCompositionstart={() => { composing.value = true; }}
 						onCompositionend={() => { composing.value = false; }}

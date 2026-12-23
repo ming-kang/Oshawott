@@ -5,7 +5,8 @@ import { type ChatConfiguration, Providers } from "../contracts/providers.ts";
 import { Settings } from "../contracts/settings.ts";
 import { type OpenedFile, Workspace, type WorkspaceEntry } from "../contracts/workspace.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
-import { nameOf, WORKSPACE } from "../lib/workspace-path.ts";
+import { shownName } from "../lib/attachments.ts";
+import { isWithin, nameOf, WORKSPACE } from "../lib/workspace-path.ts";
 import { updatedAt } from "./chat-groups.ts";
 import { ChatDrawer } from "./chats.tsx";
 import { ComposerState } from "./composer-state.ts";
@@ -232,9 +233,11 @@ export class PanelController {
 		document.querySelector<HTMLElement>(`#entries [data-path="${CSS.escape(path)}"] .entry-main`)?.focus();
 	}
 
-	async addDropped(files: readonly LocalFile[]) {
-		const inFolders = files.filter(({ path }) => path.includes("/"));
+	async addDropped(dropped: Promise<readonly LocalFile[]>) {
 		const draft = this.drafts.generation;
+		const files = await dropped;
+		if (draft !== this.drafts.generation) return this.#keepAndMention(files, () => false);
+		const inFolders = files.filter(({ path }) => path.includes("/"));
 		await this.composer.attachments.addFiles(files.filter(({ path }) => !path.includes("/")).map(({ file }) => file));
 		await this.#keepAndMention(inFolders, () => draft === this.drafts.generation);
 	}
@@ -248,7 +251,7 @@ export class PanelController {
 				const [name, inside] = path.slice(WORKSPACE.length + 1).split("/", 2);
 				return mentionOf(`${WORKSPACE}/${name}`, inside !== undefined);
 			}));
-			if (stillHere()) this.composer.insertText([...mentions].join(" "));
+			if (stillHere()) this.composer.appendText([...mentions].join(" "));
 			toast(added.length === 1 ? t("workspace.saved", nameOf(added[0]!)) : t("workspace.savedCount", added.length));
 		} catch (error) {
 			toastError(error);
@@ -276,11 +279,11 @@ export class PanelController {
 
 	/** `path` is as the open chat names it. */
 	async openChatFile(path: string, action: string | undefined, anchor: HTMLElement) {
-		const reopen = () => this.session.opened.openFile({ path }, context);
+		const reopen = () => this.session.chat || !isWithin(WORKSPACE, path) ? this.session.opened.openFile({ path }, context) : this.engine.workspace.open({ path }, context);
 		try {
 			const file = await reopen();
 			if (!file) toast(t("problem.missingFile", nameOf(path)), "error");
-			else if (action === "download") download(await this.workspace.blob(file), nameOf(file.path));
+			else if (action === "download") download(await this.workspace.blob(file), shownName(file.path));
 			else this.#openFile(file, anchor, reopen, this.view.value === "chat");
 		} catch (error) {
 			toastError(error);
@@ -290,7 +293,11 @@ export class PanelController {
 	followFileLink(event: MouseEvent) {
 		const button = (event.target as Element).closest<HTMLElement>("[data-file-action]");
 		const path = button?.closest<HTMLElement>("[data-file]")?.dataset.file;
-		if (button && path) void this.openChatFile(path, button.dataset.fileAction, button);
+		if (!button || !path) return;
+		if (button.dataset.fileAction !== "folder") return void this.openChatFile(path, button.dataset.fileAction, button);
+		this.overlays.close(false);
+		this.showView("workspace");
+		void this.workspace.open(path);
 	}
 
 	openTrash(anchor: HTMLElement) {

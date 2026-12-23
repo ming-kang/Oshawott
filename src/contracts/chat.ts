@@ -113,6 +113,6 @@ export const Chat = remote("oshawott.chat", {
 		/** A file under a path as the chat names it, which may have moved since; null if it is gone. */
 		openFile: method(obj({ path: str() }), union([OpenedFile, nul()])),
 		/** Copies an attachment to the workspace and returns its path there. */
-		keepAttachment: method(obj({ path: str(), name: str({ max: 500 }) }), str()),
+		keepFile: method(obj({ path: str(), name: str({ max: 500 }) }), str()),
 	},
 });

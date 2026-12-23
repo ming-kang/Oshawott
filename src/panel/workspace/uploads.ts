@@ -33,6 +33,7 @@ export class Uploads {
 	readonly #host: UploadHost;
 	#last: Promise<unknown> = Promise.resolve();
 	#running: AbortController | undefined;
+	#unfinished = 0;
 
 	constructor(host: UploadHost) {
 		this.#host = host;
@@ -40,7 +41,8 @@ export class Uploads {
 
 	/** Returns where the files are now, without those that failed. */
 	upload(files: readonly LocalFile[], folder: string, onClash?: OnClash): Promise<string[]> {
-		const run = this.#last.then(() => this.#upload(files, folder, onClash));
+		if (!this.#unfinished++) this.failures.value = [];
+		const run = this.#last.then(() => this.#upload(files, folder, onClash)).finally(() => { this.#unfinished--; });
 		this.#last = run.catch(() => undefined);
 		return run;
 	}
@@ -91,13 +93,12 @@ export class Uploads {
 				count(file.size);
 			}
 		};
-		this.failures.value = [];
 		try {
 			await Promise.all(Array.from({ length: Math.min(PARALLEL, targets.length) }, work));
 		} finally {
 			this.#running = undefined;
 			this.progress.value = undefined;
-			this.failures.value = failures;
+			this.failures.value = [...this.failures.value, ...failures];
 		}
 		return added.filter((path) => path !== undefined);
 	}

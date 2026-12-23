@@ -1,4 +1,4 @@
-import { onScopeDispose, shallowRef, type Component, type VNodeChild } from "vue";
+import { nextTick, onScopeDispose, shallowRef, watch, type Component, type VNodeChild } from "vue";
 import { t } from "./i18n/index.ts";
 
 type OverlayKind = "drawer" | "sheet" | "popover";
@@ -76,10 +76,13 @@ export class Overlays {
 		return this.leave(!!guard?.dirty() || (includeEdits && this.hasEdits()), proceed);
 	}
 
-	request(request: Confirmation): boolean {
-		if (this.confirmation.value) return false;
+	/** Asks once the open confirmation, if any, is answered. */
+	async request(request: Confirmation) {
+		while (this.confirmation.value) {
+			await new Promise<void>((resolve) => { watch(this.confirmation, () => resolve(), { once: true }); });
+			await nextTick();
+		}
 		this.confirmation.value = request;
-		return true;
 	}
 
 	confirm(event: Event, request: Confirmation) {

@@ -106,6 +106,9 @@ export function transactEntries<T>(db: IDBDatabase, mode: "readonly" | "readwrit
 export const importedFolders = (db: IDBDatabase, version: number): Promise<readonly string[] | undefined> =>
 	settle(db.transaction(IMPORTS).objectStore(IMPORTS).get(version) as IDBRequest<readonly string[] | undefined>);
 
+export const allImportedFolders = async (db: IDBDatabase): Promise<string[]> =>
+	(await settle(db.transaction(IMPORTS).objectStore(IMPORTS).getAll() as IDBRequest<string[][]>)).flat();
+
 export function rememberImport(db: IDBDatabase, version: number, folders: readonly string[]): Promise<void> {
 	return new Promise((resolve, reject) => {
 		const tx = db.transaction(IMPORTS, "readwrite");

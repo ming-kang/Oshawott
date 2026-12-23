@@ -42,6 +42,30 @@ test("each chat's old files move to a folder of its own, and paths in its messag
 	assert.equal(await stillThere(name), false);
 });
 
+test("an import never overwrites: what differs gets a place of its own that the chat's paths lead to", async () => {
+	const name = `old-${crypto.randomUUID()}`;
+	const directory = fakeDirectory();
+	const workspace = await openWorkspace({ directory });
+	const chats = [chat(1, "T", [1, 2], 2), chat(3, "T"), chat(4, "..")];
+	await addOldFiles(name, [
+		{ version: 1, path: "/workspace/attachments/n.txt", text: "old" },
+		{ version: 2, path: "/workspace/attachments/n.txt", text: "current", mtimeMs: 2 },
+		{ version: 2, path: "/workspace/r.txt", text: "x".repeat(100_000) },
+		{ version: 3, path: "/workspace/r.txt", text: "of chat 3" },
+		{ version: 4, path: "/workspace/r.txt", text: "of chat 4" },
+	]);
+	directory.state.failWrites = true;
+	await importLegacyFiles(workspace, chats, name, () => {});
+	directory.state.failWrites = false;
+	await importLegacyFiles(workspace, chats, name, unexpected);
+	const textOf = async (version: number, path: string) => {
+		const files = new ChatFiles({ workspace, chat: version === 2 ? 1 : version, version });
+		return (await files.readTextFile((await files.moved(path))!, context) as { value: string }).value.slice(0, 9);
+	};
+	assert.deepEqual(await Promise.all([1, 2].map((version) => textOf(version, "/workspace/attachments/n.txt"))), ["old", "current"]);
+	assert.deepEqual(await Promise.all([1, 2, 3, 4].map((version) => textOf(version, "/workspace/r.txt"))), ["xxxxxxxxx", "xxxxxxxxx", "of chat 3", "of chat 4"]);
+});
+
 test("files an import could not store stay behind and follow at the next start, into the same folder", async () => {
 	const name = `old-${crypto.randomUUID()}`;
 	const directory = fakeDirectory();

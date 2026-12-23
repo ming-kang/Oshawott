@@ -34,6 +34,8 @@ export class WorkspaceState {
 	readonly #searched = shallowRef(false);
 	readonly error = shallowRef("");
 	readonly selected = shallowRef<ReadonlySet<string>>(new Set());
+	/** Listed even beyond the first rows. */
+	readonly revealed = shallowRef<string>();
 	/** What waits for the user to open the folder to move or copy it to. */
 	readonly carried = shallowRef<readonly string[]>([]);
 	readonly entries = computed(() => this.#searched.value ? this.#found.value
@@ -68,12 +70,12 @@ export class WorkspaceState {
 
 	#askOnClash(existing: readonly string[]) {
 		return new Promise<"replace" | "keep" | undefined>((resolve) => {
-			if (!this.#overlays.request({
+			void this.#overlays.request({
 				subject: existing.length === 1 ? t("workspace.clash", nameOf(existing[0]!)) : t("workspace.clashCount", existing.length),
 				action: t("workspace.replace"), onSuccess: () => resolve("replace"),
 				alternative: { action: t("workspace.keepBoth"), choose: () => resolve("keep") },
 				onCancel: () => resolve(undefined),
-			})) resolve(undefined);
+			});
 		});
 	}
 
@@ -113,12 +115,14 @@ export class WorkspaceState {
 		this.folder.value = folder;
 		this.query.value = "";
 		this.selected.value = new Set();
+		this.revealed.value = undefined;
 		return this.refresh();
 	}
 
 	async reveal(path: string) {
 		await this.open(parentOf(path));
 		this.selected.value = new Set([path]);
+		this.revealed.value = path;
 		await nextTick();
 	}
 
@@ -142,10 +146,11 @@ export class WorkspaceState {
 
 	async put(how: "move" | "copy") {
 		const { folder, carried } = this;
-		const paths = await this.#engine()[how]({ paths: [...carried.value], to: folder.value }, context);
+		const to = folder.value;
+		const paths = await this.#engine()[how]({ paths: [...carried.value], to }, context);
 		carried.value = [];
 		await this.refresh();
-		this.select(paths);
+		if (folder.value === to && !this.query.value.trim()) this.select(paths);
 	}
 
 	async remove(paths: readonly string[]) {

@@ -1,8 +1,13 @@
 import { completeImage, IMAGE_MIME_TYPES, imageDimensions, type ImageMimeType, sniffImage } from "./image-format.ts";
 import { extensionOf, IMAGE_EXTENSIONS, isTextMime, TEXT_EXTENSIONS } from "./mime.ts";
 import { problem } from "./problems.ts";
+import { nameOf } from "./workspace-path.ts";
 
 export const ATTACHMENTS_DIR = "/attachments";
+
+const STORED_FOR = /^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-){2}/;
+/** An attachment's stored name begins with the ids of its message and of itself. */
+export const shownName = (path: string) => path.startsWith(`${ATTACHMENTS_DIR}/`) ? nameOf(path).replace(STORED_FOR, "") : nameOf(path);
 export const MAX_ATTACHMENTS = 8;
 export const MAX_TEXT_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 const PI_INLINE_IMAGE_BASE64_CHARS = 4.5 * 1024 * 1024;

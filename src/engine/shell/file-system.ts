@@ -1,6 +1,5 @@
 import type { FileError, FileErrorCode } from "@earendil-works/pi-durable/env";
 import type { HostDirent, HostFileSystem, HostStat } from "@everruns/bashkit-wasm";
-import { formatBytes } from "../../lib/bytes.ts";
 import { MAX_WHOLE_FILE_BYTES } from "../../lib/file-limits.ts";
 import { Serial } from "../../lib/serial.ts";
 
@@ -17,7 +16,7 @@ export interface ShellEntry {
 export interface ShellFiles {
 	stat(path: string): Promise<ShellEntry>;
 	list(path: string): Promise<ShellEntry[]>;
-	open(path: string): Promise<Blob>;
+	open(path: string, maxBytes?: number): Promise<Blob>;
 	write(path: string, bytes: Uint8Array): Promise<void>;
 	append(path: string, bytes: Uint8Array): Promise<void>;
 	mkdir(path: string, recursive: boolean): Promise<void>;
@@ -86,15 +85,17 @@ export class ShellFileSystem implements HostFileSystem {
 		this.#tails.clear();
 	}
 
+	/** The command that wrote too much has already succeeded, so what follows it, as in `sort x > y && mv y x`, must fail. */
 	#settled<T>(work: () => Promise<T>): Promise<T> {
 		return this.#run(async () => {
 			await this.#appendTails();
+			if (this.lostAppends.length) throw errno(`not done, as an earlier command could not write all its output to ${this.lostAppends[0]}`);
 			return work();
 		});
 	}
 
 	finish(): Promise<void> {
-		return this.#settled(async () => {});
+		return this.#run(() => this.#appendTails());
 	}
 
 	open(path: string): Promise<Blob> {
@@ -102,12 +103,7 @@ export class ShellFileSystem implements HostFileSystem {
 	}
 
 	async read(path: string): Promise<Uint8Array> {
-		const blob = await this.open(path);
-		if (blob.size > MAX_WHOLE_FILE_BYTES) {
-			throw errno(`the file is ${formatBytes(blob.size)}, more than the ${formatBytes(MAX_WHOLE_FILE_BYTES)} this can load at once. ` +
-				"Pipe it with `cat FILE | …`: grep and most others then take up to 100 MB, awk much more; " +
-				"`head`, `tail` and `wc` take a FILE of any size. Or use tools.read_text in a codemode script");
-		}
+		const blob = await this.#settled(() => this.#files.open(path, MAX_WHOLE_FILE_BYTES));
 		return new Uint8Array(await blob.arrayBuffer());
 	}
 

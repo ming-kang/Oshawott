@@ -17,10 +17,10 @@ export type BashResult = { readonly exitCode: number } | { readonly failure: "ti
 
 const encoder = new TextEncoder();
 
-function failureOf(error: unknown): BashResult {
+export function failureOf(error: unknown): BashResult {
 	const message = (error instanceof Error ? error.message : String(error)).replace(/^resource limit exceeded: /, "");
 	if (error instanceof WebAssembly.RuntimeError) {
-		return { failure: "unknown", message: "The shell ran out of memory. Work on less at once: stream large files with `cat FILE | awk …`, or split them." };
+		return { failure: "unknown", message: "The shell ran out of memory. Work on less at once: stream large files with `cat FILE | awk …`, and still larger ones with tools.read_text in a codemode script." };
 	}
 	if (message.includes("execution timeout")) return { failure: "timeout", message };
 	if (message.includes("cancelled")) return { failure: "aborted", message };

@@ -1,6 +1,6 @@
 import { openDatabase, settle } from "../../lib/idb.ts";
 import { ATTACHMENTS_DIR } from "../../lib/attachments.ts";
-import { isWithin, WORKSPACE } from "../../lib/workspace-path.ts";
+import { isFileName, isWithin, WORKSPACE } from "../../lib/workspace-path.ts";
 import { chatTitle } from "../chats.ts";
 import type { ChatRecord } from "../docs.ts";
 import { ensureParents, freePath } from "./trees.ts";
@@ -13,7 +13,10 @@ const AFTER_EVERY_PATH: IDBValidKey = [];
 type OldEntry = { kind: "file" | "directory"; size: number; mtimeMs: number };
 type OldFile = { readonly key: [number, string]; readonly path: string; readonly entry: OldEntry };
 
-const folderName = (title: string) => title.replace(/[\\/:\s\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 60).trim() || "Chat";
+function folderName(title: string): string {
+	const name = title.replace(/[\\/:\s\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 60).trim();
+	return isFileName(name) ? name : "Chat";
+}
 
 async function filesOfVersion(db: IDBDatabase, version: number): Promise<OldFile[]> {
 	const meta = db.transaction("meta").objectStore("meta");
@@ -39,7 +42,8 @@ async function planFolders(workspace: Workspace, chat: ChatRecord, versions: rea
 		const known = await workspace.importedFolders(version);
 		if (known) folders.set(version, known);
 	}
-	const free = (path: string) => workspace.read((tx) => freePath(tx, path, "directory"));
+	const reserved = new Set(await workspace.allImportedFolders());
+	const free = (path: string) => workspace.read((tx) => freePath(tx, path, "directory", reserved));
 	const main = [...folders.values()][0]?.at(-1) ?? await free(`${IMPORTED}/${folderName(chatTitle(chat))}`);
 	for (const [at, version] of versions.entries()) {
 		if (folders.has(version)) continue;
@@ -73,14 +77,15 @@ export async function importLegacyFiles(workspace: Workspace, chats: readonly Ch
 				for (const { key, path, entry } of found) {
 					const relative = path.slice(WORKSPACE.length);
 					const attachment = isWithin(ATTACHMENTS_DIR, relative);
-					const target = attachment ? chatRoot(chat.id) + relative : own + relative;
+					const shared = (attachment ? chatRoot(chat.id) : main ?? own) + relative;
 					try {
-						const same = await workspace.read((tx) => tx.get(attachment ? target : (main ?? own) + relative));
-						if (same?.kind !== "file" || same.size !== entry.size || same.mtimeMs !== entry.mtimeMs) {
+						const present = await workspace.read((tx) => tx.get(shared));
+						if (present?.kind !== "file" || present.size !== entry.size || present.mtimeMs !== entry.mtimeMs) {
+							const [root, place] = attachment && !present ? [chatRoot(chat.id) + ATTACHMENTS_DIR, shared] : [WORKSPACE, own + relative];
 							const bytes = await settle(db.transaction("data").objectStore("data").get(key)) as Uint8Array | ArrayBuffer | undefined;
 							await workspace.writeContent(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes ?? new ArrayBuffer(0)), undefined, async (tx, parts) => {
-								await ensureParents(tx, attachment ? chatRoot(chat.id) + ATTACHMENTS_DIR : WORKSPACE, target, entry.mtimeMs);
-								await tx.put(target, { kind: "file", size: entry.size, mtimeMs: entry.mtimeMs, writer: null, parts });
+								await ensureParents(tx, root, place, entry.mtimeMs);
+								await tx.put(await freePath(tx, place, "file"), { kind: "file", size: entry.size, mtimeMs: entry.mtimeMs, writer: null, parts });
 							});
 						}
 						await forget(db, key);

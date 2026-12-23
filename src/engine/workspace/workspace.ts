@@ -4,7 +4,7 @@ import { formatBytes } from "../../lib/bytes.ts";
 import { contentCreatedAt, type ContentSource, type ContentStore, ContentTooLarge, type StoredContent } from "../../lib/content-store.ts";
 import { TRASH_KEPT_MS, WORKSPACE_LIMIT_BYTES } from "../../lib/file-limits.ts";
 import { Published } from "../published.ts";
-import { type EntryTx, type FileEntry, importedFolders, openEntries, rememberImport, transactEntries, TRASH } from "./entries.ts";
+import { allImportedFolders, type EntryTx, type FileEntry, importedFolders, openEntries, rememberImport, transactEntries, TRASH } from "./entries.ts";
 import { removeTree, trashed } from "./trees.ts";
 
 const REPLACED_CONTENT_KEPT_MS = 60_000;
@@ -112,8 +112,8 @@ export class Workspace {
 	async write<T>(work: (tx: EntryTx) => Promise<T>, stored: readonly StoredContent[] = []): Promise<T> {
 		const written = await transactEntries(this.#db, "readwrite", async (tx) => {
 			const value = await work(tx);
+			if (tx.growth > 0 && this.#used + tx.growth > this.#limit) await this.#emptyTrash(tx);
 			const { growth, trashGrowth } = tx;
-			if (growth > 0 && this.#used + growth > this.#limit) throw new WorkspaceFull(this.#limit);
 			return { value, growth, trashGrowth, unreferenced: await tx.unreferenced(stored.map((content) => content.id)) };
 		}).catch((error) => {
 			this.#retire(stored.map((content) => content.id), 0);
@@ -133,33 +133,27 @@ export class Workspace {
 		this.#later(ms, () => void this.read((tx) => tx.unreferenced(ids)).then((unused) => this.content.remove(unused)).catch(this.#onError));
 	}
 
-	async makeRoom(bytes: number): Promise<void> {
-		if (this.#used - this.#trash + bytes > this.#limit) throw new WorkspaceFull(this.#limit);
-		const excess = this.#used + bytes - this.#limit;
-		if (excess <= 0) return;
-		await this.write(async (tx) => {
-			for (const { id } of (await trashed(tx)).reverse()) {
-				if (-tx.growth >= excess) break;
-				await removeTree(tx, `${TRASH}/${id}`);
-			}
-		});
+	/** Deletes from the trash, the oldest first, until the rest fits. */
+	async #emptyTrash(tx: EntryTx) {
+		for (const { id } of (await trashed(tx)).reverse()) {
+			await removeTree(tx, `${TRASH}/${id}`);
+			if (this.#used + tx.growth <= this.#limit) return;
+		}
+		throw new WorkspaceFull(this.#limit);
 	}
 
 	/** Stores `source`, then commits what `commit` makes of its parts in one transaction. */
 	async writeContent<T>(source: ContentSource, signal: AbortSignal | undefined, commit: (tx: EntryTx, parts: readonly StoredContent[]) => Promise<T>): Promise<T> {
-		if (!(source instanceof ReadableStream)) await this.makeRoom(source instanceof Blob ? source.size : source.length);
+		const room = this.#limit - this.#used + this.#trash;
+		if (!(source instanceof ReadableStream) && (source instanceof Blob ? source.size : source.length) > room) throw new WorkspaceFull(this.#limit);
 		let stored: StoredContent;
 		try {
-			stored = await this.content.write(source, { signal, limit: this.#limit - this.#used + this.#trash });
+			stored = await this.content.write(source, { signal, limit: room });
 		} catch (error) {
 			if (error instanceof ContentTooLarge) throw new WorkspaceFull(this.#limit);
 			if ((error as Error).name === "QuotaExceededError") throw new FileError("unknown", "The browser has no disk space left for more files.");
 			throw error;
 		}
-		await this.makeRoom(stored.size).catch((error) => {
-			this.#retire([stored.id], 0);
-			throw error;
-		});
 		return this.write((tx) => commit(tx, stored.size ? [stored] : []), [stored]);
 	}
 
@@ -175,6 +169,10 @@ export class Workspace {
 
 	hasSeen(chat: number, file: FileEntry): boolean {
 		return this.#seen.get(chat)?.has(versionOf(file)) === true;
+	}
+
+	allImportedFolders() {
+		return allImportedFolders(this.#db);
 	}
 
 	importedFolders(version: number) {

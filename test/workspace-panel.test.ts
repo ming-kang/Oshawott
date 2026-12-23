@@ -60,6 +60,24 @@ test("folders move, copy, get another name and come back from the trash with wha
 	await until(() => panel.usage.value.used === 1);
 }));
 
+test("what was deleted comes back next to a file that took its folder's name", () => withWorkspace(async (panel, _workspace, upload) => {
+	await upload("/workspace/docs/a/x.txt", "x");
+	const ids = [...await panel.remove({ paths: ["/workspace/docs/a/x.txt"] }, context), ...await panel.remove({ paths: ["/workspace/docs/a"] }, context)];
+	await upload("/workspace/docs/a", "a file");
+	assert.deepEqual((await panel.restore({ ids }, context)).sort(), ["/workspace/docs/a (2)", "/workspace/docs/x.txt"]);
+}));
+
+test("the user can rename and delete what a chat named in ways the user cannot", () => withWorkspace(async (panel, workspace) => {
+	const long = "x".repeat(255);
+	for (const name of ["notes: today.md", "a\\b", long]) getOrThrow(await chatView(workspace).writeFile(name, "1", context));
+	assert.equal(await panel.rename({ path: "/workspace/notes: today.md", name: "notes.md" }, context), "/workspace/notes.md");
+	await assert.rejects(panel.rename({ path: "/workspace/notes.md", name: "a:b" }, context));
+	const [copy] = await panel.copy({ paths: [`/workspace/${long}`], to: "/workspace" }, context);
+	assert.equal(copy, `/workspace/${"x".repeat(251)} (2)`);
+	await panel.remove({ paths: ["/workspace/a\\b", "/workspace/notes.md", `/workspace/${long}`, copy!] }, context);
+	assert.deepEqual(await pathsIn(panel, "/workspace"), []);
+}));
+
 test("search ranks names before folders, and lists the latest files without a query", () => withWorkspace(async (panel, _workspace, upload) => {
 	for (const path of ["sales/2024.csv", "notes/sales.md", "other/my sales.txt", "s/a/l/e/s.txt"]) await upload(`/workspace/${path}`, "x");
 	const search = async (query: string, limit = 10) => (await panel.search({ query, limit }, context)).map((entry) => entry.path.slice("/workspace/".length));
@@ -72,4 +90,9 @@ test("a full workspace refuses uploads with a problem the panel can show", () =>
 	getOrThrow(await chatView(workspace).writeFile("taken", "1234", context));
 	await assert.rejects(upload("/workspace/big", "123456"), (error: { details?: { problem?: string } }) => error.details?.problem === "problem.quota");
 	assert.deepEqual(await pathsIn(panel, "/workspace"), ["taken"]);
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	assert.equal((await workspace.content.ids()).length, 1, "refused contents are removed");
+	await panel.remove({ paths: ["/workspace/taken"] }, context);
+	await Promise.all(["a", "b", "c", "d"].map((name) => upload(`/workspace/${name}`, "12")));
+	assert.deepEqual([await pathsIn(panel, "/workspace"), await panel.trash(context)], [["a", "b", "c", "d"], []]);
 }, 8));

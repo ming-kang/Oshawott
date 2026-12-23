@@ -53,8 +53,8 @@ const UserText = defineComponent({
 	props: { text: { type: String, required: true } },
 	setup(props) {
 		const parts = computed(() => splitMentions(props.text));
-		return () => <div class="user-text">{parts.value.map(({ text, path }) => path === undefined ? text
-			: <span data-file={path}><button class="mention" type="button" data-file-action="open" title={path}>{text}</button></span>)}</div>;
+		return () => <div class="user-text">{parts.value.map(({ text, path, folder }) => path === undefined ? text
+			: <span data-file={path}><button class="mention" type="button" data-file-action={folder ? "folder" : "open"} title={path}>{text}</button></span>)}</div>;
 	},
 });
 

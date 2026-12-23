@@ -1,6 +1,7 @@
 import { computed, defineComponent, onBeforeUnmount, shallowRef, watch, type PropType } from "vue";
 import type { OpenedFile } from "../../contracts/workspace.ts";
 import { formatBytes } from "../../lib/bytes.ts";
+import { shownName } from "../../lib/attachments.ts";
 import { BACKGROUND_CONTEXT } from "../../lib/chord.ts";
 import { isWithin, nameOf, WORKSPACE } from "../../lib/workspace-path.ts";
 import { Icon, NativeView } from "../components.tsx";
@@ -77,22 +78,23 @@ export const FileSheet = defineComponent({
 		});
 
 		const keep = () => run(async () => {
-			const path = await controller.session.opened.keepAttachment({ path: file.value.path, name: nameOf(file.value.path) }, BACKGROUND_CONTEXT);
+			const path = await controller.session.opened.keepFile({ path: file.value.path, name: shownName(file.value.path) }, BACKGROUND_CONTEXT);
 			toast(t("workspace.saved", nameOf(path)));
 		});
-		const save = () => run(async () => download(await workspace.blob(file.value), nameOf(file.value.path)));
+		const save = () => run(async () => download(await workspace.blob(file.value), shownName(file.value.path)));
 		const action = (id: string, icon: Parameters<typeof Icon>[0]["name"], label: string, act: () => unknown) => (
 			<button class="icon-btn" type="button" data-action={id} title={label} aria-label={label} disabled={pending.value} onClick={() => void act()}><Icon name={icon} size={17} /></button>
 		);
 		return () => {
 			const { path, size } = file.value;
+			const name = shownName(path);
 			const shared = isWithin(WORKSPACE, path);
 			const shown = preview.value;
 			return (
-				<section class="sheet" id="file" aria-label={nameOf(path)} data-path={path}>
+				<section class="sheet" id="file" aria-label={name} data-path={path}>
 					<div class="panel-head">
 						<button class="icon-btn" id="file-back" type="button" title={t("back")} aria-label={t("back")} onClick={() => overlays.close()}><Icon name="back" size={18} /></button>
-						<span class="panel-title" title={path}>{nameOf(path)}<small>{formatBytes(size)}</small></span>
+						<span class="panel-title" title={shared ? path : name}>{name}<small>{formatBytes(size)}</small></span>
 						{shared ? action("mention", "mention", t("workspace.mention"), () => controller.mention([{ path, kind: "file" }])) : action("keep", "folderPlus", t("workspace.save"), keep)}
 						{shared && props.fromChat && action("show", "folder", t("workspace.show"), () => controller.showInWorkspace(path))}
 						{action("download", "download", t("workspace.download"), save)}
@@ -100,7 +102,7 @@ export const FileSheet = defineComponent({
 					<div class="file-preview" data-status={shown.status}>
 						{shown.status === "loading" && <div class="file-preview-state"><span class="spinner" /></div>}
 						{shown.status === "error" && <div class="file-preview-state error" role="alert"><Icon name="alert" size={14} /><span>{shown.message}</span></div>}
-						{shown.status === "image" && <img src={shown.url} alt={nameOf(path)} />}
+						{shown.status === "image" && <img src={shown.url} alt={name} />}
 						{shown.status === "audio" && <audio src={shown.url} controls />}
 						{shown.status === "video" && <video src={shown.url} controls />}
 						{shown.status === "text" && <NativeView element={block.value!} />}
