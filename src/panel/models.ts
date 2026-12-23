@@ -6,8 +6,7 @@ export function availableModel(providers: readonly ProviderSummary[], model: Mod
 	return providers.some((provider) => provider.configured && provider.id === model.provider && provider.models.some((item) => item.id === model.modelId));
 }
 
-/** Only a new chat may fall back when its preferred model is missing. */
-export function shownModel(providers: readonly ProviderSummary[], chosen: ModelRef | undefined): ModelRef | undefined {
+export function newChatModel(providers: readonly ProviderSummary[], chosen: ModelRef | undefined): ModelRef | undefined {
 	if (chosen && availableModel(providers, chosen)) return chosen;
 	const first = providers.find((provider) => provider.configured && provider.models.length > 0);
 	return first ? { provider: first.id, modelId: first.models[0]!.id } : undefined;

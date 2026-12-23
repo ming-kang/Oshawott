@@ -53,7 +53,6 @@ test("custom providers probe candidates selectively, keep only chosen models and
 		] });
 	});
 	try {
-		// Probing before saving returns candidates without registering the provider or populating any catalog.
 		const probed = await f.workspace.probeModels({ baseUrl: profile.baseUrl, api: profile.api, key: " secret-key " }, context);
 		assert.equal(probes, 1);
 		assert.deepEqual(probed.models.map((model) => model.id), ["remote", "vision"]);
@@ -62,7 +61,6 @@ test("custom providers probe candidates selectively, keep only chosen models and
 		assert.equal(f.workspace.providers.value.some((provider) => provider.id === profile.id), false);
 		assert.equal(await f.modelsStore.read(profile.id), undefined);
 
-		// Saving the provider with only the selected model ("manual" + "vision") never auto-adds "remote".
 		const chosenVision = probed.models.find((model) => model.id === "vision")!;
 		await f.workspace.saveProvider({ profile: { ...profile, models: [...profile.models, chosenVision] }, key: " secret-key " }, context);
 		const custom = await until(() => f.workspace.providers.value.find((provider) => provider.id === profile.id));
@@ -74,7 +72,6 @@ test("custom providers probe candidates selectively, keep only chosen models and
 		assert.equal(JSON.stringify(f.workspace.providers.value).includes("secret-key"), false);
 		assert.equal(await f.modelsStore.read(profile.id), undefined);
 
-		// Probing an existing provider without re-entering the key reuses the stored credential and omits secrets from errors.
 		const reprobed = await f.workspace.probeModels({ provider: profile.id, baseUrl: profile.baseUrl, api: profile.api }, context);
 		assert.equal(probes, 2);
 		assert.deepEqual(reprobed.models.map((model) => model.id), ["remote", "vision"]);
@@ -113,12 +110,10 @@ test("custom providers probe candidates selectively, keep only chosen models and
 		await chat.abort(context);
 		chat.release();
 
-		// Dropping a model in use clears the default but never moves the chat to another provider behind the user's back.
 		await f.workspace.saveProvider({ profile: { ...profile, models: [chosenVision] } }, context);
 		await until(() => f.workspace.defaultModel.value === null, "the cleared default");
 		assert.deepEqual((await f.engine.harness.snapshot(AgentDoc, id as never, context))?.model, { provider: profile.id, modelId: "manual" });
 
-		// Deleting with a replacement moves the chats to it, keeping what thinking the new model allows.
 		await f.workspace.setDefaultConfiguration({ model: { provider: profile.id, modelId: "vision" } }, context);
 		const provider = profile.id;
 		const replacement = { provider: "faux", modelId: "faux-a" };
@@ -130,7 +125,6 @@ test("custom providers probe candidates selectively, keep only chosen models and
 		await f.workspace.saveProvider({ profile: { ...profile, id: "custom-disconnected" } }, context);
 		await assert.rejects(f.workspace.deleteProvider({ ...removal, replacement: { provider: "custom-disconnected", modelId: "manual" } }, context), /unavailable/);
 
-		// A second panel creates another affected chat after review. Reject before even attempting logout.
 		const other = await connectPanel(f.engine);
 		const added = await other.workspace.createChat({ title: "Not reviewed" }, context).finally(() => other.close());
 		const logout = f.models.logout.bind(f.models);

@@ -139,46 +139,6 @@
 .queue-edit-bar .attachment-add {
 	width: 28px;
 	height: 28px;
-	margin-right: 0;
-}
-
-.queue-edit-delivery {
-	position: relative;
-	display: inline-flex;
-}
-
-.queue-edit-delivery > .icon {
-	position: absolute;
-	top: 50%;
-	right: var(--space-2);
-	transform: translateY(-50%);
-	color: var(--text-3);
-	pointer-events: none;
-}
-
-.queue-edit-mode {
-	height: 28px;
-	padding: 0 var(--space-6) 0 var(--space-2);
-	appearance: none;
-	border: 0;
-	border-radius: var(--radius-pill);
-	background: transparent;
-	color: var(--text-2);
-	font: var(--font-ui-secondary);
-	cursor: pointer;
-	transition: var(--transition-press);
-}
-
-@media (hover: hover) {
-	.queue-edit-mode:hover:not(:disabled) {
-		background: var(--fill-ghost-active);
-		color: var(--text);
-	}
-}
-
-.queue-edit-mode:disabled {
-	cursor: default;
-	opacity: var(--opacity-disabled);
 }
 
 .queue-edit-actions {
@@ -195,7 +155,6 @@
 }
 
 
-/* Actions waiting for the user's yes or no; they sit above the queue because the run cannot go on without them. */
 .approvals {
 	display: flex;
 	flex-direction: column;
@@ -241,16 +200,12 @@
 	flex: none;
 }
 
-.approval-site,
-.approval-scope {
-	color: var(--text-2);
-	font: var(--font-ui-secondary);
-	overflow-wrap: anywhere;
-}
-
 .approval-site {
 	margin-left: auto;
 	unicode-bidi: isolate;
+	color: var(--text-2);
+	font: var(--font-ui-secondary);
+	overflow-wrap: anywhere;
 }
 
 .approval-target {

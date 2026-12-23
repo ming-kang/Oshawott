@@ -14,7 +14,7 @@ import { type Context, PluginError } from "../lib/chord.ts";
 import { problem } from "../lib/problems.ts";
 import { KeyedSerial, Serial } from "../lib/serial.ts";
 import { requireContentVision } from "./attachments.ts";
-import { ProvidersDoc, WorkspaceDoc } from "./docs.ts";
+import { groupOf, ProvidersDoc, WorkspaceDoc } from "./docs.ts";
 import type { LoginSessions } from "./oauth.ts";
 import { Published } from "./published.ts";
 import { modelFromConfig, normalizeProfile, probeProviderModels } from "./provider-discovery.ts";
@@ -72,13 +72,6 @@ function usageChanged(): never {
 
 type ProviderSnapshot = { list: ProviderSummary[] };
 
-/**
- * Providers, their credentials and the models chats point at. Runtime registrations and discovery status live here;
- * Durable owns the persistent custom profiles. Three stores take part in a change (credentials, the Durable profile
- * document, the discovered catalog) and none shares a transaction with another, so every change runs on one line and
- * undoes its earlier steps when a later one fails. Discovery runs on per-provider lines instead, so it never queues
- * behind a slow save. The one provider list every Panel follows is published from here.
- */
 export class Providers {
 	readonly #services: ProvidersServices;
 	readonly #profiles = new Map<string, ProviderProfile>();
@@ -99,12 +92,10 @@ export class Providers {
 		this.#published.close();
 	}
 
-	/** Model choices are validated against the catalog, so they share the line with what changes it. */
 	serialize<T>(operation: () => Promise<T>): Promise<T> {
 		return this.#line.run(operation);
 	}
 
-	/** A model the catalog has and a thinking level it supports; an absent level keeps `previous` as far as the model allows. */
 	configuration(input: ChatConfiguration, previous: ThinkingLevel = "off"): Required<ChatConfiguration> {
 		const model = this.#services.models.getModel(input.model.provider, input.model.modelId);
 		if (!model) throw problem("problem.model", input.model.modelId);
@@ -135,7 +126,6 @@ export class Providers {
 			models.setProvider(customProvider(profile));
 		}
 		await models.refresh({ allowNetwork: false });
-		// Not awaited: the Engine must not wait for every provider's auth check before it starts.
 		void this.#publish();
 	}
 
@@ -162,12 +152,10 @@ export class Providers {
 		});
 	}
 
-	/** Signs out; the default and the chats that used the provider move to `replacement`, or the default is cleared. */
 	removeCredential(input: ProviderRemoval, ctx: Context) {
 		return this.#disconnect(input, false, ctx);
 	}
 
-	/** The default and the chats whose model is `provider`'s; each chat once, under its group's title. */
 	async usage(provider: string, ctx: Context): Promise<ProviderUsage> {
 		const { harness } = this.#services;
 		const workspace = await harness.snapshot(WorkspaceDoc, ctx);
@@ -175,7 +163,7 @@ export class Providers {
 		for (const chat of workspace?.chats ?? []) {
 			const model = (await harness.snapshot(AgentDoc, chat.id as ConversationId, ctx))?.model;
 			if (model?.provider !== provider) continue;
-			const root = workspace!.chats.find((item) => item.id === (chat.group ?? chat.id)) ?? chat;
+			const root = workspace!.chats.find((item) => item.id === groupOf(chat)) ?? chat;
 			chats.push({ id: chat.id, group: root.id, title: root.title, modelId: model.modelId });
 		}
 		const model = workspace?.defaultModel;
@@ -186,7 +174,6 @@ export class Providers {
 		return this.serialize(() => this.#discover(provider));
 	}
 
-	/** Built-in configured providers that have no catalog yet (a first start, or a discovery that failed while offline). */
 	async discoverMissing() {
 		const missing = (await this.#summaries()).filter((provider) => provider.kind === "builtin" && provider.configured && provider.models.length === 0);
 		await Promise.all(missing.map((provider) => this.#discover(provider.id, false)));
@@ -215,7 +202,6 @@ export class Providers {
 			}
 			try {
 				await harness.commit(async (tx) => {
-					// A chat keeps a removed model and shows it unavailable until the user chooses; only the default is cleared.
 					const workspace = await tx.doc(WorkspaceDoc);
 					if (workspace.defaultModel?.provider === profile.id && !available.has(workspace.defaultModel.modelId)) workspace.defaultModel = null;
 					const doc = await tx.doc(ProvidersDoc);
@@ -236,7 +222,6 @@ export class Providers {
 		});
 	}
 
-	/** Deletes a custom provider; the default and the chats that used it move to `replacement`, or the default is cleared. */
 	remove(input: ProviderRemoval, ctx: Context) {
 		return this.#disconnect(input, true, ctx);
 	}
@@ -253,12 +238,18 @@ export class Providers {
 			}
 			const previous = await credentials.read(id);
 			let loggingOut = false;
+			const logoutOrAbortCommit = async () => {
+				loggingOut = true;
+				await models.logout(id);
+			};
+			const restoreCredentialAfterLogout = async () => {
+				if (loggingOut && previous) await credentials.modify(id, async (current) => current ? undefined : previous);
+			};
 			try {
 				await harness.commit(async (tx) => {
 					const workspace = await tx.doc(WorkspaceDoc);
 					const defaultId = workspace.defaultModel?.provider === id ? workspace.defaultModel.modelId : null;
 					if (expected) {
-						// Chat creation and version forks can race the dialog. Check the exact set in this commit.
 						const remaining = new Map(expected.chats.map((chat) => [chat.id, chat.modelId]));
 						if (expected.defaultModel !== defaultId || remaining.size !== expected.chats.length) usageChanged();
 						for (const chat of workspace.chats) {
@@ -280,14 +271,11 @@ export class Providers {
 						const doc = await tx.doc(ProvidersDoc);
 						doc.custom = doc.custom.filter((item) => item.id !== id);
 					}
-					// Validate every queue before logout. A logout failure aborts the Durable changes;
-					// if persistence then fails, restore the credential from the separate store.
 					logins.cancelProvider(id);
-					loggingOut = true;
-					await models.logout(id);
+					await logoutOrAbortCommit();
 				}, ctx);
 			} catch (error) {
-				if (loggingOut && previous) await credentials.modify(id, async (current) => current ? undefined : previous);
+				await restoreCredentialAfterLogout();
 				throw error;
 			}
 			if (deleteProfile) {
@@ -303,7 +291,6 @@ export class Providers {
 	async #publish(): Promise<void> {
 		const revision = ++this.#revision;
 		const list = await this.#summaries();
-		// A slower, older read must not replace a newer one.
 		if (revision === this.#revision) this.#published.set({ list });
 	}
 
@@ -313,7 +300,6 @@ export class Providers {
 			const auth = await models.checkAuth(provider.id).catch(() => undefined);
 			const profile = this.#profiles.get(provider.id);
 			const { apiKey, oauth } = provider.auth;
-			// A signed-in account may be entitled to only part of the catalog (GitHub Copilot).
 			const catalog = auth && provider.filterModels
 				? await models.getAvailable(provider.id).catch(() => models.getModels(provider.id))
 				: models.getModels(provider.id);
@@ -341,7 +327,6 @@ export class Providers {
 		}));
 	}
 
-	/** Discovers a built-in provider's models; custom providers manage their model list explicitly. */
 	#discover(id: string, force = true): Promise<void> {
 		const { models } = this.#services;
 		return this.#lines.run(id, async () => {

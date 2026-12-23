@@ -1,16 +1,10 @@
 import type { ChatSummary } from "../contracts/chat.ts";
 
 type Slot = { chat: number; entry: number };
-/** A user message's versions, oldest first: the chat to open for each, and the one showing. */
 export type VersionSwitch = { slot: Slot; index: number; chats: readonly number[] };
 
 const sameSlot = (a: Slot, b: Slot) => a.chat === b.chat && a.entry === b.entry;
 
-/**
- * The versions of each user message chat `current` shows, keyed by its entry id. `users` are its loaded user entries
- * in order; `from` is the earliest loaded entry while older history is not loaded. A version's resent input is the first
- * user entry after its fork point, which only a loaded fork point can tell.
- */
 export function versionSwitches(chats: readonly ChatSummary[], current: number | undefined, users: readonly number[], from?: number): Map<number, VersionSwitch> {
 	const switches = new Map<number, VersionSwitch>();
 	const byId = new Map(chats.map((chat) => [chat.id, chat]));
@@ -22,7 +16,6 @@ export function versionSwitches(chats: readonly ChatSummary[], current: number |
 		if (from !== undefined && (at === null || from > at)) return undefined;
 		return users.find((id) => at === null || id > at);
 	};
-	// Every ancestor's entries up to a fork point are in this chat's own history, under the same ids.
 	const slotOf = (entry: number): Slot => {
 		let chat = self;
 		while (chat.fork) {
@@ -45,7 +38,6 @@ export function versionSwitches(chats: readonly ChatSummary[], current: number |
 			.sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
 		if (!original || !forks.length) continue;
 		const versions = [original, ...forks];
-		// Which version a chat continues at this message: its own, or its parent's when it branched after that one's input.
 		const known = new Map<number, ChatSummary | undefined>();
 		const versionOf = (chat: ChatSummary): ChatSummary | undefined => {
 			if (known.has(chat.id)) return known.get(chat.id);
@@ -63,7 +55,6 @@ export function versionSwitches(chats: readonly ChatSummary[], current: number |
 		};
 		const index = versions.indexOf(versionOf(self)!);
 		if (index < 0) continue;
-		// A version opens as the most recently active chat that continues it.
 		const targets = versions.map((version, at) => {
 			if (at === index) return self.id;
 			let best = version;

@@ -15,7 +15,6 @@ test("a run cut off by the Engine's eviction finishes on the next Engine, and th
 	let firstRequestStarted = false;
 	const faux = fauxProvider({ models: [{ id: "faux-1" }] });
 	faux.setResponses([
-		// Waits until the closing document aborts it, as the browser does to a page's fetches.
 		async (_request, options) => {
 			firstRequestStarted = true;
 			await new Promise((_resolve, reject) => {

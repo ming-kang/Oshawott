@@ -14,7 +14,6 @@ export function input(selector: string, value: string) {
 	element.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-/** A tool card's text once open: a closed card renders its body when it first opens. */
 export async function openedText(card: Element | null | undefined): Promise<string | undefined> {
 	if (!(card instanceof HTMLDetailsElement)) return undefined;
 	card.open = true;

@@ -49,7 +49,6 @@ async function fixture(responses: FauxResponseStep[], options: { storage?: Stora
 		},
 	});
 	const onError = (error: unknown) => {
-		// Injected failures are reported through `onError` by design; anything else fails the test.
 		if (!/closed|released|aborted|injected/i.test(JSON.stringify(error) + String(error))) throw error;
 	};
 	const broker = await serveBrowser(fakeBrowser(), onError);
@@ -455,7 +454,6 @@ test("Stop deletes only withdrawn inputs' files; a placed steer keeps its attach
 		] }, context);
 		const keptPath = (await until(() => inputOf(queued(f.chat)[0]).attachments[0], "the queued steer")).path;
 		f.release.resolve();
-		// The steer crosses the tool boundary into the transcript while the next request is in flight.
 		await until(() => queued(f.chat).length === 0 && f.faux.state.callCount >= 2 || undefined, "the placed steer");
 		await f.chat.send({ text: "Later", requestId: "follow", whenBusy: "followUp", attachments: [
 			{ id: "dropped", name: "dropped.txt", mimeType: "text/plain", data: utf8.encode("withdrawn") },

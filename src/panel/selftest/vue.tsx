@@ -17,7 +17,6 @@ import { QueueFixture, TranscriptFixture } from "./fixtures.tsx";
 type Step = (name: string, ok: boolean, detail?: string) => void;
 const actions = { suggest: () => {}, openSettings: () => {}, chooseModel: () => {}, readFile: async () => new Uint8Array(), retry: async () => undefined };
 
-// The dev workspace always has Demo. Mount an empty panel and deliver its first catalog after the save.
 export async function testFirstConnection(fixture: HTMLElement, step: Step, demo: ProviderSummary) {
 	const controller = new PanelController(createPanelHost());
 	const { store, session, composer, overlays } = controller;
@@ -243,11 +242,9 @@ export async function testVueComponents(fixture: HTMLElement, step: Step, escape
 		await queue.update(changedDuringEdit);
 		const rebuiltEditor = queue.element.querySelector<HTMLTextAreaElement>("[data-submission-id='12'] .queue-editor")!;
 		const preservedEditor = unchangedEditor && rebuiltEditor === editor && document.activeElement === rebuiltEditor && rebuiltEditor.selectionStart === 4 && rebuiltEditor.selectionEnd === 7;
-		queue.element.querySelector<HTMLSelectElement>("[data-submission-id='12'] .queue-edit-mode")!.value = "steer";
-		queue.element.querySelector<HTMLSelectElement>("[data-submission-id='12'] .queue-edit-mode")!.dispatchEvent(new Event("change"));
 		queue.element.querySelector<HTMLButtonElement>("[data-submission-id='12'] .queue-save")!.click();
 		await until(() => changes.length === 2);
-		step("queue edits preserve drafts and submit atomically", changes[0]?.id === 11 && changes[0]?.whenBusy === "followUp" && preservedEditor && changes[1]?.id === 12 && changes[1]?.text === "Edited follow-up" && changes[1]?.whenBusy === "steer");
+		step("queue edits preserve drafts and submit the text without changing delivery", changes[0]?.id === 11 && changes[0]?.whenBusy === "followUp" && preservedEditor && changes[1]?.id === 12 && changes[1]?.text === "Edited follow-up" && changes[1]?.whenBusy === undefined);
 		await until(() => !queue.element.querySelector<HTMLButtonElement>('[data-submission-id="11"] .queue-cancel')!.disabled);
 		queue.element.querySelector<HTMLButtonElement>('[data-submission-id="11"] .queue-cancel')!.click();
 		await until(() => cancelled.length === 1);

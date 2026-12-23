@@ -15,17 +15,12 @@ export function titleOf(text: string): string {
 	return chars.length > 48 ? `${chars.slice(0, 47).join("")}…` : line;
 }
 
-/**
- * Titles a chat from its input and returns the title to replace by an automatic one, when this is the first input and the
- * title is still the fallback.
- */
-export function noteFirstInput(summary: WorkspaceChat, fallback: string, autoTitle: boolean): string | undefined {
+export function noteFirstInput(summary: WorkspaceChat, fallback: string, autoTitle: boolean): { replaceableTitle: string | undefined } {
 	if (!summary.fallbackTitle && fallback) summary.fallbackTitle = fallback;
 	if (!summary.title) summary.title = summary.fallbackTitle ?? fallback;
-	// The first input is the only title opportunity; it is stored, so a restart or retry never repeats it.
-	if (summary.titleInitialized) return undefined;
+	if (summary.titleInitialized) return { replaceableTitle: undefined };
 	summary.titleInitialized = true;
-	return autoTitle && summary.titleSource === "fallback" && summary.title ? summary.title : undefined;
+	return { replaceableTitle: autoTitle && summary.titleSource === "fallback" && summary.title ? summary.title : undefined };
 }
 
 function generatedTitle(text: string): string {
@@ -39,7 +34,6 @@ interface TitleOptions {
 	readonly timeoutMs?: number;
 }
 
-/** Process-local by design: an Engine interruption leaves the fallback title and never resumes a title request. */
 export class ChatTitles {
 	readonly #options: TitleOptions;
 	readonly #tasks = new Map<number, Promise<void>>();
@@ -52,9 +46,7 @@ export class ChatTitles {
 
 	schedule(chatId: number, submissionId: number, fallback: string) {
 		if (this.#closed || this.#tasks.has(chatId)) return;
-		const task = this.#run(chatId, submissionId as SubmissionId, fallback).catch(() => {
-			// Titles are best-effort: provider errors, timeout, deletion and Engine close never fail the conversation.
-		}).finally(() => {
+		const task = this.#run(chatId, submissionId as SubmissionId, fallback).catch(() => {}).finally(() => {
 			this.#tasks.delete(chatId);
 			this.#controllers.delete(chatId);
 		});
@@ -66,11 +58,6 @@ export class ChatTitles {
 		for (const controller of this.#controllers.values()) controller.abort();
 	}
 
-	/**
-	 * Scheduled only by the commit that marks a chat's first input, which is never repeated, and never resumed after an
-	 * Engine restart, so at most one request is made per chat. Any manual rename changes `titleSource` for good, which
-	 * invalidates an in-flight result.
-	 */
 	async #run(chatId: number, submissionId: SubmissionId, fallback: string) {
 		const { harness } = this.#options;
 		const conversationId = chatId as ConversationId;
@@ -87,7 +74,6 @@ export class ChatTitles {
 		]);
 		if (!target || this.#closed || !replaceable(workspace, chatId, fallback)) return;
 		const view = await target.context(BACKGROUND_CONTEXT);
-		// No title for a failed or interrupted first answer.
 		const answer = view.entries.find((entry) => entry.id === settled.answer);
 		if (answer?.model?.find((message) => message.role === "assistant")?.stopReason !== "stop") return;
 		const ref = agent?.model;
@@ -97,9 +83,7 @@ export class ChatTitles {
 		const controller = new AbortController();
 		this.#controllers.set(chatId, controller);
 		const timeoutMs = this.#options.timeoutMs ?? TITLE_TIMEOUT_MS;
-		// The request is the conversation's own model context plus the title question, so it shares the cached
-		// prefix — system messages carry the prompt and tools — and the provider session. Thinking stays what the
-		// agent uses: a different level would invalidate some providers' message cache.
+		// A thinking level different from the agent's would invalidate some providers' message cache.
 		const thinking = agent?.thinkingLevel ?? "off";
 		const result = await this.#options.models.completeSimple(model, {
 			messages: [...view.messages, { role: "user", timestamp: Date.now(), content: TITLE_REQUEST }],
@@ -123,7 +107,6 @@ export class ChatTitles {
 	}
 }
 
-/** Only a still-enabled preference and an untouched fallback title may be replaced. */
 function replaceable(workspace: WorkspaceState | undefined, chatId: number, fallback: string) {
 	const summary = workspace?.chats.find((chat) => chat.id === chatId);
 	return workspace?.preferences.autoTitle === true && summary?.titleSource === "fallback" && summary.title === fallback;

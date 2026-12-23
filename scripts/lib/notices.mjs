@@ -4,7 +4,6 @@ import { root } from "./paths.mjs";
 
 const LICENSE_FILES = ["LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "LICENCE.md", "license", "license.md"];
 
-/** Include exactly the packages present in this target's initial and lazy JS chunks. */
 export function bundledPackages(metafile) {
 	const packages = new Set();
 	for (const output of Object.values(metafile.outputs)) {

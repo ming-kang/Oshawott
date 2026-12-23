@@ -3,9 +3,11 @@ import type { Entry, FileBackend, FileTx } from "./files.ts";
 
 const STORES = ["meta", "data"] as const;
 
-/** Keys `[chat, path]` of every path that starts with `prefix` (which ends in `/`): up to the next character, `0`. */
-const startingWith = (chat: number, prefix: string) => IDBKeyRange.bound([chat, prefix], [chat, `${prefix.slice(0, -1)}0`], false, true);
-/** Every key of `chat`: arrays sort after strings, so `[chat, []]` is past every `[chat, path]`. */
+const CHARACTER_AFTER_SLASH = "0";
+const startingWith = (chat: number, prefix: `${string}/`) =>
+	IDBKeyRange.bound([chat, prefix], [chat, `${prefix.slice(0, -1)}${CHARACTER_AFTER_SLASH}`], false, true);
+
+/** Arrays sort after strings, so `[chat, []]` is past every `[chat, path]`. */
 const allOf = (chat: number) => IDBKeyRange.bound([chat], [chat, []]);
 
 export class IndexedDbFileBackend implements FileBackend {
@@ -63,7 +65,6 @@ export class IndexedDbFileBackend implements FileBackend {
 			try {
 				Promise.resolve(fn(files)).then((value) => { result = { value }; }, abort);
 			} catch (error) {
-				// A synchronous callback (or put/data cloning) can throw after queueing writes. It must abort too.
 				abort(error);
 			}
 		});

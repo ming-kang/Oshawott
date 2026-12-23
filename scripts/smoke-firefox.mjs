@@ -46,8 +46,7 @@ const browser = await puppeteer.launch({
 });
 let deadline;
 try {
-	// The extension drives itself: installed next to this tab, a dev build opens its panel in self-test mode, which
-	// runs the steps and posts them to /report (WebDriver BiDi cannot reach extension pages in Firefox).
+	// WebDriver BiDi cannot reach extension pages in Firefox.
 	const localTab = await browser.newPage();
 	await localTab.goto(localFile.url);
 	const page = await browser.newPage();

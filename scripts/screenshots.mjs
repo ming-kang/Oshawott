@@ -8,7 +8,7 @@ import { until } from "./lib/smoke.mjs";
 const out = process.argv[2] ?? dist("screenshots");
 const lang = process.env.OSHAWOTT_LANG ?? "zh-CN";
 const zh = lang.startsWith("zh");
-// Chromium on Linux takes its UI language from LANGUAGE, not --lang. An explicit OSHAWOTT_LANG must win over the shell.
+// Chromium on Linux takes its UI language from LANGUAGE, not --lang.
 process.env.LANGUAGE = lang.replace("-", "_");
 await mkdir(out, { recursive: true });
 
@@ -72,7 +72,7 @@ try {
 	await panel.$eval("#scroller", (s) => (s.scrollTop = s.scrollHeight));
 	await both("chat");
 
-	// Editing a user message replaces its bubble with an inline editor that branches the chat.
+	await panel.hover(".msg.user");
 	await panel.click(".msg.user [data-action='edit']");
 	await until("the inline message editor", () => panel.$(".user-edit-text"));
 	await both("edit-message");
@@ -92,7 +92,6 @@ try {
 		if (layout.document > width + 1 || layout.menu.left < 0 || layout.menu.right > width + 1 || layout.menu.top < 0 || layout.menu.bottom > height + 1) {
 			throw new Error(`model popover overflows at ${width}x${height}: ${JSON.stringify(layout)}`);
 		}
-		// The menu hugs its button instead of clearing the whole dock.
 		if (Math.abs(layout.menu.left - layout.button.left) > 1 || Math.abs(layout.button.top - layout.menu.bottom - 8) > 1) {
 			throw new Error(`model popover does not hug its button at ${width}x${height}: ${JSON.stringify(layout)}`);
 		}
@@ -162,7 +161,6 @@ try {
 	await both("files");
 	await panel.click("#files-back");
 
-	// "Steps" runs four tools in one go (the read fails), so the transcript folds the run.
 	await panel.click("#new-chat");
 	await panel.type("#prompt", zh ? "步骤" : "steps");
 	await panel.click("#send");
@@ -175,7 +173,6 @@ try {
 	await panel.$eval('.tool[data-tool="codemode"]', (d) => (d.open = true));
 	await both("run-expanded");
 
-	// The demo model answers "fail" with a scripted 500, so the shared error notice is real engine output.
 	await panel.click("#new-chat");
 	await panel.type("#prompt", "fail");
 	await until("send enabled", () => panel.$eval("#send", (button) => !button.disabled || undefined));

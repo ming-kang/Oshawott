@@ -8,7 +8,6 @@ import { t } from "./i18n/index.ts";
 import { codeBlock } from "./tool-highlight.ts";
 import { h, type IconName } from "./ui.ts";
 
-/** Model text is data, never markup. */
 export interface ToolResult {
 	readonly text: string;
 	readonly isError: boolean;
@@ -22,12 +21,10 @@ export interface ToolBodyView {
 	readonly copyText?: string;
 }
 
-/** A `body` must build safe nodes from `args` and `result` (via `h`/`textContent`) and must never assign model text to `innerHTML`. */
 interface ToolView {
 	readonly icon: IconName | ((args: Record<string, unknown>) => IconName);
 	readonly label: string | ((args: Record<string, unknown>) => string);
 	readonly argsMeta?: (args: Record<string, unknown>) => string | undefined;
-	/** `argsMeta` is what the card showed while the call ran. */
 	readonly resultMeta?: (details: unknown, argsMeta: string, result?: ToolResult) => string | undefined;
 	readonly body?: (args: Record<string, unknown>, result?: ToolResult) => ToolBodyView | undefined;
 }
@@ -97,7 +94,6 @@ const inspectResultMeta = (details: unknown, argsMeta: string): string | undefin
 	return undefined;
 };
 
-/** The element an action touched, by its accessible name: a ref means nothing to the reader. */
 const elementLabel = (details: unknown): string | undefined => {
 	const element = record(record(details)?.element);
 	if (!element || typeof element.role !== "string" || typeof element.name !== "string") return undefined;
@@ -108,11 +104,10 @@ const elementAndInputMeta = (details: unknown, argsMeta: string): string | undef
 	return element && [element, argsMeta].filter(Boolean).join(" · ");
 };
 
-
-/** The `codemode` result header from Durable's `formatResult`: status line, wall time, then the output. */
-export function parseCodemodeResult(text: string): { ok: boolean; seconds: string; output: string } | undefined {
-	const match = /^Script (completed|failed)\nWall time ([\d.]+) seconds\nOutput:\n?([\s\S]*)$/.exec(text);
-	return match ? { ok: match[1] === "completed", seconds: match[2]!, output: match[3]! } : undefined;
+/** The `codemode` result header from Durable's `formatResult`. */
+export function parseCodemodeResult(text: string): { ok: boolean; output: string } | undefined {
+	const match = /^Script (completed|failed)\nWall time [\d.]+ seconds\nOutput:\n?([\s\S]*)$/.exec(text);
+	return match ? { ok: match[1] === "completed", output: match[2]! } : undefined;
 }
 
 type KvRow = readonly [string, Node | string | undefined, boolean?];
@@ -188,7 +183,7 @@ const inspectBody = (_args: Record<string, unknown>, result?: ToolResult): ToolB
 	return {
 		label: inspected.url,
 		content: h("div", { class: "tool-view tv-inspect" }, ...elements,
-			inspected.previewTruncated ? h("div", { class: "tv-note" }, t("tool.inspectPreview")) : null),
+			inspected.previewTruncated ? h("div", { class: "tv-note" }, t("truncated")) : null),
 		copyText: result.text,
 	};
 };
@@ -221,28 +216,27 @@ const fetchBody = (args: Record<string, unknown>, result?: ToolResult): ToolBody
 const codemodeBody = (args: Record<string, unknown>, result?: ToolResult): ToolBodyView | undefined => {
 	const code = typeof args.code === "string" ? args.code : undefined;
 	const parsed = result ? parseCodemodeResult(result.text) : undefined;
-	if (!code && !result) return undefined;
 	const blocks: Node[] = [];
 	if (code) blocks.push(codeBlock(clampedText(code), "javascript", "tool-code"));
 	if (parsed) {
 		const output = parsed.output.trim();
 		const json = output ? prettyJson(output) : undefined;
-		if (blocks.length) blocks.push(h("div", { class: "tool-divider" }));
-		blocks.push(h("div", { class: "tool-view" },
-			h("div", { class: "tv-head" },
-				h("span", { class: "tv-chip", "data-tone": parsed.ok ? "success" : "danger" }, t(parsed.ok ? "tool.done" : "tool.error")),
-				!code ? h("span", { class: "tv-meta" }, t("tool.wallTime", parsed.seconds)) : null,
-			),
-			output ? (json !== undefined
-				? codeBlock(clampedText(json), "json", "tool-code")
-				: h("pre", { class: parsed.ok ? "tv-preview" : "tv-preview error" }, clampedText(output))) : null,
-		));
+		if (output || !parsed.ok) {
+			if (blocks.length) blocks.push(h("div", { class: "tool-divider" }));
+			blocks.push(h("div", { class: "tool-view" },
+				parsed.ok ? null : h("div", { class: "tv-head" }, h("span", { class: "tv-chip", "data-tone": "danger" }, t("tool.error"))),
+				output ? (json !== undefined
+					? codeBlock(clampedText(json), "json", "tool-code")
+					: h("pre", { class: parsed.ok ? "tv-preview" : "tv-preview error" }, clampedText(output))) : null,
+			));
+		}
 	} else if (result) {
 		if (blocks.length) blocks.push(h("div", { class: "tool-divider" }));
 		blocks.push(h("pre", { class: result.isError ? "tool-raw-pre error" : "tool-raw-pre" }, clampedText(result.text)));
 	}
+	if (!blocks.length) return undefined;
 	return {
-		label: code ? "JavaScript" : (parsed ? t("tool.wallTime", parsed.seconds) : undefined),
+		label: code ? "JavaScript" : undefined,
 		content: h("div", { class: "tv-stack" }, ...blocks),
 		copyText: parsed?.output.trim() || result?.text || code || "",
 	};
@@ -379,7 +373,6 @@ const kvBody = (
 	};
 };
 
-/** The element, tool-specific, ref and tab rows shared by the page actions. `rows` places the element row itself. */
 function pageAction(
 	view: Pick<ToolView, "icon" | "label" | "argsMeta">,
 	options: { input?: boolean; tab?: false; rows: (args: Record<string, unknown>, element: KvRow) => readonly KvRow[] },
@@ -585,13 +578,7 @@ const VIEWS: Record<string, ToolView> = {
 		]),
 	},
 	codemode: {
-		icon: "code", label: () => t("tool.code"),
-		resultMeta: (_details, _argsMeta, result) => {
-			if (!result) return undefined;
-			const parsed = parseCodemodeResult(result.text);
-			return parsed ? t("tool.wallTime", parsed.seconds) : undefined;
-		},
-		body: codemodeBody,
+		icon: "code", label: () => t("tool.code"), body: codemodeBody,
 	},
 	read: readView,
 	read_text: readView,
@@ -626,7 +613,6 @@ const VIEWS: Record<string, ToolView> = {
 	},
 };
 
-/** Tool names come from the model, so inherited keys like `constructor` must not resolve. */
 export function toolViewFor(name: string): ToolView | undefined {
 	return Object.hasOwn(VIEWS, name) ? VIEWS[name] : undefined;
 }

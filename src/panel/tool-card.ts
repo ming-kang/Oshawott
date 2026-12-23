@@ -25,7 +25,6 @@ export class ToolCard {
 	#raw = false;
 	#errorLine: HTMLElement | undefined;
 	#status: ToolStatus = "pending";
-	/** The panel is rendered lazily: a closed card only ever updates its summary. */
 	#dirty = true;
 
 	constructor(name: string, args: Record<string, unknown>) {
@@ -45,8 +44,6 @@ export class ToolCard {
 			h("span", { class: "tool-chevron", "aria-hidden": "true" }, icon("chevron", 12)),
 		);
 		this.element = h("details", { class: "tool", "data-tool": name }, this.#summary, this.#body);
-		// Streaming arguments and results rebuild the panel's DOM and re-highlight its code: work that is
-		// wasted while the disclosure is closed. It renders on first open and catches up then.
 		this.element.addEventListener("toggle", () => {
 			if (this.element.open && this.#dirty) this.#renderPanel();
 		});
@@ -58,7 +55,6 @@ export class ToolCard {
 		return this.#status === "done" || this.#status === "error";
 	}
 
-	/** A model may still be streaming the arguments; keep the disclosure and its controls. */
 	setArguments(args: Record<string, unknown>) {
 		this.#args = args;
 		const meta = toolLook(this.#name, args).meta ?? "";

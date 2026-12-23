@@ -26,7 +26,6 @@ export function takeWhere<T>(items: Iterable<T>, keep: (item: T) => boolean, max
 	return [kept, false];
 }
 
-/** Enough raw rows for `shapeGrid` to see a header, the row limit and that more follow. */
 export const RAW_ROWS = LIMITS.rows + 2;
 export const RAW_CELLS = LIMITS.columns + 1;
 

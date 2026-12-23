@@ -8,7 +8,6 @@ import { testToolCards } from "./tool-cards.ts";
 
 type Held = Parameters<typeof testPanel>[0];
 
-/** Dev-only entry, dynamically imported so production builds drop every selftest module. */
 export function installSelftest(held: Held) {
 	const panelTests = (origin?: string) => testPanel(held, origin);
 	(globalThis as { __oshawottTest?: unknown }).__oshawottTest = {

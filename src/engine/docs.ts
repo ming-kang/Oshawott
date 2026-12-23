@@ -3,27 +3,22 @@ import {
 	type ChatFork, DEFAULT_BUSY_MODE, type BusyMode, type ModelRef, PREFERENCE_DEFAULTS, type Preferences, type ProviderProfile, type ThinkingLevel,
 } from "../contracts/chat.ts";
 
-/** `fallback` follows the first message; `manual` and `auto` are never replaced by a generated title. */
 type TitleSource = "fallback" | "manual" | "auto";
-/** Internal list metadata; runtime status is derived from Durable rather than stored here. */
 export type WorkspaceChat = {
 	id: number;
 	title: string;
 	createdAt: number;
-	/** Last user-visible activity: a send, a reset, or a finished run. */
 	updatedAt: number;
 	fallbackTitle?: string;
 	titleSource: TitleSource;
-	/** Set by the first admitted input, the single opportunity for an automatic title. */
 	titleInitialized?: boolean;
-	/** Idempotence key of the forkChat call that created this chat; a retried call returns this chat instead of forking again. */
 	forkRequestId?: string;
-	/** A version's group: the first chat's id. Absent on that first chat and on chats forked before versions existed. */
 	group?: number;
 	fork?: ChatFork;
-	/** On a group's first chat: the version the list shows; absent shows the most recently active one. */
 	shown?: number;
 };
+
+export const groupOf = (chat: WorkspaceChat) => chat.group ?? chat.id;
 
 export type WorkspaceState = {
 	chats: WorkspaceChat[];
@@ -31,11 +26,10 @@ export type WorkspaceState = {
 	defaultThinkingLevel: ThinkingLevel;
 	busyMode: BusyMode;
 	preferences: Preferences;
-	/** Global native Durable instructions, shared by every chat; absent means the built-in text. */
 	instructions?: string;
-	/** Legacy chat deletion intents, migrated to FileDeletesDoc on startup. */
-	pendingFileDeletes?: number[];
 };
+
+export type LegacyWorkspaceState = WorkspaceState & { pendingFileDeletes?: number[] };
 
 type WorkspaceV1 = Omit<WorkspaceState, "chats" | "defaultThinkingLevel" | "busyMode" | "preferences"> & Partial<Preferences> & {
 	chats: (Omit<WorkspaceChat, "updatedAt" | "titleSource"> & { updatedAt?: number; titleSource?: TitleSource })[];
@@ -50,8 +44,6 @@ export const WorkspaceDoc = defineDoc<WorkspaceState>({
 	initial: () => ({
 		chats: [], defaultModel: null, defaultThinkingLevel: "off", busyMode: DEFAULT_BUSY_MODE, preferences: { ...PREFERENCE_DEFAULTS },
 	}),
-	// A v1 document lacks what later releases added; an empty title without a source still follows the first message.
-	// A v2 document has its switches, but not the ones added since.
 	migrate: (value, fromVersion) => {
 		if (fromVersion >= 2) {
 			const current = value as unknown as WorkspaceState;
@@ -77,7 +69,6 @@ export const WorkspaceDoc = defineDoc<WorkspaceState>({
 	checkpointWhen: () => true,
 });
 
-/** Custom provider profiles contain no credentials and are restored before Durable resumes model work. */
 export const ProvidersDoc = defineDoc<{ custom: ProviderProfile[] }>({
 	kind: "oshawott.providers",
 	version: 1,
@@ -88,12 +79,10 @@ export const ProvidersDoc = defineDoc<{ custom: ProviderProfile[] }>({
 
 export type FileDelete = { id: string; chat: number; paths?: string[] };
 
-/**
- * Deletions are recorded in the same commit that removes a chat or the last reference to its files.
- * No paths means clear the whole chat. Keep the original document kind so outstanding attachment intents survive upgrades.
- */
+const LEGACY_FILE_DELETES_KIND = "oshawott.attachment-deletes";
+
 export const FileDeletesDoc = defineDoc<{ pending: FileDelete[] }>({
-	kind: "oshawott.attachment-deletes",
+	kind: LEGACY_FILE_DELETES_KIND,
 	version: 1,
 	scope: "session",
 	initial: () => ({ pending: [] }),
@@ -102,11 +91,8 @@ export const FileDeletesDoc = defineDoc<{ pending: FileDelete[] }>({
 
 export type TargetState = {
 	tabId: number | null;
-	/** The HTTP origin or local document URL the target was bound to; a change re-binds and is noted once. */
 	origin?: string;
-	/** Tabs this chat opened, each with the broker session it was opened under. */
 	opened: { tabId: number; session: string }[];
-	/** The tab group this chat's opened tabs join; absent where grouping is unavailable. */
 	groupId?: number;
 };
 

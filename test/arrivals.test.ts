@@ -10,7 +10,6 @@ const link = () => portLink(fakePortPair()[0]);
 test("a failed summon rejects at once and leaves no timer or waiter behind", async () => {
 	const arrivals = new Arrivals<number>();
 	await assert.rejects(arrivals.obtain(1, 20, BACKGROUND_CONTEXT, async () => { throw new Error("no tab"); }), /no tab/);
-	// The would-be timeout must not surface as an unhandled rejection; a later port is kept for the next consumer.
 	await new Promise((resolve) => setTimeout(resolve, 40));
 	const late = link();
 	arrivals.arrive(1, late);

@@ -58,8 +58,9 @@ export async function testModelManagement(source: Source, origin: string): Promi
 		click("#provider-refresh");
 		phase = "re-probing an existing provider without re-entering the key";
 		const alreadyAdded = await until(() => control<HTMLElement>('#provider-fetch-list [data-model="local-reasoning"][data-added="true"]'));
-		step("re-probing reuses the stored key and marks already-added models", alreadyAdded.querySelector<HTMLInputElement>("input")?.disabled === true);
-		click("#provider-fetch-cancel");
+		step("re-probing reuses the stored key and marks already-added models", alreadyAdded.querySelector("input")?.disabled === true
+			&& alreadyAdded.querySelector("input")?.checked === true);
+		click("#provider-fetch-close");
 
 		phase = "testing Use built-in data on a custom model";
 		click("#provider-add-model");
@@ -101,7 +102,6 @@ export async function testModelManagement(source: Source, origin: string): Promi
 		await until(() => control('#model-menu .menu-item[data-model="local-reasoning"]'));
 		click('#model-menu .menu-item[data-model="local-reasoning"]');
 		await until(() => !document.querySelector("#model-menu"));
-		// The button follows the chosen model a moment after the model menu closes: click until its menu is there.
 		await until(() => {
 			if (!document.querySelector("#thinking-menu")) click("#thinking");
 			return document.querySelector("#thinking-menu [data-level]") ?? undefined;
@@ -155,12 +155,14 @@ export async function testModelManagement(source: Source, origin: string): Promi
 		input("#prompt", "Keep this draft");
 		click("#settings-toggle");
 		(await until(() => control(`.provider[data-provider="${customId}"] .provider-head`))).click();
-		await until(() => control('#provider-manual-models [data-model="local-reasoning"] .pill'));
+		await until(() => control('#provider-manual-models [data-model="local-reasoning"]'));
 		click("#provider-manual-models .btn.danger");
 		click("#provider-save");
 		const impact = await until(() => control(".confirm-dialog .provider-usage"));
-		step("saving a removed in-use model warns about the default and existing chat", impact.textContent.includes(t("settings.usedDefault", "local-reasoning"))
-			&& impact.textContent.includes(t("settings.usedChats", 1, 2)) && impact.querySelectorAll("li").length === 1 && !!control(".confirm-dialog")?.textContent.includes(t("settings.keepHistory")));
+		const affected = [...impact.querySelectorAll("li")].map((item) => item.textContent);
+		step("saving a removed in-use model lists the default and one entry for both chat versions", affected.length === 2
+			&& affected[0] === `${t("settings.defaultModel")} · local-reasoning` && affected[1]!.endsWith("· local-reasoning")
+			&& !!control(".confirm-dialog")?.textContent.includes(t("settings.removedModels", "local-reasoning")), affected.join(" | "));
 		click(".confirm-cancel");
 		await until(() => !control(".confirm-dialog"));
 		step("cancelling keeps the local removal without modifying the saved provider", !control("#provider-manual-models details")
@@ -169,8 +171,8 @@ export async function testModelManagement(source: Source, origin: string): Promi
 		phase = "deleting without migration and recovering the existing chat";
 		click("#provider-delete");
 		const replacement = await until(() => control<HTMLSelectElement>("#provider-replacement"));
-		step("deletion defaults to keeping history without migration", replacement.selectedIndex === 0
-			&& !replacement.querySelector(`[data-provider="${customId}"]`) && !!control(".confirm-dialog")?.textContent.includes(t("settings.keepHistory")));
+		step("deletion lists what is in use and defaults to no migration", replacement.selectedIndex === 0
+			&& !replacement.querySelector(`[data-provider="${customId}"]`) && document.querySelectorAll(".provider-usage li").length === 2);
 		click(".confirm-action");
 		await until(() => !source.providers.value.some((provider) => provider.id === customId) && control("#settings-back"));
 		await until(() => source.defaultModel.value === null && control("#default-model-value")?.textContent === t("settings.defaultUnset"));
@@ -179,10 +181,10 @@ export async function testModelManagement(source: Source, origin: string): Promi
 		step("a cleared default does not mark the available fallback as selected", !control('#model-menu [aria-selected="true"]'));
 		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 		click("#settings-back");
-		await until(() => source.defaultModel.value === null && control("#model-warning .model-recovery button"));
+		await until(() => source.defaultModel.value === null && control("#model-warning button"));
 		step("a disconnected chat names its unavailable model and blocks sending", Boolean(control("#model-warning")?.textContent?.includes("local-reasoning"))
 			&& control<HTMLButtonElement>("#send")?.disabled === true);
-		click("#model-warning .model-recovery button");
+		click("#model-warning button");
 		await until(() => control("#model-menu input"));
 		input("#model-menu input", "demo");
 		await until(() => control('#model-menu .menu-item[data-provider="demo"]'));

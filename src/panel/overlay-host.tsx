@@ -33,16 +33,16 @@ const ConfirmDialog = defineComponent<{ request: Confirmation; dismiss: () => vo
 		props.request.onSuccess?.();
 	};
 	return () => (
-		<dialog class="confirm-dialog" ref={dialog} aria-labelledby="confirm-subject" aria-describedby="confirm-message"
+		<dialog class="confirm-dialog" ref={dialog} aria-labelledby="confirm-subject" aria-describedby={props.request.message ? "confirm-message" : undefined}
 			onCancel={(event) => { event.preventDefault(); cancel(); }}
 			onClick={(event) => { if (event.target === event.currentTarget) cancel(); }}>
 			<div class="confirm-body">
 				<strong id="confirm-subject">{props.request.subject}</strong>
-				<p id="confirm-message">{props.request.message}</p>
+				{props.request.message && <p id="confirm-message">{props.request.message}</p>}
 				{props.request.content?.(pending.value)}
 				{error.value && <div class="confirm-error" role="alert">{error.value}</div>}
 				<div class="confirm-actions">
-					<button class="btn small confirm-cancel" type="button" autofocus disabled={pending.value} onClick={cancel}>{t("settings.cancel")}</button>
+					<button class="btn small confirm-cancel" type="button" autofocus disabled={pending.value} onClick={cancel}>{t("cancel")}</button>
 					<button class="btn small danger confirm-action" type="button" aria-busy={pending.value} disabled={pending.value || props.request.disabled?.()} onClick={submit}>
 						{pending.value && <span class="spinner" />}{props.request.action}
 					</button>
@@ -122,7 +122,6 @@ export const OverlayHost = defineComponent<{ overlays: Overlays }>((props) => {
 	const bindRoot = (key: number, value: unknown) => {
 		const element = elementOf(value);
 		if (element) {
-			// When a popover stacks over a base layer both refs fire; the current overlay wins.
 			const primary = props.overlays.current.value?.key === key;
 			if (!primary && rootKey === props.overlays.current.value?.key) return;
 			root = element;
@@ -152,7 +151,6 @@ export const OverlayHost = defineComponent<{ overlays: Overlays }>((props) => {
 		}
 	}, { flush: "post" });
 
-	// A successful deletion may have removed the control the dialog would restore.
 	watch(props.overlays.confirmation, (request) => {
 		if (!request && document.activeElement === document.body && root?.isConnected) focusable(root)[0]?.focus({ preventScroll: true });
 	}, { flush: "post" });
@@ -196,8 +194,6 @@ export const OverlayHost = defineComponent<{ overlays: Overlays }>((props) => {
 			first.focus({ preventScroll: true });
 		}
 	};
-	// Closing a stacked popover restores its base layer synchronously; the same click must
-	// not then land on the base layer's backdrop and dismiss it too.
 	let swallowBackdropClick = 0;
 	const outside = (event: PointerEvent) => {
 		if (props.overlays.confirmation.value) return;

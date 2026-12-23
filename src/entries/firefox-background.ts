@@ -16,8 +16,7 @@ ext.alarms.onAlarm.addListener(() => {
 	// Waking this page started the Engine, which resumes on open.
 });
 ext.action.onClicked.addListener(() => void (ext.sidebarAction?.toggle?.() ?? ext.sidebarAction?.open()));
-// Test hook: WebDriver cannot reach extension pages, so a dev build installed next to a self-test tab opens its panel
-// in self-test mode, which reports to that tab's server (scripts/smoke-firefox.mjs).
+// WebDriver cannot reach extension pages.
 if (__OSHAWOTT_DEV__) {
 	ext.runtime.onInstalled.addListener(async () => {
 		const tab = (await ext.tabs.query({})).find((t) => t.url?.includes("oshawott-selftest"));

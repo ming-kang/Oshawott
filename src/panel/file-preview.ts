@@ -3,7 +3,6 @@ const IMAGE_MIME: Record<string, string> = {
 	webp: "image/webp", avif: "image/avif", bmp: "image/bmp", svg: "image/svg+xml",
 };
 const TEXT_EXTENSIONS = new Set("txt md json jsonl csv tsv log js mjs ts tsx py css html xml yaml yml sh sql toml ini".split(" "));
-/** Only grammars bundled by markdown-highlight.ts; unknown extensions fall back to plain text. */
 const LANGUAGES: Record<string, string> = {
 	json: "json", jsonl: "json",
 	js: "javascript", mjs: "javascript", ts: "typescript", tsx: "typescript", py: "python",
@@ -16,20 +15,20 @@ type PreviewKind =
 	| { type: "text"; language?: string }
 	| { type: "binary" };
 
-/** Text when the first 8 KB hold no NUL and decode as UTF-8, regardless of extension. */
-function sniffText(bytes: Uint8Array): boolean {
-	let end = Math.min(bytes.length, SNIFF_WINDOW);
-	// A multi-byte sequence sliced by the window edge is not evidence of binary data.
-	for (let i = end - 1; i >= 0 && end - i <= 4; i--) {
+function trimPartialUtf8(bytes: Uint8Array): Uint8Array {
+	for (let i = bytes.length - 1; i >= 0 && bytes.length - i <= 4; i--) {
 		const byte = bytes[i]!;
 		if (byte < 0x80) break;
 		if (byte >= 0xC0) {
 			const length = byte >= 0xF0 ? 4 : byte >= 0xE0 ? 3 : 2;
-			if (i + length > end) end = i;
-			break;
+			return i + length > bytes.length ? bytes.subarray(0, i) : bytes;
 		}
 	}
-	const head = bytes.subarray(0, end);
+	return bytes;
+}
+
+function sniffText(bytes: Uint8Array): boolean {
+	const head = trimPartialUtf8(bytes.subarray(0, SNIFF_WINDOW));
 	if (head.includes(0)) return false;
 	try {
 		new TextDecoder("utf-8", { fatal: true }).decode(head);

@@ -29,10 +29,8 @@ const bundles = {
 	},
 };
 const ICONS = [16, 32, 48, 96, 128].map((size) => `static/icons/icon-${size}.png`);
-const BRAND_SVGS = ["icon.svg", "icon-small.svg", "mascot.svg"].map((name) => `static/icons/${name}`);
 const SHARED_STATICS = [
-	"static/panel.html", ...ICONS, ...BRAND_SVGS, "node_modules/quickjs-wasi/quickjs.wasm",
-	// Binary distributions retain notices even though bundled JS omits license banners.
+	"static/panel.html", ...ICONS, "static/icons/mascot.svg", "node_modules/quickjs-wasi/quickjs.wasm",
 	"static/MARKDOWN-NOTICES.txt", "static/fonts/COMMIT-MONO-LICENSE.txt",
 ];
 const statics = {
@@ -45,13 +43,12 @@ async function buildTarget(target) {
 	const out = await freshDir(target);
 	const chunks = new Set();
 	const panelPackages = new Set();
-	const chromeTarget = target === "chromium" ? "chrome120" : "firefox140";
+	const chromeTarget = target === "chromium" ? "chrome123" : "firefox140";
 
 	const entries = Object.entries(bundles[target]).map(async ([file, [entry, format]]) => {
 		const result = await build({
 			entryPoints: { [file.replace(/\.js$/, "")]: join(root, entry) },
 			outdir: out,
-			// Markdown enrichers are local lazy chunks, not remote code or a startup cost.
 			splitting: file === "panel.js",
 			chunkNames: "chunks/[name]-[hash]",
 			metafile: true,
@@ -69,9 +66,7 @@ async function buildTarget(target) {
 				__VUE_PROD_HYDRATION_MISMATCH_DETAILS__: "false",
 				"process.env.NODE_ENV": JSON.stringify(dev ? "development" : "production"),
 			},
-			// TSX keeps panel type-checking on TypeScript 7; vue-tsc cannot consume it yet.
 			...(file === "panel.js" ? { jsx: "automatic", jsxImportSource: "vue" } : {}),
-			// SDK code paths for Node (proxies, files) that a browser never takes.
 			external: ["node:*"],
 			plugins: [piOAuth(), piNodeOnly()],
 			logLevel: "warning",
@@ -84,8 +79,6 @@ async function buildTarget(target) {
 		}
 	});
 
-	// esbuild's CSS minifier is purely lexical: it never reorders or merges rules, so the source rule
-	// sequence the cascade layers rely on survives minification intact.
 	const panelCss = build({
 		entryPoints: [join(root, "static/panel.css")],
 		outfile: join(out, "panel.css"),
@@ -98,8 +91,6 @@ async function buildTarget(target) {
 		logLevel: "warning",
 	});
 
-	// KaTeX CSS and fonts are fetched only when a formula is present. Both targets support WOFF2;
-	// omit the legacy WOFF/TTF alternatives rather than distributing three copies of every font.
 	const katexCss = build({
 		entryPoints: [join(root, "node_modules/katex/dist/katex-swap.css")],
 		outfile: join(out, "katex.css"), bundle: true, minify: !dev, legalComments: "none",

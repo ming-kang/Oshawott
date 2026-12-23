@@ -4,19 +4,6 @@ import { type FenceEnricher, type FenceHost, registerFence } from "./markdown-fe
 import { t } from "./i18n/index.ts";
 import { h } from "./ui.ts";
 
-/**
- * The Mermaid fence enricher. Mermaid is imported lazily so it ships as its own chunk and loads
- * only when a ```mermaid fence actually finalizes; the bundled grammar renders entirely locally,
- * with no remote CDN or font fetch. Diagram source is model-authored, so it is parsed with
- * Mermaid's `strict` security level and the resulting SVG is re-checked before it enters the DOM.
- * Any failure keeps the plain source visible, so the panel never depends on Mermaid succeeding.
- *
- * CSP: Mermaid 12 renders through DOM/SVG APIs, not `eval`/`new Function`, on the standard diagram
- * path (its bundled d3-dsv CSV helper is the only `new Function`, and Mermaid never calls it). The
- * panel CSP stays `script-src 'self'` with no `unsafe-eval`; a CSP-blocked render just falls back.
- */
-
-/** Mermaid diagrams beyond this size keep the plain code display: layout and sanitization get expensive. */
 const MAX_SOURCE = 20_000;
 let nextId = 0;
 
@@ -33,13 +20,11 @@ function renderDiagram(id: string, source: string) {
 	return renders.run(async () => {
 		const mermaid = await loadMermaid();
 		mermaid.initialize({
-			startOnLoad: false,            // never auto-scan the panel DOM for `.mermaid` nodes
-			securityLevel: "strict",       // sanitize model-authored labels; strip scripts, handlers and foreign HTML
-			suppressErrorRendering: true,  // surface failures through our own fallback, not an injected error diagram
-			htmlLabels: false,             // render labels as SVG text, avoiding foreignObject HTML entirely
+			startOnLoad: false,
+			securityLevel: "strict",
+			suppressErrorRendering: true,
+			htmlLabels: false,
 			theme: resolvedTheme(),
-			// No icon packs, web fonts or CDN URLs are configured: the whole diagram renders from the
-			// bundled chunk with only system fonts, so nothing leaves the extension origin.
 		});
 		return mermaid.render(id, source);
 	});
@@ -51,11 +36,6 @@ function resolvedTheme(): "dark" | "default" {
 	return dark ? "dark" : "default";
 }
 
-/**
- * Parse Mermaid's SVG string as XML (never as HTML, and never through `innerHTML`), confirm it is a
- * single SVG root, then strip anything that could execute. Mermaid's `strict` level already
- * sanitizes model-authored labels; this is defense in depth so no script or handler can survive.
- */
 function safeDiagram(svg: string): Element {
 	const parsed = new DOMParser().parseFromString(svg, "image/svg+xml");
 	const root = parsed.documentElement;
@@ -66,8 +46,6 @@ function safeDiagram(svg: string): Element {
 
 function stripUnsafe(node: Element) {
 	const tag = node.tagName.toLowerCase();
-	// Diagram labels are SVG text, never embedded documents. Remote SVG images would also
-	// bypass the Markdown image-by-image consent rule, so they are not part of this format.
 	if (["script", "foreignobject", "iframe", "object", "embed", "image"].includes(tag)) { node.remove(); return; }
 	for (const attribute of [...node.attributes]) {
 		const name = attribute.name.toLowerCase();

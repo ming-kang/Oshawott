@@ -6,14 +6,11 @@ dist/
 *.tsbuildinfo
 *.cpuprofile
 
-# Environment
 .env
 
-# Plans
 todo.md
 plans/
 
-# Editor files
 .vscode/
 .zed/
 .idea/
@@ -22,6 +19,5 @@ plans/
 *.swo
 *~
 
-# Package specific
 .npm/
 .nyc_output/

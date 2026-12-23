@@ -18,7 +18,6 @@ for (const [name, grammar] of Object.entries({ bash, css, diff, go, javascript, 
 hljs.registerAliases(["sh", "shell", "zsh"], { languageName: "bash" });
 hljs.registerAliases(["tsx"], { languageName: "typescript" });
 
-/** Only a declared, bundled grammar. Never auto-detect or inject model-authored HTML. */
 export function highlight(source: string, language: string): string | undefined {
 	if (!hljs.getLanguage(language)) return;
 	try {

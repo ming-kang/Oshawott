@@ -3,7 +3,6 @@ type ErrorKind = "auth" | "rate_limit" | "overloaded" | "server" | "bad_request"
 export type ErrorDescription = {
 	status?: number;
 	kind: ErrorKind;
-	/** The provider's own message when one can be found, otherwise the raw text. */
 	summary: string;
 };
 
@@ -26,7 +25,6 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const text = (value: unknown): string | undefined => typeof value === "string" && value.trim() ? value.trim() : undefined;
 const code = (value: unknown): number | undefined => typeof value === "number" && value >= 100 && value <= 599 ? value : undefined;
 
-/** Read an HTTP status and human summary out of the shapes model providers put in `errorMessage`. */
 export function describeError(raw: string): ErrorDescription {
 	const trimmed = raw.trim();
 	const match = /^(\d{3})\s*:?\s*([\s\S]*)$/.exec(trimmed);
@@ -45,8 +43,7 @@ export function describeError(raw: string): ErrorDescription {
 				if (type) kind = TYPE_KIND[type];
 				status ??= code(parsed.status) ?? (isRecord(error) ? code(error.status) : undefined);
 			}
-		} catch {
-		}
+		} catch {}
 	}
 	if (status !== undefined) kind = STATUS_KIND[status] ?? (status >= 500 && status <= 599 ? "server" : kind);
 	if (kind === undefined || kind === "server") {

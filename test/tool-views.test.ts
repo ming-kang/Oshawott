@@ -26,9 +26,9 @@ test("the wait result stays readable after the target tab changes sites", () => 
 	assert.notEqual(view?.resultMeta?.(details, "#ready", result), undefined);
 });
 
-test("the codemode result header parses into status, wall time and output", () => {
+test("the codemode result header parses into status and output", () => {
 	const done = parseCodemodeResult('Script completed\nWall time 1.5 seconds\nOutput:\n{"a":1}');
-	assert.deepEqual(done, { ok: true, seconds: "1.5", output: '{"a":1}' });
+	assert.deepEqual(done, { ok: true, output: '{"a":1}' });
 	const failed = parseCodemodeResult("Script failed\nWall time 0.2 seconds\nOutput:\nError: boom\n    at run");
 	assert.equal(failed?.ok, false);
 	assert.equal(failed?.output, "Error: boom\n    at run");

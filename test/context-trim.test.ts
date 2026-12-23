@@ -35,7 +35,6 @@ test("a superseded page read shrinks to a stub; the latest and a different scope
 	];
 	const trimmed = trimPageReads(messages);
 	assert.notEqual(trimmed, messages);
-	// The superseded read keeps its Title/URL lines and the note, not the stale body or elements.
 	assert.equal(
 		textOf(trimmed[1]!),
 		"Title: Example\nURL: https://a/\n[Outdated: a later page_snapshot with the same scope replaced this result; refs stay stable, so read the newer one.]",
@@ -71,7 +70,6 @@ test("legacy reads participate in trimming without using URLs from their body", 
 test("old page_screenshot images leave a note, in chunks of three", () => {
 	const messages: Message[] = [...shot("s1"), ...shot("s2"), ...shot("s3"), ...shot("s4"), ...shot("s5"), ...shot("s6"), ...shot("s7")];
 	const trimmed = trimPageReads(messages);
-	// Seven images keep the newest three and three more of the chunk: the oldest three become notes.
 	for (const [call, index] of [["s1", 1], ["s2", 3], ["s3", 5]] as const) {
 		assert.equal(textOf(trimmed[index]!), `Screenshot ${call}\n[Earlier screenshot removed to save context.]`, `${call} stubbed`);
 	}

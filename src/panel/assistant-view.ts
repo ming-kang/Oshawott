@@ -10,7 +10,6 @@ type Part =
 	| { type: "thinking"; element: HTMLDetailsElement; markdown: MarkdownView; label: HTMLElement }
 	| { type: "toolCall"; element: HTMLDetailsElement; card: ToolCard; id: string; name: string };
 
-/** Content parts, disclosures and code controls survive both streaming and finalization. */
 export class AssistantView {
 	readonly element = h("div", { class: "native-view" });
 	#parts = new Map<string, Part>();

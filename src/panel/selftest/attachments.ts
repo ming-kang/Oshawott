@@ -8,7 +8,6 @@ const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQU
 const bytes = (base64: string) => Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
 const chips = () => [...document.querySelectorAll<HTMLElement>("#attachment-tray .attachment-chip:not(.attachment-error)")];
 
-/** Real composer events on both browsers; no privileged test-only attachment API. */
 export async function testAttachmentComposer(): Promise<AttachmentTestStep[]> {
 	const steps: AttachmentTestStep[] = [];
 	const step = (name: string, ok: boolean, detail = "") => steps.push({ name, ok, ...(detail ? { detail } : {}) });
@@ -21,7 +20,7 @@ export async function testAttachmentComposer(): Promise<AttachmentTestStep[]> {
 		const input = document.querySelector<HTMLInputElement>("#attachment-input")!;
 		input.files = transfer.files;
 		input.dispatchEvent(new Event("change", { bubbles: true }));
-		const failure = await until(() => document.querySelector("#attachment-tray .attachment-error .attachment-size"));
+		const failure = await until(() => document.querySelector("#attachment-tray .attachment-error .attachment-message"));
 		step("attachment errors use the panel language and preserve the file name", chips().length === 1
 			&& failure.textContent === t("problem.encoding", "broken.txt"), failure.textContent ?? "");
 		click("#attachment-tray .attachment-error button");
@@ -84,7 +83,8 @@ export async function testAttachmentComposer(): Promise<AttachmentTestStep[]> {
 		click("#files-toggle");
 		await until(() => document.querySelector('.file-row[data-path$="notes.txt"]'));
 		step("attachments are visible in the existing file lifecycle", Boolean(document.querySelector('.file-row[data-path$="pixel.png"]') && document.querySelector('.file-row[data-path$="table.csv"]')));
-		const before = document.querySelector(".files-summary")?.textContent;
+		const rows = () => [...document.querySelectorAll<HTMLElement>(".file-row")].map((row) => row.dataset.path!).sort();
+		const before = rows();
 		const batch = new DataTransfer();
 		batch.items.add(new File(["local"], "direct.txt"));
 		batch.items.add(new File(["duplicate"], "direct.txt"));
@@ -93,10 +93,9 @@ export async function testAttachmentComposer(): Promise<AttachmentTestStep[]> {
 		picker.files = batch.files;
 		picker.dispatchEvent(new Event("change", { bubbles: true }));
 		await until(() => document.querySelector('.file-row[data-path="direct.png"]'));
-		const summary = document.querySelector(".files-summary")?.textContent;
-		step("direct upload reports collisions, continues the batch and updates usage without composing a message",
+		step("direct upload reports collisions, continues the batch and lists new files without composing a message",
 			picker.multiple && !picker.value && !!document.querySelector("#files [role=alert]")?.textContent.includes("direct.txt")
-			&& !!summary?.includes("100 MiB") && before !== summary && !chips().length && !prompt.value);
+			&& rows().join() === [...before, "direct.png", "direct.txt"].sort().join() && !chips().length && !prompt.value);
 		for (const path of ["direct.png", "direct.txt"]) click(`.file-row[data-path="${path}"] .file-select`);
 		await until(() => document.querySelector("#files-delete-selected"));
 		click("#files-delete-selected");
@@ -109,8 +108,7 @@ export async function testAttachmentComposer(): Promise<AttachmentTestStep[]> {
 		await until(() => document.querySelector(".confirm-action"));
 		click(".confirm-action");
 		await until(() => !document.querySelector(".confirm-dialog"));
-		step("one confirmation restores original usage and leaves attachments intact", before === document.querySelector(".files-summary")?.textContent
-			&& !document.querySelector('.file-row[data-path^="direct."]') && !!document.querySelector('.file-row[data-path$="notes.txt"]'));
+		step("one confirmation removes only the selected files and clears the selection", rows().join() === before.join() && !document.querySelector("#files-delete-selected"));
 		click("#files-back");
 	} catch (error) {
 		step("attachment browser self-test", false, String(error));

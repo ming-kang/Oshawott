@@ -12,15 +12,13 @@ type OverlayPlacement = {
 	props?: Record<string, unknown>;
 	align?: "end";
 	boundary?: HTMLElement;
-	/** Stacking popovers float above an open drawer/sheet instead of replacing it. */
 	stack?: boolean;
 };
-/** `resumed` marks a drawer/sheet restored under a closing popover: the host must not re-focus it. */
 export type ActiveOverlay = OverlayPlacement & { key: number; resumed?: boolean; guard?: { dirty: () => boolean; saving: () => boolean } };
 
 export type Confirmation = {
 	subject: string;
-	message: string;
+	message?: string;
 	action: string;
 	content?: (pending: boolean) => VNodeChild;
 	disabled?: () => boolean;
@@ -32,7 +30,6 @@ export type Confirmation = {
 export class Overlays {
 	readonly confirmation = shallowRef<Confirmation>();
 	readonly current = shallowRef<ActiveOverlay>();
-	/** The drawer/sheet a popover sits above; kept mounted so closing the popover lands back on it. */
 	readonly under = shallowRef<ActiveOverlay>();
 	#key = 0;
 
@@ -62,7 +59,7 @@ export class Overlays {
 		if (this.confirmation.value) return Promise.resolve(false);
 		return new Promise<boolean>((resolve) => {
 			this.confirmation.value = {
-				subject: t("discard.title"), message: t("discard.message"), action: t("discard.action"),
+				subject: t("discard.title"), action: t("discard.action"),
 				onSuccess: () => resolve(true), onCancel: () => resolve(false),
 			};
 		});
@@ -98,12 +95,10 @@ export class Overlays {
 			this.under.value = active;
 			this.current.value = undefined;
 		} else if (placement.stack && active?.kind === "popover") {
-			// Replacing a stacked popover keeps the layer underneath it.
 			this.current.value = undefined;
 			active.anchor.setAttribute("aria-expanded", "false");
 		} else {
 			this.#close(false);
-			// close() may have restored a base layer; it goes away too.
 			this.current.value?.anchor.setAttribute("aria-expanded", "false");
 			this.current.value = undefined;
 		}

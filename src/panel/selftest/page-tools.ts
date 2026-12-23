@@ -3,7 +3,6 @@ import { ext } from "../../platform/webext.ts";
 type Step = { name: string; ok: boolean; detail?: string };
 export type PageCall = (tabId: number, tool: string, args: object) => Promise<any>;
 
-/** The page tools against a real tab: shared by both browsers' smoke tests. */
 export async function testPageTools(origin: string, call: PageCall): Promise<Step[]> {
 	const steps: Step[] = [];
 	const step = (name: string, ok: boolean, detail?: string) => steps.push({ name, ok, ...(detail ? { detail } : {}) });
@@ -11,7 +10,6 @@ export async function testPageTools(origin: string, call: PageCall): Promise<Ste
 	let tabId: number | undefined;
 	const page = (tool: string, args: object) => call(tabId!, tool, args);
 	const rejection = (tool: string, args: object) => page(tool, args).then(() => "", (error: unknown) => String((error as Error)?.message ?? error).split("\n")[0]!);
-	/** Loads `path` in the test tab; only its own completion counts, never an earlier load's. */
 	const visit = async (path: string) => {
 		const url = `${base}${path}`;
 		let listener: Parameters<typeof ext.tabs.onUpdated.addListener>[0] | undefined;

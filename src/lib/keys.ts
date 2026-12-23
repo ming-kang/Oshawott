@@ -1,5 +1,3 @@
-// Keys as KeyboardEvent names them, with what a US keyboard sends for each: native input presses them by these.
-
 export interface KeyDefinition { key: string; code: string; keyCode: number; text?: string; location?: number }
 
 const NAMED: Record<string, [code: string, keyCode: number, text?: string, location?: number]> = {
@@ -14,7 +12,6 @@ const ALIASES: Record<string, string> = {
 	Space: " ", Spacebar: " ", Esc: "Escape", Return: "Enter", Del: "Delete", Up: "ArrowUp", Down: "ArrowDown",
 	Left: "ArrowLeft", Right: "ArrowRight", Ctrl: "Control", Cmd: "Meta", Command: "Meta", Option: "Alt",
 };
-/** US layout punctuation: the key's code and key code, and the character it gives with Shift. */
 const PUNCTUATION: Record<string, [code: string, keyCode: number, shifted: string]> = {
 	"-": ["Minus", 189, "_"], "=": ["Equal", 187, "+"], "[": ["BracketLeft", 219, "{"], "]": ["BracketRight", 221, "}"],
 	"\\": ["Backslash", 220, "|"], ";": ["Semicolon", 186, ":"], "'": ["Quote", 222, "\""], ",": ["Comma", 188, "<"],
@@ -22,7 +19,6 @@ const PUNCTUATION: Record<string, [code: string, keyCode: number, shifted: strin
 };
 const SHIFTED_DIGITS = ")!@#$%^&*(";
 
-/** A key named as KeyboardEvent's `key` (Enter, ArrowDown, a, …), with the code a US keyboard sends for it. */
 export function keyDefinition(name: string): KeyDefinition {
 	const key = ALIASES[name] ?? name;
 	const named = NAMED[key];
@@ -41,7 +37,6 @@ export function keyDefinition(name: string): KeyDefinition {
 	return { key, code: "", keyCode: 0, text: key };
 }
 
-/** Whether native input can press `name`: a named key or a single character. */
 export function knownKey(name: string): boolean {
 	try {
 		keyDefinition(name);

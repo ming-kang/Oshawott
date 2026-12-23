@@ -82,17 +82,9 @@ div.setting-row {
 	max-width: 100%;
 }
 
-.setting-row small,
 .setting-value {
 	color: var(--text-2);
 	font: var(--font-ui-secondary);
-}
-
-.setting-row small {
-	display: block;
-}
-
-.setting-value {
 	margin-left: auto;
 	text-align: right;
 	overflow-wrap: anywhere;
@@ -119,11 +111,6 @@ div.setting-row {
 
 #settings-instructions-label {
 	margin-right: auto;
-}
-
-.unsaved {
-	color: var(--warn);
-	font: var(--font-ui-secondary);
 }
 
 .instructions-actions {
@@ -227,7 +214,7 @@ div.setting-row {
 	padding-bottom: var(--space-2);
 }
 
-.provider-notice .provider-status {
+:is(.provider-notice, .provider-fetch-head) .provider-status {
 	flex: 1;
 	margin: 0;
 	overflow-wrap: anywhere;
@@ -250,11 +237,6 @@ div.setting-row {
 	color: var(--text-3);
 	font: var(--font-ui-tertiary);
 	font-weight: var(--weight-medium);
-}
-
-.pill[data-on] {
-	background: var(--success-soft);
-	color: var(--success);
 }
 
 .input {

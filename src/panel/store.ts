@@ -5,15 +5,11 @@ import { ConversationTranscript, type TranscriptItem as DurableTranscriptItem, t
 import { DEFAULT_BUSY_MODE, PREFERENCE_DEFAULTS, type ApprovalView, type BusyMode, type ChatConfiguration, type ChatSummary, type LoginView, type ModelRef, type Preferences, type ProviderSummary, type ThinkingLevel } from "../contracts/chat.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import type { ChatSession, WorkspaceRef } from "./session.ts";
-import { availableModel, clampThinking, configuredProviders, sameModel, shownModel, supportedThinkingLevels } from "./models.ts";
+import { availableModel, clampThinking, configuredProviders, newChatModel, sameModel, supportedThinkingLevels } from "./models.ts";
 import { watchMember } from "./watch-member.ts";
 
 export type QueueItem = Extract<InboxItem, { mode: BusyMode }>;
 
-/**
- * The panel's only read model. Chord members remain owned by ChatSession; computed selectors
- * republish only the value a component uses, so a streaming token does not redraw settings.
- */
 export class PanelStore {
 	readonly #session: ChatSession;
 	readonly #transcript = shallowRef<TranscriptView | null>(null);
@@ -61,7 +57,7 @@ export class PanelStore {
 		this.model = computed((previous) => {
 			if (!this.loaded.value) return undefined;
 			const next = this.id.value === undefined
-				? shownModel(this.providers.value, this.defaultModel.value ?? undefined)
+				? newChatModel(this.providers.value, this.defaultModel.value ?? undefined)
 				: this.#agent.value?.model;
 			return sameModel(previous, next) ? previous : next;
 		});
@@ -84,12 +80,10 @@ export class PanelStore {
 		this.target = computed(() => session.target.value);
 	}
 
-	/** Whether the visible chat already runs with `configuration`. */
 	matchesChat(configuration: ChatConfiguration) {
 		return sameModel(this.#agent.value?.model, configuration.model) && (this.#agent.value?.thinkingLevel ?? "off") === configuration.thinkingLevel;
 	}
 
-	/** Whether the Workspace default already equals `configuration`. */
 	matchesDefault(configuration: ChatConfiguration) {
 		return sameModel(this.defaultModel.value ?? undefined, configuration.model) && this.#defaultThinking.value === configuration.thinkingLevel;
 	}
@@ -115,7 +109,6 @@ export class PanelStore {
 		]);
 	}
 
-	/** A chat switch drops all client-side transcript pages along with its remote reference. */
 	beginConversation(id: number | undefined) {
 		this.conversationKey.value++;
 		this.#history = id === undefined ? undefined : new ConversationTranscript(async (query, limit, context) => {
@@ -126,7 +119,6 @@ export class PanelStore {
 		this.#transcript.value = null;
 	}
 
-	/** Merge one watched window synchronously; committed entries are immutable and are retained by the transcript. */
 	publishView() {
 		const view = this.#session.view;
 		this.#transcript.value = view && this.#history ? { ...this.#history.merge(view) } : null;

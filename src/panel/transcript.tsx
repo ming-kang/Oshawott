@@ -3,7 +3,7 @@ import type { AssistantMessage, ImageContent, UserMessage } from "@earendil-work
 import { ToolResultEntry, type EntryId, type EntryRecord, type RunFailure, type RunFailureReason } from "@earendil-works/pi-durable";
 import { isImageAttachment, type AttachmentRef, USER_ENTRY, userInput } from "../lib/attachments.ts";
 import { fromBase64 } from "../lib/base64.ts";
-import { blobPart, formatBytes } from "../lib/bytes.ts";
+import { blobPart } from "../lib/bytes.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { AssistantView } from "./assistant-view.ts";
 import { CopyButton, Icon, Mascot, NativeView } from "./components.tsx";
@@ -47,7 +47,7 @@ const RetryButton = defineComponent({
 
 const ErrorNotice = defineComponent({
 	props: {
-		controller: { type: Object as PropType<PanelController> },
+		controller: { type: Object as PropType<PanelController>, required: true },
 		tone: { type: String as PropType<"error" | "warn">, required: true },
 		raw: { type: String, required: true },
 		raws: { type: Array as PropType<readonly string[]> },
@@ -67,21 +67,25 @@ const ErrorNotice = defineComponent({
 		const raws = () => [...new Set(props.raws?.length ? props.raws : [props.raw])];
 		const description = () => describeError(props.raw);
 		const headline = () => errorHeadline(description());
+		const auth = () => description().kind === "auth";
 		const notice = (tone: "error" | "warn", role: "alert" | "status") => (
 			<div class="notice" data-tone={tone} data-reason={props.reason} role={role}>
 				<span class="notice-icon"><Icon name="alert" size={16} /></span>
 				<div class="notice-body">
-					<div class="notice-headline">{headline()}</div>
-					{props.retryAt !== undefined && <div class="notice-retry">{t("live.retryIn", Math.max(0, Math.round((props.retryAt - now.value) / 1000)))}</div>}
+					<div class="notice-headline">{headline()}
+						{props.retryAt !== undefined && <span class="notice-retry">{t("live.retryIn", Math.max(0, Math.round((props.retryAt - now.value) / 1000)))}</span>}</div>
 					{description().summary && <div class="notice-summary">{description().summary}</div>}
 					<details class="notice-raw">
 						<summary><Icon name="chevron" size={13} />{t("error.showRaw")}</summary>
 						<div class="notice-raw-body">
-							<div class="notice-raw-head"><CopyButton text={raws().join("\n\n")} /></div>
+							<CopyButton text={raws().join("\n\n")} />
 							{raws().map((part) => <pre>{part}</pre>)}
 						</div>
 					</details>
-					{props.retryable && props.controller && <RetryButton controller={props.controller} />}
+					{(props.retryable || auth()) && <div class="notice-actions">
+						{props.retryable && <RetryButton controller={props.controller} />}
+						{auth() && <button class="btn small" type="button" onClick={() => props.controller.openSettings()}>{t("model.manage")}</button>}
+					</div>}
 				</div>
 			</div>
 		);
@@ -129,8 +133,7 @@ const UserAttachment = defineComponent({
 				}}>
 				{preview.value ? <img class="user-attachment-preview" src={preview.value} alt="" />
 					: failed.value ? <Icon name="alert" size={17} /> : isImageAttachment(props.attachment) ? <span class="attachment-loading"><span class="spinner" /></span> : <Icon name="file" size={18} />}
-				<span class="user-attachment-copy"><span class="attachment-name">{props.attachment.name}</span>
-					<span class="attachment-size">{formatBytes(props.attachment.size)}{props.attachment.lines !== undefined ? ` · ${t("attachments.lines", props.attachment.lines)}` : ""}</span></span>
+				<span class="attachment-name">{props.attachment.name}</span>
 				<Icon name="download" size={14} />
 				{failed.value && <span class="sr-only">{t("files.download")}</span>}
 			</button>
@@ -223,11 +226,10 @@ const UserRow = defineComponent({
 										<Icon name={isImageAttachment(attachment) ? "eye" : "file"} size={12} /><span>{attachment.name}</span>
 									</span>
 								))}
-								<span class="user-edit-note">{t("msg.attachmentsKept")}</span>
 							</div>}
 							<div class="user-edit-actions">
 								<button class="btn small ghost user-edit-cancel" type="button" disabled={disabled}
-									onClick={cancel}>{t("settings.cancel")}</button>
+									onClick={cancel}>{t("cancel")}</button>
 								<button class="btn small primary user-edit-send" type="button" disabled={disabled || !props.controller.store.ready.value || (!draft.value.trim() && !attachments.length)}
 									onClick={() => void send(attachments)}>{t("composer.send")}</button>
 							</div>
@@ -263,7 +265,6 @@ const AssistantRow = defineComponent({
 		controller: { type: Object as PropType<PanelController>, required: true }, item: { type: Object as PropType<TranscriptItem>, required: true },
 		cards: { type: Object as PropType<Map<string, ToolCard>>, required: true }, syncCards: { type: Function as PropType<() => void>, required: true },
 		notice: { type: Object as PropType<ErrorNoticeSpec> },
-		/** The committed user entry this turn answers; absent before the first loaded user entry. */
 		forkFrom: Number,
 		disabled: Boolean,
 	},
@@ -377,7 +378,7 @@ const FailureNotice = defineComponent({
 				<div class="notice" data-tone="error" data-reason={failure.reason} role="alert">
 					<span class="notice-icon"><Icon name="alert" size={16} /></span>
 					<div class="notice-body"><div>{label ? t(label) : t("failure.other", failure.reason)}</div>{failure.detail && <div class="notice-detail">{failure.detail}</div>}
-						{failure.reason === "no_model" ? <button class="btn small" type="button" onClick={() => props.controller.openModelMenu()}>{t("failure.chooseModel")}</button>
+						{failure.reason === "no_model" ? <button class="btn small" type="button" onClick={() => props.controller.openModelMenu()}>{t("model.choose")}</button>
 							: <RetryButton controller={props.controller} />}
 					</div>
 				</div>

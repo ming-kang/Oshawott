@@ -17,7 +17,6 @@ import {
 
 type ToolResult = { role: "toolResult"; toolName: string; isError: boolean; details?: unknown; content: { type: string; text?: string }[] };
 
-/** An Engine with a scripted model, a browser of `tabs` (the first is active) and one page that counts its clicks. */
 async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>; page?: Partial<PageMembers>; fetch?: typeof fetch; files?: FileBackend; storage?: Storage; vision?: false; now?: () => number } = {}) {
 	const opened: string[] = [];
 	const clicks: number[] = [];
@@ -67,12 +66,10 @@ async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>
 	const chatId = await panel.workspace.createChat({}, context);
 	let chat = await panel.chat(chatId);
 	let request = 0;
-	/** Sends a prompt the model answers with one tool call. */
 	const start = async (tool: string, args: Record<string, unknown>, tabId?: number) => {
 		faux.setResponses([fauxAssistantMessage(fauxToolCall(tool, args as never), { stopReason: "toolUse" }), fauxAssistantMessage("Done.")]);
 		await chat.send({ text: "go", requestId: `r${++request}`, ...(tabId === undefined ? {} : { tabId }) }, context);
 	};
-	/** Sends a prompt the model answers with one tool call, and returns that call's result once the run has ended. */
 	const call = async (tool: string, args: Record<string, unknown>, tabId?: number, during?: () => Promise<void>) => {
 		const before = chat.view.value?.entries.length ?? 0;
 		await start(tool, args, tabId);
@@ -85,7 +82,6 @@ async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>
 		const results = (chat.view.value?.entries ?? []).filter((entry) => entry.kind === "pi.tool-result");
 		return results.at(-1)!.model![0] as unknown as ToolResult;
 	};
-	/** Waits for the pending approval and answers it. */
 	const decide = async (decision: "allow" | "deny", check?: (asked: ApprovalView) => void) => {
 		const [asked] = await until(() => chat.approvals.value.length ? chat.approvals.value : undefined, "the approval request");
 		check?.(asked!);
@@ -95,7 +91,6 @@ async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>
 		get workspace() { return panel.workspace; },
 		get chat() { return chat; },
 		chatId, start, call, clicks, opened, decide, faux,
-		/** Closes the Engine and opens another on the same storage, as when the browser recycles it. */
 		restart: async () => {
 			await panel.close();
 			await engine.close();
@@ -200,7 +195,6 @@ test("an already open local file takes page tools but not navigation, and tracks
 		assert.equal((await f.call("page_inspect", { selector: "main" }, 7)).isError, false);
 		await f.workspace.setPreference({ key: "confirmActions", enabled: true }, context);
 		await until(() => f.workspace.preferences.value.confirmActions || undefined, "the preference");
-		// A local file has no host: the approval names the file instead.
 		const click = await f.call("page_click", { ref: "e1" }, 7, () => f.decide("allow", (asked) => assert.equal(asked.site, "笔记 一.html")));
 		assert.equal(click.isError, false);
 		assert.deepEqual(f.clicks, [7]);
@@ -220,7 +214,6 @@ test("an already open local file takes page tools but not navigation, and tracks
 test("a closed target tab falls back to the active tab, and a named tab that is gone is an error", async () => {
 	const f = await fixture([tab(7, "example.com")]);
 	try {
-		// The chat's target is tab 99, which no longer exists.
 		assert.equal((await f.call("page_click", { ref: "e1" }, 99)).isError, false);
 		assert.deepEqual(f.clicks, [7]);
 		const named = await f.call("page_click", { ref: "e1", tabId: 99 });
@@ -250,10 +243,8 @@ test("with confirmation on, unsafe page actions wait for allow/deny and refusals
 		assert.equal(allowed.isError, false);
 		assert.deepEqual(f.clicks, [7]);
 		assert.deepEqual(allowed.details, { kind: "page_action", element: { role: "button", name: "Buy now" } });
-		// A second action still asks: there is no per-chat sticky trust.
 		assert.equal((await f.call("page_click", { ref: "e1" }, 7, answer("allow", [7]))).isError, false);
 		assert.deepEqual(f.clicks, [7, 7]);
-		// Reading a page never asks.
 		assert.equal((await f.call("page_snapshot", {}, 7)).isError, false);
 	} finally {
 		await f.close();
@@ -262,7 +253,6 @@ test("with confirmation on, unsafe page actions wait for allow/deny and refusals
 
 test("an action reports a navigation it caused and a receipt failure never fails the action", async () => {
 	const moved = tab(7, "elsewhere.example");
-	// The click navigates: the settle returns the new URL, so the result says where it went.
 	const navigating = await fixture([tab(7, "example.com")], { browser: { settle: async () => ({ tab: moved }) } });
 	try {
 		const result = await navigating.call("page_click", { ref: "e1" }, 7);
@@ -313,7 +303,6 @@ test("a receipt names elements that appeared, the target's new state and tabs th
 		assert.match(output, /Now: \[abcd\.e1\] button "Menu" expanded=true/);
 		assert.match(output, /Appeared:\n\[abcd\.e9\] menuitem "Item A"/);
 		assert.match(output, /Opened tab 50: "new\.example" https:\/\/new\.example\/ — not the target; tab_activate it to work there\./);
-		// A tab the action opened is this chat's now: closing it needs no approval while confirmation is off.
 		assert.equal((await f.call("tab_close", { tabId: 50 })).isError, false);
 		assert.equal(f.chat.approvals.value.length, 0);
 	} finally {
@@ -360,7 +349,6 @@ test("a user move of the target tab to another origin is noted once; the agent's
 		},
 	});
 	try {
-		// First call binds the origin without noting anything.
 		assert.equal((await f.call("page_snapshot", {}, 7)).isError, false);
 		target.url = "https://other.example/page";
 		target.title = "other.example";
@@ -368,7 +356,6 @@ test("a user move of the target tab to another origin is noted once; the agent's
 		assert.match(JSON.stringify(noted.content), /the target tab is now on https:\/\/other\.example \(it was https:\/\/example\.com\)/);
 		const again = await f.call("page_snapshot", {});
 		assert.doesNotMatch(JSON.stringify(again.content), /the target tab is now on/);
-		// The agent's own navigation re-binds the origin: no note afterwards.
 		assert.equal((await f.call("tab_navigate", { url: "https://agent.example/" })).isError, false);
 		const quiet = await f.call("page_snapshot", {});
 		assert.doesNotMatch(JSON.stringify(quiet.content), /the target tab is now on/);
@@ -393,9 +380,7 @@ test("navigating a named tab that is not the target leaves the chat's origin bin
 		},
 	});
 	try {
-		// The target's origin binds silently on first use.
 		assert.equal((await f.call("page_snapshot", {}, 7)).isError, false);
-		// Writing another tab's origin into the binding would warn falsely on the next target call.
 		assert.equal((await f.call("tab_navigate", { tabId: 8, url: "https://elsewhere.example/" })).isError, false);
 		const next = await f.call("page_snapshot", {});
 		assert.doesNotMatch(JSON.stringify(next.content), /the target tab is now on/);
@@ -423,10 +408,8 @@ test("closing a foreign tab always asks; a tab this chat opened follows the conf
 		},
 	});
 	try {
-		// confirmActions stays off, and still asks: tab 7 is not this chat's.
 		await f.call("tab_close", { tabId: 7 }, 7, () => f.decide("allow"));
 		assert.deepEqual(closed, [7]);
-		// Tab 50 this chat opened (session matches) is closed without asking.
 		assert.equal((await f.call("tab_open", { url: "https://new.example/" })).isError, false);
 		assert.equal((await f.call("tab_close", { tabId: 50 })).isError, false);
 		assert.deepEqual(f.chat.approvals.value.length, 0);
@@ -458,7 +441,6 @@ test("a tab opened in an earlier browser session counts as foreign", async () =>
 	});
 	try {
 		assert.equal((await f.call("tab_open", { url: "https://new.example/" })).isError, false);
-		// The browser restarted: the stored session id no longer matches, so the tab is foreign again.
 		state.session = "two";
 		await f.call("tab_close", { tabId: 50 }, undefined, () => f.decide("allow"));
 		assert.deepEqual(closed, [50]);
@@ -473,7 +455,6 @@ test("fetch asks before a non-GET request only when confirmation is on", async (
 		assert.equal((await f.call("fetch", { url: "https://api.example/data", method: "POST" })).isError, false);
 		await f.workspace.setPreference({ key: "confirmActions", enabled: true }, context);
 		await until(() => f.workspace.preferences.value.confirmActions || undefined, "the preference");
-		// GET and HEAD are reads: they never ask for themselves.
 		assert.equal((await f.call("fetch", { url: "https://api.example/data" })).isError, false);
 		assert.equal((await f.call("fetch", { url: "https://api.example/data", method: "HEAD" })).isError, false);
 		await f.call("fetch", { url: "https://api.example/data", method: "POST" }, undefined, () =>
@@ -649,13 +630,11 @@ test("a waiting approval outlives a recycled Engine, and Stop withdraws one", as
 
 const textOf = (result: ToolResult) => result.content.map((part) => part.text ?? "").join("\n");
 
-// Each waits out a real timeout — a page frozen on a dialog gives no other sign — so they wait side by side.
 describe("a page that stops answering", { concurrency: true }, () => {
 	test("without the debugger, an action whose page stops answering ends with advice to ask the user, not a hang", async () => {
 		let settledCalls = 0;
 		const f = await fixture([tab(7, "example.com")], {
 			page: {
-				// The click handler called confirm(): the page's scripts, ours included, wait on the user. The Engine lets go of the call.
 				act: (_args, ctx) => new Promise((_resolve, reject) => ctx.abortSignal?.addEventListener("abort", () => reject(ctx.abortSignal?.reason))),
 				settled: async () => {
 					settledCalls++;
@@ -679,8 +658,6 @@ describe("a page that stops answering", { concurrency: true }, () => {
 
 	test("a read of a page that never answers fails in bounded time, with advice on the dialog it likely shows", async () => {
 		const f = await fixture([tab(7, "example.com")], {
-			// A confirm froze the page: its scripts, ours included, wait on the user. Letting go of the call the Engine drops
-			// only spares closing the fake page's host a wait.
 			page: { page_snapshot: (_args, ctx) => new Promise((_resolve, reject) => ctx.abortSignal?.addEventListener("abort", () => reject(ctx.abortSignal?.reason))) },
 		});
 		try {
@@ -746,7 +723,6 @@ test("a page_wait past ten minutes parks between looks, outlives an Engine resta
 		},
 		page: {
 			page_wait: async ({ timeoutMs = 0 }) => {
-				// The page watches as long as the slice lasts.
 				clock += timeoutMs;
 				looks.push(timeoutMs);
 				return ready ? { ok: true, detail: "\"Ready\" is there." } : { ok: false, detail: `"Ready" did not appear after ${timeoutMs} ms.` };
@@ -754,7 +730,6 @@ test("a page_wait past ten minutes parks between looks, outlives an Engine resta
 		},
 	});
 	const results = () => (f.chat.view.value?.entries ?? []).filter((entry) => entry.kind === "pi.tool-result");
-	/** The call parked: nothing runs, and the browser's alarm is set for its next look. */
 	const parked = (what: string) => until(() => alarm?.active === false && alarm.at === clock + 60_000 || undefined, what);
 	try {
 		await f.start("page_wait", { text: "Ready", timeoutMs: 7_200_000 }, 7);
@@ -815,20 +790,17 @@ test("with native input, an action goes through the browser's input where the pa
 		];
 		assert.deepEqual(log, ["act click natively", `input ${JSON.stringify(steps)}`]);
 
-		// Typing reads back what the field kept before its Enter, as page events do.
 		log.length = 0;
 		aimed = { detail: 'Typed into textbox "Name".' };
 		const typed = await f.call("page_type", { ref: "e2", text: "Ada", submit: true }, 7);
 		assert.deepEqual(log, ["act type natively", 'input [{"kind":"text","text":"Ada"}]', "field", 'input [{"kind":"key","key":"Enter"}]']);
 		assert.match(textOf(typed), /Typed into textbox "Name"\. The field now holds "Ada L\."/);
 
-		// Without a ref, into another site's frame: a select-all key stands in for the page's selection, and nothing reads it back.
 		log.length = 0;
-		aimed = { frame: true, detail: "Typed into the focused field of a frame from another site." };
+		aimed = { needsSelectAll: true, detail: "Typed into the focused field of a frame from another site." };
 		await f.call("page_type", { text: "4242" }, 7);
 		assert.deepEqual(log, ["act type natively", 'input [{"kind":"key","key":"a","commands":["selectAll"]},{"kind":"text","text":"4242"}]']);
 
-		// A scroll turns the wheel where the page pointed; the page says where it came to rest once the receipt reads it.
 		log.length = 0;
 		aimed = { x: 640, y: 360, wheel: 300 };
 		scrolled = "Scrolled the page down 300 px, to the bottom.";
@@ -838,13 +810,11 @@ test("with native input, an action goes through the browser's input where the pa
 		assert.match(textOf(wheel), /Scrolled the page down 300 px, to the bottom\./);
 		scrolled = undefined;
 
-		// A native widget or a covered target: page events act, and native input sends nothing.
 		log.length = 0;
 		aimed = undefined;
 		await f.call("page_click", { ref: "e1" }, 7);
 		assert.deepEqual(log, ["act click natively", "page events"]);
 
-		// Switched off, native input is not offered.
 		log.length = 0;
 		aimed = { x: 10, y: 20 };
 		await f.workspace.setPreference({ key: "nativeInput", enabled: false }, context);
@@ -869,7 +839,6 @@ test("a dialog an action opens is reported without waiting on the frozen page, a
 			},
 			dialog: async ({ waitMs }) => {
 				if (!open && waitMs) {
-					// The page opens it a moment into a page-event action, which then never answers.
 					await new Promise((resolve) => setTimeout(resolve, 50));
 					open = confirm;
 				}
@@ -882,7 +851,6 @@ test("a dialog an action opens is reported without waiting on the frozen page, a
 			},
 		},
 		page: {
-			// The select's change handler calls confirm(): its page-event action never answers.
 			act: async ({ action }, ctx) => action === "select"
 				? new Promise((_resolve, reject) => ctx.abortSignal?.addEventListener("abort", () => reject(ctx.abortSignal?.reason)))
 				: { aimed: { x: 1, y: 1, detail: 'Clicked button "Delete".' } },

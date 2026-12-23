@@ -8,7 +8,6 @@ import { atPoint, CAPTIONED, deepMatching, element, focusedElement, foreignFrame
 
 const DIALOGS = "dialog[open], [role=dialog], [role=alertdialog]";
 
-/** The page's recent uncaught errors, numbered, as its own world reported them. */
 const pageErrors: { seq: number; message: string }[] = [];
 let errorSeq = 0;
 const KEEP_ERRORS = 20;
@@ -21,16 +20,14 @@ export function watchErrors(name: string) {
 }
 
 const openDialogs = () => matching(DIALOGS).filter(visible);
-/** How many interactive candidates the pre-action scan checks for visibility at most. */
 const RECORD_SCAN = 5_000;
 function recordBefore() {
-	const interactive = new Set<Element>();
+	const notNewlyAppeared = new Set<Element>();
 	let scanned = 0;
-	// Past the cap a candidate counts as already shown, so it never reads as appeared.
 	for (const candidate of deepMatching(document.documentElement, INTERACTIVE)) {
-		if (++scanned > RECORD_SCAN || visible(candidate)) interactive.add(candidate);
+		if (++scanned > RECORD_SCAN || visible(candidate)) notNewlyAppeared.add(candidate);
 	}
-	return { dialogs: new Set(openDialogs()), interactive, errorSeq };
+	return { dialogs: new Set(openDialogs()), notNewlyAppeared, errorSeq };
 }
 
 function dialogName(dialog: Element): string {
@@ -39,12 +36,11 @@ function dialogName(dialog: Element): string {
 	return clip(squash(labelled ?? ""), LIMITS.name)[0] || nameOf(dialog);
 }
 
-/** The state after one action: where the page is, what it opened, what appeared, what the target became. */
 function settled(name: string | undefined, before: ReturnType<typeof recordBefore>) {
 	const appeared = [];
 	let appearedMore = false;
 	for (const candidate of deepMatching(document.documentElement, INTERACTIVE)) {
-		if (before.interactive.has(candidate) || !visible(candidate)) continue;
+		if (before.notNewlyAppeared.has(candidate) || !visible(candidate)) continue;
 		if (appeared.length >= LIMITS.appeared) {
 			appearedMore = true;
 			break;
@@ -95,8 +91,8 @@ export function actionReceipts() {
 		async settled({ receiptId, ref }: { receiptId: string; ref?: string }) {
 			const before = forget(receiptId);
 			if (!before) return null;
-			// After the wheel's scroll comes to rest: what appeared is then what the scroll loaded.
-			const scrolled = await wheelReport(receiptId);
+			const wheel = await wheelAtRest(receiptId);
+			const scrolled = wheel && wheelReport(wheel);
 			return { ...settled(ref, before), ...(scrolled ? { scrolled } : {}) };
 		},
 	};
@@ -109,7 +105,6 @@ function center(target: Element) {
 	return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
 }
 
-/** A transient marker where an action points: a box around the element, a ring at a coordinate click. */
 let highlightHost: HTMLElement | undefined;
 let highlightRoot: ShadowRoot | undefined;
 function flash(box: { x: number; y: number; width: number; height: number }, ring = false) {
@@ -131,7 +126,7 @@ function flash(box: { x: number; y: number; width: number; height: number }, rin
 		highlightRoot.append(mark);
 		setTimeout(() => { if (!calm) mark.style.opacity = "0"; }, 550);
 		setTimeout(() => mark.remove(), 900);
-	} catch { /* feedback only: it must never fail an action */ }
+	} catch {}
 }
 
 interface Press {
@@ -195,7 +190,6 @@ const UNTYPABLE = new Set(["checkbox", "radio", "file", "submit", "button", "res
 /** Inputs a trusted press opens a browser-drawn picker for, which nothing here could close again. */
 const PICKERS = new Set(["date", "datetime-local", "month", "week", "time", "color", "file"]);
 
-/** What a field holds after an action: its value, its editable text or its selected option's text. */
 function fieldValue(target: Element): string {
 	return isSelect(target) ? (target.selectedOptions[0]?.text ?? "")
 		: isInput(target) || isTextArea(target) ? target.value
@@ -203,7 +197,6 @@ function fieldValue(target: Element): string {
 		: "";
 }
 
-/** A field's value after an action, and a note when the page did not keep what was given. */
 export function readback(actual: string, requested: string): { value: string; note?: string } {
 	const [value] = clip(squash(actual), LIMITS.name);
 	if (squash(actual) === squash(requested)) return { value };
@@ -212,7 +205,6 @@ export function readback(actual: string, requested: string): { value: string; no
 
 const FIELDS = "input:not([type=hidden]), textarea, [contenteditable=''], [contenteditable=true]";
 
-/** The field an element is — or the first usable one it hosts, when a ref names a page component. */
 function fieldFor(target: Element): Element {
 	if (isSelect(target)) throw new Error(`${label(target)} is a dropdown: choose an option with page_select.`);
 	if (isInput(target) && UNTYPABLE.has(target.type)) throw new Error(`${label(target)} takes no text: use page_click.`);
@@ -225,7 +217,6 @@ function fieldFor(target: Element): Element {
 	throw new Error(`${label(target)} is not a text field.`);
 }
 
-/** The field page_type acts on: by ref, else the one with the keyboard focus. */
 function typingTarget(ref: string | undefined): HTMLElement {
 	if (ref !== undefined) return fieldFor(element(ref)) as HTMLElement;
 	const focused = focusedElement();
@@ -235,7 +226,6 @@ function typingTarget(ref: string | undefined): HTMLElement {
 	return focused as HTMLElement;
 }
 
-/** The file input a ref names: itself, a label's control, or the first it contains (components and frames included). */
 function fileInputOf(target: Element): HTMLInputElement {
 	if (isInput(target) && target.type === "file") return target;
 	const controlled = target.localName === "label" ? (target as HTMLLabelElement).control : null;
@@ -244,7 +234,6 @@ function fileInputOf(target: Element): HTMLInputElement {
 	throw new Error(`${label(target)} is not a file input: name the input, its label, or the element holding one.`);
 }
 
-/** The input's `accept` list: a mismatch is reported, not refused — the files are attached regardless. */
 function accepts(input: HTMLInputElement, file: { name: string; type: string }): boolean {
 	const accept = input.accept.trim();
 	if (!accept) return true;
@@ -285,7 +274,6 @@ export async function wait({ selector, text, gone = false, timeoutMs = WAIT.defa
 		await sleep(timeoutMs);
 		return { ok: true, detail: `Waited ${timeoutMs} ms.` };
 	}
-	// An invalid selector fails now, not after the timeout.
 	const present = () => selector !== undefined ? matching(selector).some(visible) : textOf(document.body ?? document.documentElement).includes(text!);
 	const what = selector ?? `"${text}"`;
 	const deadline = Date.now() + timeoutMs;
@@ -296,13 +284,8 @@ export async function wait({ selector, text, gone = false, timeoutMs = WAIT.defa
 	}
 }
 
-// ── Actions ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-// Each action finds, checks and readies its target once. With `native`, the Engine then presses with the browser's own
-// input (the debugger) at the point the page gives; otherwise, or where that input cannot reach, page events act here.
-
 const INSTANT_CENTER: ScrollIntoViewOptions = { block: "center", inline: "nearest", behavior: "instant" };
 
-/** A widget a trusted press would open outside the page — a dropdown, a picker, a file chooser — out of reach to close. */
 function nativeWidget(target: Element): boolean {
 	if (isSelect(target) || target.closest("select")) return true;
 	const type = inputType(target);
@@ -311,7 +294,6 @@ function nativeWidget(target: Element): boolean {
 	return control !== null && nativeWidget(control);
 }
 
-/** Whether a press that hits `hit` lands on `target`: `hit` is it or inside it, across page components and frames. */
 function reaches(target: Element, hit: Element): boolean {
 	for (let at: Element | null = hit; at; at = parentOf(at)) if (at === target) return true;
 	return false;
@@ -324,7 +306,6 @@ const middleOf = (target: Element) => {
 
 const inViewport = ({ x, y }: { x: number; y: number }) => x >= 0 && y >= 0 && x < innerWidth && y < innerHeight;
 
-/** A top-viewport point a press on `target` reaches: its middle, or another point of it when something covers that. */
 function pressPoint(target: Element): { x: number; y: number } | undefined {
 	const box = topRect(target);
 	for (const [fx, fy] of [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.5, 0.75], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]] as const) {
@@ -336,8 +317,7 @@ function pressPoint(target: Element): { x: number; y: number } | undefined {
 	return undefined;
 }
 
-/** The element at a top-viewport point, with the point in its own document's coordinates. */
-function hitAt(x: number, y: number): { element: Element; x: number; y: number } {
+function hitAt(x: number, y: number): { element: Element; localX: number; localY: number } {
 	if (!inViewport({ x, y })) throw new Error(`The point (${x}, ${y}) is outside the ${innerWidth}×${innerHeight} viewport.`);
 	const found = atPoint(x, y);
 	if (!found) throw new Error(`Nothing is at (${x}, ${y}).`);
@@ -347,7 +327,6 @@ function hitAt(x: number, y: number): { element: Element; x: number; y: number }
 /** A trusted right press opens the browser's own menu unless the page draws one; nothing here could close it again. */
 function guardContextMenu(target: Element) {
 	for (const win of new Set<Window>([window, own(target)])) {
-		// At the window, after the page's own listeners: a menu the page draws still opens.
 		const guard = (event: Event) => { if (!event.defaultPrevented) event.preventDefault(); };
 		win.addEventListener("contextmenu", guard);
 		setTimeout(() => win.removeEventListener("contextmenu", guard), 2_000);
@@ -356,7 +335,6 @@ function guardContextMenu(target: Element) {
 
 const done = (detail: string, extra: { value?: string } = {}): Acted => ({ done: { ok: true, detail, ...extra } });
 
-/** A pointer's press with page events; returns a note when something else is on top of the target. */
 function clickWithEvents(target: Element, at: { x: number; y: number } | undefined, button: string, count: number, modifiers: readonly string[]): string {
 	const press: Press = { at, modifiers };
 	if (button === "right" || button === "middle") {
@@ -383,7 +361,6 @@ function clickWithEvents(target: Element, at: { x: number; y: number } | undefin
 		const scope = target.getRootNode() as Document | ShadowRoot;
 		const top = typeof scope.elementFromPoint === "function" ? scope.elementFromPoint(spot.x, spot.y) : document.elementFromPoint(spot.x, spot.y);
 		coveredBy = top !== null && top !== target && !target.contains(top) && !top.contains(target) ? top : null;
-		// The activation itself: follows links, toggles checkboxes and submits forms as a user's click does.
 		if (isHtml(target)) target.click();
 		else target.dispatchEvent(new (own(target).MouseEvent)("click", { bubbles: true, cancelable: true, composed: true }));
 	}
@@ -400,13 +377,12 @@ function actClick({ ref: name, x, y, button = "left", count = 1, modifiers = [],
 	flash(name === undefined ? { x: x!, y: y!, width: 0, height: 0 } : topRect(target), name === undefined);
 	const verb = button === "right" ? "Right-clicked" : button === "middle" ? "Middle-clicked" : "Clicked";
 	const detail = `${verb} ${label(target)}${button === "left" && count > 1 ? ` ${count} times` : ""}.`;
-	// A target covered everywhere gets page events, whose result names what covers it.
 	const at = native && !nativeWidget(target) ? (name === undefined ? { x: x!, y: y! } : pressPoint(target)) : undefined;
 	if (at) {
 		if (button === "right") guardContextMenu(target);
 		return { aimed: { ...at, detail } };
 	}
-	return done(detail + clickWithEvents(target, hit && { x: hit.x, y: hit.y }, button, count, modifiers));
+	return done(detail + clickWithEvents(target, hit && { x: hit.localX, y: hit.localY }, button, count, modifiers));
 }
 
 function actHover({ ref, native }: ActArgs): Acted {
@@ -423,7 +399,7 @@ function actType({ ref, text = "", submit, native }: ActArgs): Acted {
 	const focused = ref === undefined ? focusedElement() : null;
 	if (focused && foreignFrame(focused)) {
 		if (!native) throw new Error("The keyboard focus is inside another site's frame: only native input types there (Chromium, with native input on).");
-		return { aimed: { frame: true, detail: "Typed into the focused field of a frame from another site." } };
+		return { aimed: { needsSelectAll: true, detail: "Typed into the focused field of a frame from another site." } };
 	}
 	const target = typingTarget(ref);
 	if (isDisabled(target) || (target as HTMLInputElement).readOnly) throw new Error(`${label(target)} is read-only.`);
@@ -431,10 +407,8 @@ function actType({ ref, text = "", submit, native }: ActArgs): Acted {
 	target.focus({ preventScroll: true });
 	flash(topRect(target));
 	const detail = `Typed into ${label(target)}.`;
-	// A password field reports nothing: what was typed into it must not reach the model.
 	const secret = isInput(target) && target.type === "password";
 	if (native && !nativeWidget(target)) {
-		// Typing replaces the selection: all of the field's content.
 		if (isInput(target) || isTextArea(target)) target.select();
 		else own(target).getSelection()?.selectAllChildren(target);
 		return { aimed: { detail, ...(secret ? { secret: true } : {}) } };
@@ -495,7 +469,6 @@ function actSelect({ ref, option = "" }: ActArgs): Acted {
 	return done(`Selected "${squash(found.text)}" in ${label(target)}.${back.note ? ` ${back.note}` : ""}`, { value: back.value });
 }
 
-/** A drag's two ends, both on screen: the source scrolled to the middle, the target into view as near as it goes. */
 function dragEnds({ ref, x, y, toRef, toX, toY }: ActArgs) {
 	const byRef = (name?: string, px?: number, py?: number) => name !== undefined && px === undefined && py === undefined;
 	const byPoint = (name?: string, px?: number, py?: number) => name === undefined && px !== undefined && py !== undefined;
@@ -514,9 +487,7 @@ function dragEnds({ ref, x, y, toRef, toX, toY }: ActArgs) {
 	return { source: named ?? hitAt(from.x, from.y).element, target: goal ?? hitAt(to.x, to.y).element, from, to };
 }
 
-/** A drag with page events: pointer events around the HTML drag and drop events, as a drag library listens for. Whether the target took the drop. */
 function dragWithEvents(source: Element, target: Element, from: { x: number; y: number }, to: { x: number; y: number }): boolean {
-	// Each element's own document coordinates: frames offset them from the top viewport.
 	const local = (each: Element, spot: { x: number; y: number }) => {
 		const top = topRect(each);
 		const box = each.getBoundingClientRect();
@@ -567,16 +538,11 @@ export function act(args: ActArgs): Acted {
 	}
 }
 
-// ── Scrolling ───────────────────────────────────────────────────────────────────────────────────────────────────────
-// A wheel scrolls the innermost container under it that can still move that way, else the next one out: the page last.
-
-/** Whether `container` scrolls vertically at all: it overflows, and its style lets a wheel move it (the page always). */
 function scrollable(container: Element): boolean {
 	if (container.scrollHeight - container.clientHeight < 1) return false;
 	return container === container.ownerDocument.scrollingElement || /^(auto|scroll|overlay)$/.test(own(container).getComputedStyle(container).overflowY);
 }
 
-/** The containers a wheel at `start` may scroll, innermost first, across page components and same-origin frames. */
 function scrollChain(start: Element): Element[] {
 	const chain: Element[] = [];
 	for (let at: Element | null = start; at; at = parentOf(at)) if (scrollable(at)) chain.push(at);
@@ -605,7 +571,6 @@ function scrollLine(container: Element, moved: number): string {
 	return `Scrolled ${what} ${moved > 0 ? "down" : "up"} ${Math.abs(moved)} px, to ${where}.`;
 }
 
-/** Where a turned wheel's receipt finds what moved: each container it may scroll, and where that stood. */
 interface Wheel { tops: [Element, number][]; dy: number; foreign: boolean }
 const wheels = new Map<string, Wheel>();
 
@@ -634,8 +599,8 @@ function actScroll({ ref, pixels, native, receiptId }: ActArgs): Acted {
 	return done(scrollLine(scroller, scroller.scrollTop - before));
 }
 
-/** What a native wheel moved, once its scroll is at rest: the browser may still be animating it. */
-async function wheelReport(receiptId: string): Promise<string | undefined> {
+/** The browser may still be animating a native wheel's scroll. */
+async function wheelAtRest(receiptId: string): Promise<Wheel | undefined> {
 	const wheel = wheels.get(receiptId);
 	if (!wheel) return undefined;
 	wheels.delete(receiptId);
@@ -646,6 +611,10 @@ async function wheelReport(receiptId: string): Promise<string | undefined> {
 		if (now === last) break;
 		last = now;
 	}
+	return wheel;
+}
+
+function wheelReport(wheel: Wheel): string {
 	const moved = wheel.tops.find(([container, top]) => Math.round(container.scrollTop) !== Math.round(top));
 	if (moved) return scrollLine(moved[0], Math.round(moved[0].scrollTop - moved[1]));
 	if (wheel.foreign) return "The wheel turned over a frame from another site: what it scrolled there cannot be read.";
@@ -655,7 +624,6 @@ async function wheelReport(receiptId: string): Promise<string | undefined> {
 		: scrollLine(wheel.tops.at(-1)![0], 0);
 }
 
-/** What a native page_type left in the field; a password field reports nothing. */
 export function field({ ref, text }: { ref: string; text: string }): { value?: string; note?: string } {
 	const target = fieldFor(element(ref));
 	return isInput(target) && target.type === "password" ? {} : readback(fieldValue(target), text);

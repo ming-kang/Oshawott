@@ -59,7 +59,6 @@ test("image sniffing, dimensions and MIME mismatches are validated", () => {
 	assert.throws(() => validateAttachment({ name: "empty-frame.webp", mimeType: "image/webp", data: animated }), /truncated or incomplete/);
 	const validGif = fromBase64("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7");
 	assert.equal(validateAttachment({ name: "pixel.gif", mimeType: "image/gif", data: validGif }).width, 1);
-	// Two frames: header and global color table, then the extension and image blocks twice, then the trailer.
 	const header = 13 + 3 * (1 << ((validGif[10]! & 7) + 1));
 	const frame = validGif.subarray(header, validGif.length - 1);
 	const animatedGif = new Uint8Array([...validGif.subarray(0, header), ...frame, ...frame, 0x3b]);
@@ -124,7 +123,6 @@ test("attachment storage enforces message quotas and isolates chats", async () =
 	await assert.rejects(storeAttachments(files, 1, [input("one", "one.txt", "text/plain", encoder.encode("changed"))], () => 1, "request"), /different bytes/);
 	assert.deepEqual(await files.transact(1, "readonly", async (tx) => tx.data(saved!.path)), encoder.encode("one"));
 	await files.transact(3, "readwrite", async (tx) => {
-		// Metadata is sufficient for quota accounting; avoid allocating another 100 MiB in this test.
 		tx.put("/workspace/full", { kind: "file", size: MAX_CHAT_FILE_BYTES, mtimeMs: 1 }, new Uint8Array());
 	});
 	await assert.rejects(storeAttachments(files, 3, [small], () => 1, "request"), /100 MiB file quota/);

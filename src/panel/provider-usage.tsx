@@ -8,7 +8,6 @@ function inUse(usage: ProviderUsage) {
 	return usage.defaultModel !== null || usage.chats.length > 0;
 }
 
-/** Match saved IDs, not editor rows: removing and re-adding the same model preserves references. */
 export function changedModels(provider: ProviderSummary, draft: ProviderProfile) {
 	const next = new Map(draft.models.map((model) => [model.id, model]));
 	const changed = new Set<string>();
@@ -23,46 +22,33 @@ export function changedModels(provider: ProviderSummary, draft: ProviderProfile)
 	return { changed, removed };
 }
 
-function affected(usage: ProviderUsage, ids: Set<string>): ProviderUsage {
-	return {
-		defaultModel: usage.defaultModel !== null && ids.has(usage.defaultModel) ? usage.defaultModel : null,
-		chats: usage.chats.filter((chat) => ids.has(chat.modelId)),
+export function editImpact(usage: ProviderUsage, { changed, removed }: ReturnType<typeof changedModels>) {
+	const touched = (id: string) => changed.has(id) || removed.has(id);
+	const affected: ProviderUsage = {
+		defaultModel: usage.defaultModel !== null && touched(usage.defaultModel) ? usage.defaultModel : null,
+		chats: usage.chats.filter((chat) => touched(chat.modelId)),
 	};
-}
-
-export function editImpact(usage: ProviderUsage, changes: ReturnType<typeof changedModels>) {
-	const all = affected(usage, new Set([...changes.removed, ...changes.changed]));
-	if (!inUse(all)) return;
-	const lost = affected(all, changes.removed);
-	const updated = affected(all, changes.changed);
-	const names = (part: ProviderUsage) => [...new Set([part.defaultModel, ...part.chats.map((chat) => chat.modelId)])].filter(Boolean).join(", ");
+	if (!inUse(affected)) return;
+	const lost = [...removed].filter((id) => id === affected.defaultModel || affected.chats.some((chat) => chat.modelId === id));
 	return () => <>
-		{usageDetails(all)}
-		{inUse(lost) && <><strong>{t("settings.removedModels", names(lost))}</strong>{keepHistory(lost)}</>}
-		{inUse(updated) && <div>{t("settings.changedModels", names(updated))}</div>}
+		{usageDetails(affected)}
+		{lost.length > 0 && <div>{t("settings.removedModels", lost.join(", "))}</div>}
 	</>;
 }
 
 function usageDetails(usage: ProviderUsage) {
-	const groups = new Map<number, { title: string; models: Set<string>; versions: number }>();
+	const groups = new Map<number, { title: string; models: Set<string> }>();
 	for (const chat of usage.chats) {
-		const group = groups.get(chat.group) ?? { title: chat.title, models: new Set<string>(), versions: 0 };
+		const group = groups.get(chat.group) ?? { title: chat.title, models: new Set<string>() };
 		group.models.add(chat.modelId);
-		group.versions++;
 		groups.set(chat.group, group);
 	}
 	return <div class="provider-usage">
-		<strong>{t(inUse(usage) ? "settings.inUse" : "settings.notInUse")}</strong>
-		<div>{usage.defaultModel === null ? t("settings.defaultUnaffected") : t("settings.usedDefault", usage.defaultModel)}</div>
-		<div>{t("settings.usedChats", groups.size, usage.chats.length)}</div>
-		{groups.size > 0 && <ul>{[...groups.values()].map((group) => <li>{group.title || t("chat.untitled")} · {t("settings.usedVersions", group.versions)} · {[...group.models].join(", ")}</li>)}</ul>}
-	</div>;
-}
-
-function keepHistory(usage: ProviderUsage) {
-	return <div role="status">
-		{usage.defaultModel !== null && <div>{t("settings.clearDefault")}</div>}
-		{usage.chats.length > 0 && <div>{t("settings.keepHistory")}</div>}
+		<strong>{t("settings.inUse")}</strong>
+		<ul>
+			{usage.defaultModel !== null && <li>{t("settings.defaultModel")} · {usage.defaultModel}</li>}
+			{[...groups.values()].map((group) => <li>{group.title || t("chat.untitled")} · {[...group.models].join(", ")}</li>)}
+		</ul>
 	</div>;
 }
 
@@ -78,17 +64,16 @@ export function removalOptions(provider: string, providers: readonly ProviderSum
 		content: (pending: boolean) => {
 			if (failed.value) return <div class="confirm-error" role="alert">{t("settings.usageFailed")}</div>;
 			if (!usage.value) return <div role="status">{t("settings.usageLoading")}</div>;
-			const choice = options[selected.value];
+			if (!inUse(usage.value)) return null;
 			return <>
 				{usageDetails(usage.value)}
-				{inUse(usage.value) && (options.length ? <Field label={t("settings.replacement")}>
+				{options.length > 0 && <Field label={t("settings.replacement")}>
 					<select class="input" id="provider-replacement" disabled={pending} value={String(selected.value)}
 						onChange={(event) => { selected.value = Number((event.target as HTMLSelectElement).value); }}>
 						<option value="-1">{t("settings.noMigration")}</option>
 						{options.map((option, index) => <option value={String(index)} data-provider={option.ref.provider}>{option.label}</option>)}
 					</select>
-				</Field> : <div>{t("settings.noReplacement")}</div>)}
-				{choice ? <div role="status">{t(usage.value.chats.length ? "settings.migrateChats" : "settings.migrateDefault", choice.label)}</div> : keepHistory(usage.value)}
+				</Field>}
 			</>;
 		},
 		input(): ProviderRemoval {

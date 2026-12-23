@@ -6,7 +6,7 @@ import { ToolCard } from "../tool-card.ts";
 
 export async function testToolCards() {
 	const metaOf = (card: ToolCard) => card.element.querySelector(".tool-meta")?.textContent;
-	// Tool panels render lazily on first open: opening programmatically fires the toggle event in a later task.
+	// Opening programmatically fires the toggle event in a later task.
 	const open = async (card: ToolCard) => {
 		card.element.open = true;
 		await new Promise((resolve) => setTimeout(resolve, 0));
@@ -38,7 +38,7 @@ export async function testToolCards() {
 	await open(inspect);
 	const inspectPreview = metaOf(inspect) === `.item · ${t("tool.inspected", 1, 3)}`
 		&& inspect.element.querySelector(".tv-inspect-item")?.textContent?.includes("<div>Full…")
-		&& inspect.element.querySelector(".tv-note")?.textContent === t("tool.inspectPreview");
+		&& inspect.element.querySelector(".tv-note")?.textContent === t("truncated");
 	inspect.element.querySelector<HTMLButtonElement>(".tool-toggle")?.click();
 	const inspectRaw = inspect.element.querySelector(".tool-raw-pre")?.textContent === inspectText;
 
@@ -147,7 +147,7 @@ export async function testToolCards() {
 	return [
 		{ name: "fetch metadata combines target and details, ignoring legacy prose or malformed details", ok: httpMeta === "args.example/items.json · HTTP 201 · 1.5 KiB" && legacyHttpIgnored && malformedHttpIgnored, detail: httpMeta },
 		{ name: "inspect cards keep the target and how many elements were shown", ok: inspectArgs === ".item" && inspectMeta === `.item · ${t("tool.inspected", 5, 30)}`, detail: inspectMeta },
-		{ name: "shortened inspect cards explain the preview and can switch to the original tool output", ok: Boolean(inspectPreview && inspectRaw) },
+		{ name: "shortened inspect cards say the preview is truncated and can switch to the original tool output", ok: Boolean(inspectPreview && inspectRaw) },
 		{ name: "snapshot metadata uses details, not model-facing JSON", ok: snapshotMeta === `UI title · ${t("tool.elements", 3)}` && legacySnapshotIgnored, detail: snapshotMeta },
 		{ name: "edit and write cards render diff and file content cleanly with raw fallback toggle", ok: hasDiff && rawToggleWorks && writeOmitsJson && pressHeadlessKeycaps },
 		{ name: "Transcript forwards result details to running and orphaned cards", ok: forwarded },

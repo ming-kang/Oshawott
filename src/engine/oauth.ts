@@ -2,11 +2,8 @@ import type { AuthEvent, AuthPrompt, Models } from "@earendil-works/pi-ai";
 import type { LoginError, LoginView } from "../contracts/chat.ts";
 import { Published } from "./published.ts";
 
-/** How a browser completes one provider's Pi-AI sign-in. */
 interface OAuthSetup {
-	/** The answer to the flow's method choice: the one method that needs no loopback callback. */
 	readonly select?: string;
-	/** The answer to the flow's free-text question (GitHub Enterprise domain: none). */
 	readonly text?: string;
 }
 export type OAuthSetups = Readonly<Record<string, OAuthSetup>>;
@@ -17,9 +14,7 @@ interface LoginSessionsOptions {
 	readonly models: Models;
 	readonly setups?: OAuthSetups;
 	readonly now?: () => number;
-	/** The whole sign-in, whatever the provider's own device-code lifetime. */
 	readonly timeoutMs?: number;
-	/** How long a finished sign-in's outcome stays visible to a Panel that has not dismissed it. */
 	readonly settledMs?: number;
 }
 
@@ -41,10 +36,7 @@ const httpsUrl = (value: string): string | null => {
 	return url.protocol === "https:" ? url.href : null;
 };
 
-/**
- * Pi-AI's login errors quote provider responses, which can carry tokens or codes. A Panel gets only this classification;
- * the original error is neither published nor logged.
- */
+/** Pi-AI's login errors quote provider responses, which can carry tokens or codes. */
 export function loginFailure(error: unknown): { error: LoginError; httpStatus: number | null } {
 	const message = error instanceof Error ? error.message : "";
 	const of = (code: LoginError) => ({ error: code, httpStatus: null });
@@ -57,10 +49,6 @@ export function loginFailure(error: unknown): { error: LoginError; httpStatus: n
 	return status ? { error: "http", httpStatus: Number(status) } : of("unknown");
 }
 
-/**
- * The Engine's account sign-ins: at most one pending per provider, shared by every Panel, gone with the Engine.
- * Pi-AI runs the protocol and stores the credential; this class only carries its `notify` / `prompt` interaction.
- */
 export class LoginSessions {
 	readonly #models: Models;
 	readonly #setups: OAuthSetups;

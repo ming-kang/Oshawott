@@ -1,4 +1,3 @@
-/** Output bounds shared by the page tool contract and its DOM implementation. */
 export const LIMITS = {
 	snapshotElements: 500,
 	appeared: 15,
@@ -21,13 +20,11 @@ export const LIMITS = {
 	items: 100,
 	item: 200,
 	frames: 10,
-	/** Uncaught page errors an action's result lists, each cut to `errorMessage`. */
 	errors: 3,
 	errorMessage: 300,
 	extractItems: 100,
 	extractItemsMax: 1_000,
 	extractFields: 20,
 	extractValue: 1_000,
-	/** All of an extraction's values together: past this, items stop. */
 	extractChars: 200_000,
 } as const;

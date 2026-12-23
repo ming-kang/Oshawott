@@ -13,11 +13,7 @@ export async function openDatabase(name: string, create: (db: IDBDatabase) => vo
 	return db;
 }
 
-/**
- * Runs `work` in one transaction of `store` and settles with its request's result once the transaction has committed,
- * so a write is never reported before it is durable. A failed request or an aborted transaction rejects; so does
- * `signal`, which also aborts the transaction, so a write it cancels never lands.
- */
+/** An IndexedDB request succeeds before its transaction commits, so a write is durable only at `oncomplete`. */
 export function transaction<T>(
 	db: IDBDatabase,
 	store: string,

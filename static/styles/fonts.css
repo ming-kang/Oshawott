@@ -1,9 +1,4 @@
-/*
- * Self-hosted Commit Mono (SIL OFL 1.1, see COMMIT-MONO-LICENSE.txt) for code,
- * refs and other machine-readable text: the system mono stack renders
- * inconsistently across Chromium, Firefox and the CJK UI font. Weights 400 and
- * 700 only; 300 and the italic styles are unused.
- */
+/* Self-hosted Commit Mono (SIL OFL 1.1, see COMMIT-MONO-LICENSE.txt). */
 
 @font-face {
 	font-family: "Commit Mono";

@@ -38,7 +38,6 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 		click("#settings-back");
 		step("panel ↔ Engine over a Port", providers.includes("demo") && !providers.includes("anthropic"), providers.join(", "));
 
-		// The Engine's devtools handle, in the event page (Firefox lets an extension page reach it).
 		const background = (await (ext.runtime as unknown as { getBackgroundPage(): Promise<Window> }).getBackgroundPage()) as Window & {
 			oshawott: {
 				page(tabId: number, tool: string, args: object): Promise<any>;
@@ -167,7 +166,6 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 			const error = await until(() => {
 				const card = document.body.dataset.busy === "false" ? document.querySelector<HTMLDetailsElement>('.tool[data-tool="fetch"][data-status="error"]') : null;
 				if (!card) return undefined;
-				// A closed card renders its body when it first opens.
 				card.open = true;
 				return card.querySelector(".tool-body")?.textContent || undefined;
 			}, 20_000);
@@ -183,7 +181,6 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 	await fetch(`${origin}/report`, { method: "POST", body: JSON.stringify({ steps, screenshot, filesScreenshot }) });
 }
 
-/** An independent connection each time: ensure the download really landed in IndexedDB, not just Engine memory. */
 async function storedFile(path: string): Promise<Uint8Array | undefined> {
 	const request = <T>(req: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
 		req.onsuccess = () => resolve(req.result);

@@ -1,10 +1,9 @@
 import type { Context } from "../lib/chord.ts";
 import type { PortLink } from "../link/port-link.ts";
 
-/** Port events are not buffered, so incoming ports become links immediately and wait here for their consumers. */
+/** Port events are not buffered, so incoming ports become links immediately. */
 export class Arrivals<K> {
 	#links = new Map<K, PortLink>();
-	/** Insertion-ordered: concurrent waits for one key are each handed a port in the order they started. */
 	#waiters = new Map<K, Set<(link: PortLink) => void>>();
 
 	arrive(key: K, link: PortLink) {
@@ -17,12 +16,6 @@ export class Arrivals<K> {
 		});
 	}
 
-	/**
-	 * The port that already arrived for `key`, or the one `summon` makes arrive within `ms`. Arrival, timeout, abort and a
-	 * failed summon all settle through one path, which removes the waiter, the timer and the abort listener. Concurrent
-	 * obtains queue rather than overwrite each other: every summon arrives its own port for its own waiter. A timeout
-	 * fails with `late`, when given, for whoever reads it.
-	 */
 	obtain(key: K, ms: number, context: Context, summon: () => Promise<unknown>, late?: string): Promise<PortLink> {
 		const ready = this.#links.get(key);
 		this.#links.delete(key);

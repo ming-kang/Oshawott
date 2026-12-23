@@ -1,8 +1,7 @@
-// Durable and the file database cannot commit atomically, so deletion is coordinated by a retryable durable intent.
 import type { ConversationId, Harness, Tx } from "@earendil-works/pi-durable";
 import type { Context } from "../lib/chord.ts";
 import { discardAttachments, safeAttachmentPath } from "./attachments.ts";
-import { FileDeletesDoc, type FileDelete, WorkspaceDoc } from "./docs.ts";
+import { FileDeletesDoc, type FileDelete, type LegacyWorkspaceState, WorkspaceDoc } from "./docs.ts";
 import { type Entry as FileEntry, type FileBackend, WORKSPACE } from "./files.ts";
 
 async function finishDelete(harness: Harness, files: FileBackend, intent: FileDelete, context: Context) {
@@ -19,7 +18,6 @@ async function finishDelete(harness: Harness, files: FileBackend, intent: FileDe
 	}, context);
 }
 
-/** Removes the chats from the list and deletes their files, in one commit for the list. */
 export async function deleteChatFiles(harness: Harness, files: FileBackend, ids: readonly number[], context: Context) {
 	const removed = new Set(ids);
 	const intents = await harness.commit(async (tx) => {
@@ -62,10 +60,10 @@ export function completeAttachmentDeletes(harness: Harness, files: FileBackend, 
 }
 
 export async function resumeFileDeletes(harness: Harness, files: FileBackend, context: Context, onError: (error: unknown) => void) {
-	const workspace = await harness.snapshot(WorkspaceDoc, context);
+	const workspace: Readonly<LegacyWorkspaceState> | undefined = await harness.snapshot(WorkspaceDoc, context);
 	if (workspace?.pendingFileDeletes !== undefined) {
 		await harness.commit(async (tx) => {
-			const doc = await tx.doc(WorkspaceDoc);
+			const doc: LegacyWorkspaceState = await tx.doc(WorkspaceDoc);
 			for (const chat of doc.pendingFileDeletes ?? []) await intendChatDelete(tx, chat);
 			delete doc.pendingFileDeletes;
 		}, context);
@@ -73,7 +71,6 @@ export async function resumeFileDeletes(harness: Harness, files: FileBackend, co
 	await drainFileDeletes(harness, files, context, onError, () => true);
 }
 
-/** Copies the workspace of chat `from` into chat `to`; the caller removes a partial copy on failure. */
 export async function copyChatFiles(files: FileBackend, from: number, to: number, now: () => number): Promise<void> {
 	const copied = await files.transact(from, "readonly", async (tx) => {
 		const entries: [string, FileEntry][] = [];
@@ -84,7 +81,6 @@ export async function copyChatFiles(files: FileBackend, from: number, to: number
 		tx.put(WORKSPACE, copied.root ?? { kind: "directory", size: 0, mtimeMs: now() });
 		for (const [path, file] of copied.files) if (file.kind !== "file") tx.put(path, file);
 	});
-	// File data copies in size-bounded batches, so a large workspace never sits whole in memory.
 	const COPY_BATCH_BYTES = 8 * 1024 * 1024;
 	let pending: [string, FileEntry][] = [];
 	let pendingBytes = 0;

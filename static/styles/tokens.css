@@ -1,121 +1,48 @@
-/*
- * Design tokens. The palette and elevation stay Oshawott's own; the scales below
- * follow the Elanor design language (https://github.com/earendil-works/elanor):
- * a small numeric step scale for type, space and radius, a three-step ghost fill
- * for hover/active feedback, and named transitions instead of per-rule values.
- * Keep new values on the scale; add a step before inventing a one-off size.
- */
-
 :root {
-	color-scheme: light;
-	--bg: #ffffff;
-	--surface: #ffffff;
-	--surface-2: #f4f4f2;
-	--surface-3: #e9e9e6;
-	--raised: #ffffff;
-	--line: #e9e9e6;
-	--line-strong: #d6d6d1;
-	--text: #1b1b1a;
-	--text-2: #5f5f5a;
-	--text-3: #6f6f69;
-	--accent: #1f6fe0;
-	--accent-strong: #185bc0;
-	--accent-soft: rgba(31, 111, 224, 0.08);
-	--accent-ring: rgba(31, 111, 224, 0.14);
-	--on-accent: #ffffff;
-	--user: #f2f2ef;
-	--user-text: #1b1b1a;
-	--code-bg: #f7f7f5;
-	--danger: #b63830;
-	--danger-soft: rgba(209, 69, 59, 0.07);
-	--warn: #995b00;
-	--warn-soft: rgba(214, 140, 30, 0.1);
-	--success: #187a47;
-	--success-soft: rgba(47, 158, 98, 0.1);
-	--backdrop: rgba(20, 20, 19, 0.18);
-	--shadow-1: 0 1px 2px rgba(0, 0, 0, 0.04);
-	--shadow-2: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 20px -8px rgba(0, 0, 0, 0.1);
-	/* Tighter than a diffuse web-app shadow: separation comes from the border and
-	   a small, close shadow, so popups read as surfaces rather than floating cards. */
-	--shadow-pop: 0 2px 8px rgba(20, 20, 19, 0.16);
-	--shadow-drawer: 0 10px 30px -8px rgba(20, 20, 19, 0.18), 0 2px 8px -2px rgba(20, 20, 19, 0.08);
+	color-scheme: light dark;
+	--bg: light-dark(#ffffff, #292927);
+	--surface: light-dark(#ffffff, #30302e);
+	--surface-2: light-dark(#f4f4f2, #373734);
+	--surface-3: light-dark(#e9e9e6, #444440);
+	--raised: light-dark(#ffffff, #3d3d39);
+	--line: light-dark(#e9e9e6, #42423e);
+	--line-strong: light-dark(#d6d6d1, #5a5a54);
+	--text: light-dark(#1b1b1a, #e8e8e2);
+	--text-2: light-dark(#5f5f5a, #c5c5bc);
+	--text-3: light-dark(#6f6f69, #b2b2a8);
+	--accent: light-dark(#1f6fe0, #80b8ff);
+	--accent-strong: light-dark(#185bc0, #a5ceff);
+	--accent-soft: light-dark(rgba(31, 111, 224, 0.08), rgba(128, 184, 255, 0.12));
+	--accent-ring: light-dark(rgba(31, 111, 224, 0.14), rgba(128, 184, 255, 0.2));
+	--on-accent: light-dark(#ffffff, #0b1a2c);
+	--user: light-dark(#f2f2ef, #3a3a36);
+	--user-text: light-dark(#1b1b1a, #e8e8e2);
+	--code-bg: light-dark(#f7f7f5, #2e2e2b);
+	--danger: light-dark(#b63830, #ff948a);
+	--danger-soft: light-dark(rgba(209, 69, 59, 0.07), rgba(255, 148, 138, 0.09));
+	--warn: light-dark(#995b00, #edba6b);
+	--warn-soft: light-dark(rgba(214, 140, 30, 0.1), rgba(237, 186, 107, 0.11));
+	--success: light-dark(#187a47, #78dba2);
+	--success-soft: light-dark(rgba(47, 158, 98, 0.1), rgba(120, 219, 162, 0.12));
+	--backdrop: light-dark(rgba(20, 20, 19, 0.18), rgba(0, 0, 0, 0.32));
+	--shadow-1: 0 1px 2px light-dark(rgba(0, 0, 0, 0.04), rgba(0, 0, 0, 0.22));
+	--shadow-2: 0 1px 2px light-dark(rgba(0, 0, 0, 0.04), rgba(0, 0, 0, 0.18)), 0 6px 20px -8px light-dark(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.35));
+	--shadow-pop: 0 2px 8px light-dark(rgba(20, 20, 19, 0.16), rgba(0, 0, 0, 0.35));
+	--shadow-drawer: 0 10px 30px -8px light-dark(rgba(20, 20, 19, 0.18), rgba(0, 0, 0, 0.4)), 0 2px 8px -2px light-dark(rgba(20, 20, 19, 0.08), rgba(0, 0, 0, 0.22));
 	--font: "PingFang SC", system-ui, -apple-system, "Segoe UI", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
 	--mono: "Commit Mono", ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Consolas, "Liberation Mono", monospace;
 	--ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 	--ease-in: cubic-bezier(0.4, 0, 1, 1);
 }
 
+:root[data-theme="light"] {
+	color-scheme: light;
+}
+
 :root[data-theme="dark"] {
 	color-scheme: dark;
-	--bg: #292927;
-	--surface: #30302e;
-	--surface-2: #373734;
-	--surface-3: #444440;
-	--raised: #3d3d39;
-	--line: #42423e;
-	--line-strong: #5a5a54;
-	--text: #e8e8e2;
-	--text-2: #c5c5bc;
-	--text-3: #b2b2a8;
-	--accent: #80b8ff;
-	--accent-strong: #a5ceff;
-	--accent-soft: rgba(128, 184, 255, 0.12);
-	--accent-ring: rgba(128, 184, 255, 0.2);
-	--on-accent: #0b1a2c;
-	--user: #3a3a36;
-	--user-text: #e8e8e2;
-	--code-bg: #2e2e2b;
-	--danger: #ff948a;
-	--danger-soft: rgba(255, 148, 138, 0.09);
-	--warn: #edba6b;
-	--warn-soft: rgba(237, 186, 107, 0.11);
-	--success: #78dba2;
-	--success-soft: rgba(120, 219, 162, 0.12);
-	--shadow-1: 0 1px 2px rgba(0, 0, 0, 0.22);
-	--shadow-2: 0 1px 2px rgba(0, 0, 0, 0.18), 0 8px 24px -10px rgba(0, 0, 0, 0.35);
-	--shadow-pop: 0 2px 10px rgba(0, 0, 0, 0.35);
-	--shadow-drawer: 0 12px 36px -8px rgba(0, 0, 0, 0.4), 0 2px 8px -2px rgba(0, 0, 0, 0.22);
-	--backdrop: rgba(0, 0, 0, 0.32);
 }
 
-@media (prefers-color-scheme: dark) {
-	:root[data-theme="system"] {
-		color-scheme: dark;
-		--bg: #292927;
-		--surface: #30302e;
-		--surface-2: #373734;
-		--surface-3: #444440;
-		--raised: #3d3d39;
-		--line: #42423e;
-		--line-strong: #5a5a54;
-		--text: #e8e8e2;
-		--text-2: #c5c5bc;
-		--text-3: #b2b2a8;
-		--accent: #80b8ff;
-		--accent-strong: #a5ceff;
-		--accent-soft: rgba(128, 184, 255, 0.12);
-		--accent-ring: rgba(128, 184, 255, 0.2);
-		--on-accent: #0b1a2c;
-		--user: #3a3a36;
-		--user-text: #e8e8e2;
-		--code-bg: #2e2e2b;
-		--danger: #ff948a;
-		--danger-soft: rgba(255, 148, 138, 0.09);
-		--warn: #edba6b;
-		--warn-soft: rgba(237, 186, 107, 0.11);
-		--success: #78dba2;
-		--success-soft: rgba(120, 219, 162, 0.12);
-		--shadow-1: 0 1px 2px rgba(0, 0, 0, 0.22);
-		--shadow-2: 0 1px 2px rgba(0, 0, 0, 0.18), 0 8px 24px -10px rgba(0, 0, 0, 0.35);
-		--shadow-pop: 0 2px 10px rgba(0, 0, 0, 0.35);
-		--shadow-drawer: 0 12px 36px -8px rgba(0, 0, 0, 0.4), 0 2px 8px -2px rgba(0, 0, 0, 0.22);
-		--backdrop: rgba(0, 0, 0, 0.32);
-	}
-}
-
-/* Type scale. Sizes stay whole pixels: 11 for metadata, 12 for supporting text,
-   13 for interface copy and controls, 14 for emphasized rows and titles, 16 for
-   message headings. Composite styles below are the only way text is set. */
 :root {
 	--text-micro: 11px;
 	--text-minor: 12px;
@@ -145,7 +72,6 @@
 	--space-8: 32px;
 }
 
-/* Radius: controls and inner surfaces 6px, containers 10px, large panels 14px. */
 :root {
 	--radius-s: 6px;
 	--radius-m: 10px;
@@ -157,8 +83,6 @@
 	--focus-ring: var(--accent);
 }
 
-/* Ghost fills: every pressable surface answers hover and press with a fill step,
-   never only a color shift. */
 :root {
 	--fill-ghost: transparent;
 	--fill-ghost-hover: var(--surface-2);
@@ -168,9 +92,6 @@
 	--opacity-disabled: 0.45;
 }
 
-/* Motion: 120ms for press feedback, 150ms for fades and popups, 220ms for
-   disclosure, 280ms for drawers. Reduced motion zeroes them in
-   accessibility-responsive.css. */
 :root {
 	--duration-fast: 120ms;
 	--duration-base: 150ms;

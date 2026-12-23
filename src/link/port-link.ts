@@ -7,21 +7,16 @@ import type { RuntimePort } from "../platform/webext.ts";
 
 export interface PortLink extends Link {
 	readonly closed: boolean;
-	/** Why the port closed, when the browser said (Firefox: `port.error`, Chromium: `runtime.lastError`). */
 	readonly reason: string | undefined;
-	/**
-	 * Settles when the link closed, with its reason. For the app: Chord owns the one `onClose` listener of a link it
-	 * was given, so code that reconnects waits on this instead.
-	 */
+	/** Chord owns the one `onClose` listener of a link it was given, so code that reconnects waits on this instead. */
 	readonly done: Promise<string | undefined>;
 }
 
 const FRAGMENT = "oshawott:fragment:v1:";
-/** Chromium rejects whole Port messages around 64 MiB; fragments stay far below it, including base64 overhead. */
+/** Chromium rejects whole Port messages around 64 MiB. */
 const FRAGMENT_BYTES = 8 * 1024 * 1024;
 const MAX_MESSAGE_BYTES = 512 * 1024 * 1024;
 
-/** The one message being reassembled: a sender posts all fragments of a message before anything else, in order. */
 type Assembly = { id: string; count: number; chunks: Uint8Array[]; bytes: number };
 
 export function portLink(port: RuntimePort, lastError: () => string | undefined = () => undefined): PortLink {
@@ -141,8 +136,7 @@ export function portLink(port: RuntimePort, lastError: () => string | undefined 
 					port.postMessage(`${FRAGMENT}${id}:${index}:${count}:${payload}`);
 				}
 			} catch (error) {
-				// Firefox throws on a port its peer closed, Chromium on a disconnected one; the failure may also be local (an
-				// oversized message) or follow some fragments already sent. Disconnect either way, so the peer ends too.
+				// Firefox throws on a port its peer closed, Chromium on a disconnected one.
 				close(error instanceof Error ? error.message : String(error));
 			}
 		},

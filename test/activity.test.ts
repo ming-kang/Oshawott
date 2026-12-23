@@ -10,18 +10,11 @@ import type { WorkspaceChat } from "../src/engine/docs.ts";
 import { BACKGROUND_CONTEXT, type Context } from "../src/lib/chord.ts";
 import { until } from "./support/wait.ts";
 
-/** A Workspace chat id is its conversation id, as the Workspace creates both from one counter. */
 const chat = (id: number): WorkspaceChat => ({ id, title: `Chat ${id}`, createdAt: 0, updatedAt: 0, titleSource: "manual" });
 const busy: LiveState = { run: { taskId: 1 as TaskId, inputs: [], turns: 1 } };
 type Token = typeof LiveDoc | typeof InboxDoc | typeof ApprovalsDoc;
 const docKey = (token: Token, id: number) => `${token === LiveDoc ? "live" : token === InboxDoc ? "inbox" : "approvals"}:${id}`;
 
-/**
- * The Harness surface ConversationActivity uses, offline: the task graph and each conversation's `pi.live`, `pi.inbox`
- * and approvals.
- * It records every observation it hands out, so a test can see whether a failed attach leaked one, and it rejects
- * attaches on demand, so a test can fail one.
- */
 class FakeDocs {
 	readonly #graph: TaskGraph = { tasks: {} };
 	readonly #values = new Map<string, unknown>();
@@ -53,7 +46,6 @@ class FakeDocs {
 		return Promise.resolve({ value, detach: () => { observers.delete(observer); this.#detached.set(key, (this.#detached.get(key) ?? 0) + 1); } });
 	}
 
-	/** Reject the next `times` attaches of `token` for `id` with `error`; `Infinity` rejects every one of them. */
 	fail(token: typeof LiveDoc | typeof InboxDoc, id: number, error: unknown, times = 1) {
 		const key = docKey(token, id);
 		const found = this.#failures.get(key);
@@ -112,7 +104,6 @@ test("a failed initial live observation is reported and the chat recovers on a l
 		assert.equal(errors[0], failure);
 		assert.equal(status(1), "idle", "a chat that could not be observed shows nothing rather than a stale status");
 
-		// The failed attach is forgotten, so a later sync attaches the chat again.
 		activity.setChats([chat(1)], BACKGROUND_CONTEXT);
 		fake.setLive(1, busy);
 		await until(() => status(1) === "running", "the recovered running status");

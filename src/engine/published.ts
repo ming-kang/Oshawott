@@ -1,10 +1,6 @@
 import type { Observation, Observer } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT, type Context } from "../lib/chord.ts";
 
-/**
- * A value the Engine owns and every Panel follows: one copy, so two open panels can never disagree. `observe` has the
- * shape of a Durable observation, which is what `self.follow` takes.
- */
 export class Published<T> {
 	readonly #observers = new Set<Observer<T>>();
 	#value: T;

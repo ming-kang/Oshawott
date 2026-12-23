@@ -101,7 +101,6 @@
 	color: var(--warn);
 }
 
-/* The tab a running task acts on, when the user is looking at another one. */
 .tab-chip.working {
 	background: var(--accent-soft);
 	color: var(--accent);

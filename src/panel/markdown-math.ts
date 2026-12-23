@@ -56,7 +56,6 @@ export class MathView {
 				this.#cancel = undefined;
 				if (this.#disposed || revision !== this.#revision) return;
 				try {
-					// Fresh macros per expression: model-authored definitions never leak into other blocks.
 					katex.render(node.content, this.#body, {
 						displayMode: this.#display, output: "htmlAndMathml", throwOnError: true,
 						trust: false, strict: "ignore", maxSize: 20, maxExpand: 1000, macros: Object.create(null),

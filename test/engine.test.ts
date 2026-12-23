@@ -193,7 +193,6 @@ test("forkChat makes an edit a new version of the chat and leaves the original u
 	const parentTexts = userTexts(chat);
 	assert.deepEqual(parentTexts, ["first question", "second question"]);
 
-	// Editing the second message: the branch keeps the first turn, drops the original second input, resends the edit.
 	const before = panel.workspace.chats.value.length;
 	const secondUser = userEntries(chat)[1]!.id;
 	const branchId = await panel.workspace.forkChat({ id, entry: secondUser, text: "edited second", requestId: "f1" }, context);
@@ -212,12 +211,10 @@ test("forkChat makes an edit a new version of the chat and leaves the original u
 	assert.ok(branchEntries.slice(0, editedAt).some((entry) => entry.kind === "pi.assistant"), "the first turn's answer came along");
 	assert.deepEqual(userTexts(chat), parentTexts, "the parent's history is unchanged");
 	await until(() => panel.workspace.chats.value.length === before + 1 || undefined, "the branch in the chat list");
-	// The branch is the version its group now shows, under the group's title, as a version of the second input.
 	const summary = (chatId: number) => panel.workspace.chats.value.find((item) => item.id === chatId);
 	await until(() => summary(branchId)?.shown || undefined, "the branch shown");
 	assert.deepEqual([summary(branchId)?.group, summary(branchId)?.title, summary(id)?.shown], [id, summary(id)?.title, false]);
 	assert.deepEqual(summary(branchId)?.fork?.slot, { chat: id, entry: secondUser });
-	// Editing the resent input again makes another version of the same original input.
 	const resentInput = userEntries(branch)[1]!.id;
 	const thirdId = await panel.workspace.forkChat({ id: branchId, entry: resentInput, text: "edited again", requestId: "f4" }, context);
 	await until(() => summary(thirdId)?.shown || undefined, "the third version shown");
@@ -227,19 +224,16 @@ test("forkChat makes an edit a new version of the chat and leaves the original u
 	await panel.workspace.renameChat({ id: thirdId, title: "Renamed" }, context);
 	await until(() => [id, branchId, thirdId].every((version) => summary(version)?.title === "Renamed") || undefined, "the group renamed");
 
-	// The same request returns the same chat instead of forking again.
 	const again = await panel.workspace.forkChat({ id, entry: secondUser, text: "edited second", requestId: "f1" }, context);
 	assert.equal(again, branchId);
 	assert.equal(panel.workspace.chats.value.length, before + 2);
 
-	// The first message has no earlier entry: a fresh conversation still resends the original input.
 	const firstUser = userEntries(chat)[0]!.id;
 	const emptyId = await panel.workspace.forkChat({ id, entry: firstUser, requestId: "f2" }, context);
 	const empty = await panel.chat(emptyId);
 	const emptyTexts = await until(() => (userTexts(empty).length ? userTexts(empty) : undefined), "the resent first input");
 	assert.deepEqual(emptyTexts, ["first question"]);
 
-	// Attachments keep their paths, which the copied files resolve in the branch.
 	const fileId = await panel.workspace.createChat({}, context);
 	const fileChat = await panel.chat(fileId);
 	await fileChat.send({ text: "plain first", requestId: "r3" }, context);
@@ -271,7 +265,6 @@ test("forkChat makes an edit a new version of the chat and leaves the original u
 	assert.deepEqual(await filesBranch.files(context), []);
 	assert.deepEqual(new Uint8Array(await fileChat.readFile({ path: relative }, context)), bytes);
 
-	// Deleting any version deletes the whole conversation and leaves other chats alone.
 	const deletion = panel.workspace.deleteChat({ id: thirdId }, context);
 	const racingFork = panel.workspace.forkChat({ id: branchId, entry: resentInput, requestId: "concurrent" }, context);
 	await Promise.all([deletion, assert.rejects(racingFork, /No chat/)]);

@@ -38,7 +38,6 @@ const TEXT_MIME_TYPES = new Set([
 ]);
 const IMAGE_EXTENSIONS: Record<string, ImageMimeType> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
 
-/** Common upload types beyond the attachment formats: a file input may take anything. */
 const COMMON_MIME: Record<string, string> = {
 	...IMAGE_EXTENSIONS,
 	avif: "image/avif", bmp: "image/bmp", svg: "image/svg+xml", ico: "image/x-icon",
@@ -52,7 +51,6 @@ const COMMON_MIME: Record<string, string> = {
 	mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime", mkv: "video/x-matroska",
 };
 
-/** A name's MIME type by extension: known formats, `text/plain` for text, `application/octet-stream` for the rest. */
 export function mimeForPath(name: string): string {
 	const extension = extensionOf(name);
 	return COMMON_MIME[extension] ?? (TEXT_EXTENSIONS.has(extension) ? "text/plain" : "application/octet-stream");
@@ -71,7 +69,6 @@ const u16be = (data: Uint8Array, at: number) => ((data[at] ?? 0) << 8) | (data[a
 const u32le = (data: Uint8Array, at: number) => u16le(data, at) + u16le(data, at + 2) * 0x10000;
 const u32be = (data: Uint8Array, at: number) => u16be(data, at) * 0x10000 + u16be(data, at + 2);
 
-/** Sniff the supported inline formats. The declared type alone is never trusted. */
 export function sniffImage(data: Uint8Array): ImageMimeType | undefined {
 	if (starts(data, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) && data.length >= 24 && ascii(data, 12, "IHDR")) return "image/png";
 	if (starts(data, [0xff, 0xd8, 0xff])) return "image/jpeg";
@@ -95,7 +92,6 @@ function jpegScan(data: Uint8Array, start: number): boolean {
 			continue;
 		}
 		if (marker !== undefined && marker >= 0xd0 && marker <= 0xd7) continue;
-		// Any other marker ends this scan. In particular, EOI itself is not image data.
 		return marker === 0xd9 && entropy;
 	}
 	return false;
@@ -111,7 +107,6 @@ function completeJpeg(data: Uint8Array): boolean {
 		if (marker === 0x01 || (marker !== undefined && marker >= 0xd0 && marker <= 0xd7)) continue;
 		const length = u16be(data, offset);
 		if (length < 2 || offset + length > data.length - 2) return false;
-		// Start of Scan must contain entropy-coded bytes, not merely a following marker.
 		if (marker === 0xda) return jpegScan(data, offset + length);
 		offset += length;
 	}
@@ -131,7 +126,6 @@ function gifBlocks(data: Uint8Array, start: number): { offset: number; bytes: bo
 	return undefined;
 }
 
-/** Walk every block up to the trailer: animated GIFs hold several images, each followed by extensions or another image. */
 function completeGif(data: Uint8Array): boolean {
 	if (data.length < 15) return false;
 	const packed = data[10]!;
@@ -270,7 +264,6 @@ export function validateAttachmentBatch(inputs: readonly Pick<AttachmentInput, "
 
 const escape = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-/** Model-readable projection only: ownership lives in the input's entry data, and text bodies stay in the file area. */
 export function attachmentMetadata(attachments: readonly AttachmentRef[]): string {
 	if (!attachments.length) return "";
 	const lines = attachments.map((item) => {
@@ -284,10 +277,6 @@ export function attachmentMetadata(attachments: readonly AttachmentRef[]): strin
 	return `<oshawott-attachments>\nThe user's attachments are saved in this chat. Read text or code from its path with read or read_text; do not ask the user to paste it. Image content is attached natively and the same bytes are available at its path.\n${lines.join("\n")}\n</oshawott-attachments>`;
 }
 
-/**
- * The entry kind of an input with attachments. Its data is the source of truth for the user's text and attachments; the
- * user message the model reads is a projection of it (`composeUserContent`). Inputs without attachments stay `pi.user`.
- */
 export const USER_ENTRY = "oshawott.user";
 type UserEntryData = { text: string; attachments: AttachmentRef[] };
 
@@ -304,7 +293,6 @@ export function userEntry(text: string, attachments: readonly AttachmentRef[]): 
 const plainText = (content: UserContent) =>
 	typeof content === "string" ? content : content.filter((block) => block.type === "text").map((block) => block.text).join("");
 
-/** What the user wrote and attached, from an input's entry (queued or placed); a `pi.user` input has its text only. */
 export function userInput(entry: { kind: string; data?: unknown } | undefined, content: UserContent): UserEntryData {
 	const data = entry?.kind === USER_ENTRY ? entry.data as Partial<UserEntryData> | undefined : undefined;
 	if (typeof data?.text === "string" && Array.isArray(data.attachments)) return { text: data.text, attachments: data.attachments };

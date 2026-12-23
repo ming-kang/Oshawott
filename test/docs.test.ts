@@ -39,7 +39,6 @@ test("older workspace and target documents migrate on first open, losing no stat
 		await engine.close();
 	}
 
-	// A version 2 workspace has its switches, but not those added since: they take their defaults.
 	const storageV2 = persistentStorage();
 	const WorkspaceV2 = defineDoc<JsonObject>({ kind: "oshawott.workspace", version: 2, scope: "session", initial: () => ({}), checkpointWhen: () => true });
 	const older = await Harness.open(storageV2, { models: createModels({ credentials }), registry: createRegistry() }, context);

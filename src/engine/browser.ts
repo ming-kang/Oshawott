@@ -23,7 +23,6 @@ import { using, withPage } from "./tools.ts";
 
 const ATTACH_TIMEOUT_MS = 10_000;
 const DEV_ACTIONS = ["click", "type", "select", "press", "hover", "drag", "scroll"] as const;
-/** The page tools' error when a page never takes the page script: the browser holds it back until the page can run it. */
 const pageLate = (tabId: number) => `The page in tab ${tabId} did not take Oshawott's page script within ${ATTACH_TIMEOUT_MS / 1000} s: ` +
 	"it may still be loading, or show a dialog (an alert, confirm or prompt) waiting on an answer. page_dialog answers a " +
 	"dialog or says it cannot; otherwise retry shortly, or ask the user to look at the tab.";
@@ -32,6 +31,16 @@ const lastError = () => ext.runtime.lastError?.message;
 
 interface BrowserEngineOptions {
 	readonly broker: (context: Context, brokerPorts: Arrivals<"broker">) => Promise<Link>;
+}
+
+function holdEngineLock(): Promise<void> {
+	const untilDocumentUnloads = new Promise<never>(() => {});
+	return new Promise((acquired) => {
+		void navigator.locks.request("oshawott:engine", () => {
+			acquired();
+			return untilDocumentUnloads;
+		});
+	});
 }
 
 export async function runEngine(options: BrowserEngineOptions): Promise<Engine> {
@@ -60,13 +69,7 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 		} else port.disconnect();
 	});
 
-	// One Engine per profile: a second document (a restart overlapping the old one) waits for the first to let go.
-	await new Promise<void>((acquired) => {
-		void navigator.locks.request("oshawott:engine", () => {
-			acquired();
-			return new Promise(() => {});
-		});
-	});
+	await holdEngineLock();
 	void navigator.storage?.persist?.();
 
 	const credentials = new IndexedDbCredentialStore();
@@ -110,11 +113,9 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 			codemode: (code: string) => sandbox.execute(code),
 			files: (chat: number) => new ChatFiles(files, chat),
 			page: (tabId: number, tool: PageToolName | "upload" | "act" | "field", args: Record<string, unknown>) => {
-				// A dev caller's args cross contexts as JSON: upload's bytes arrive as plain data the link can't pack.
 				if (tool === "upload")
 					for (const file of (args as { files: { data: unknown }[] }).files)
 						file.data = file.data instanceof Uint8Array ? file.data : new Uint8Array(Array.isArray(file.data) ? file.data : Object.values(file.data as object));
-				// An action tool's name acts with page events, as its tool does without native input.
 				const action = DEV_ACTIONS.find((each) => tool === `page_${each}`);
 				return withPage(started.host, tabId, context, async (page) => action
 					? (await page.act({ ...args, action } as ActArgs, context)).done

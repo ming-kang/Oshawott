@@ -15,7 +15,6 @@ const mathSettled = (view: MarkdownView) => {
 	return maths.length > 0 && maths.every((node) => node.hasAttribute("data-rendered") || node.hasAttribute("data-error"));
 };
 
-/** Real DOM tests in both extensions, under their actual CSP and with only local fixtures. */
 export async function testMarkdown(origin?: string) {
 	const steps: { name: string; ok: boolean; detail?: string }[] = [];
 	const step = (name: string, ok: boolean, detail?: string) => steps.push({ name, ok, detail });
@@ -138,7 +137,6 @@ export async function testMarkdown(origin?: string) {
 		step("a retained code copy button copies the latest source, without the streaming cursor", copied === next.split("```ts\n")[1], copied.slice(-45));
 
 		codeblock.querySelector<HTMLButtonElement>(".code-wrap")!.click();
-		// A control click may change a native selection; isolate the commit from that interaction.
 		selection?.removeAllRanges();
 		selection?.addRange(range);
 		const beforeCommit = selection?.toString();
@@ -290,8 +288,7 @@ $$\frac{a}{b}=\sqrt{x}$$`);
 			const unrequested = await hits();
 			step("rendering a Markdown image causes no network request", unrequested.count === before!.count);
 			image.element.querySelector<HTMLButtonElement>("button")!.click();
-			// Firefox defers lazy images outside the fixture's 500px viewport; diagram tests above
-			// made that off-screen position deterministic. Simulate the user seeing the consent button.
+			// Firefox defers lazy images outside the fixture's 500px viewport.
 			image.element.scrollIntoView({ block: "center" });
 			try {
 				await until(() => image.element.querySelector("img")?.naturalWidth);
@@ -353,7 +350,6 @@ $$\frac{a}{b}=\sqrt{x}$$`);
 	return [...steps, ...await testScrollFollow()];
 }
 
-/** Exercise the real panel's late-height observer, not a separate test scroller. */
 async function testScrollFollow() {
 	const scroller = document.querySelector<HTMLElement>("#scroller")!;
 	const thread = scroller.querySelector<HTMLElement>(".thread")!;
@@ -378,7 +374,6 @@ async function testScrollFollow() {
 		await frames();
 		steps.push({ name: "late content growth does not pull a reader away from earlier messages", ok: Math.abs(scroller.scrollTop - reading) < 2 && !jump.hidden, detail: `scrollTop=${reading} → ${scroller.scrollTop}` });
 
-		// A small upward wheel step leaves the gap under the old 72px threshold; intent, not distance, ends following.
 		scroller.scrollTo({ top: scroller.scrollHeight });
 		await frames();
 		scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -40, bubbles: true }));

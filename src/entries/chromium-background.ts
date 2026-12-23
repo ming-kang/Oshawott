@@ -21,7 +21,6 @@ async function ensureEngine() {
 			justification: "Runs the agent: its durable session, model requests, and code mode workers.",
 		})
 		.catch((error: unknown) => {
-			// Another wake created it meanwhile.
 			if (!/single offscreen|only a single/i.test(String(error))) throw error;
 		})
 		.finally(() => (creating = undefined));

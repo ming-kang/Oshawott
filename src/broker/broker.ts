@@ -8,15 +8,11 @@ import { Debuggers, type Observed } from "./cdp.ts";
 import { WebRequests } from "./requests.ts";
 
 export const WAKE_ALARM = "oshawott:wake";
-/** While a run is active, a recovery alarm this far ahead (Chromium's minimum alarm delay is 30 s). */
+/** Chromium's minimum alarm delay is 30 s. */
 const HEARTBEAT_MS = 60_000;
 
-/** How long a navigation may take before the tools get the tab as it is. */
 const LOAD_TIMEOUT_MS = 15_000;
-/**
- * How long after an action a navigation it caused may still begin loading: one it starts reaches the extension within
- * ~70 ms in Chromium and Firefox. A load its requests lead to begins later, and is caught once they settle.
- */
+/** A navigation an action starts reaches the extension within ~70 ms in Chromium and Firefox. */
 const SETTLE_WINDOW_MS = 200;
 const GROUP_TITLE = "Oshawott";
 const GROUP_COLOR = "purple";
@@ -27,11 +23,10 @@ const LOCAL_FILE_ACCESS_REQUIRED =
 	"Oshawott cannot read this local page. Ask the user to enable local file access in the browser's extension settings " +
 	"(‘Allow access to file URLs’ in Chromium, or ‘Access local files on your computer’ in Firefox 153+), then retry. " +
 	"The file must already be open as a regular document; built-in PDF viewers are not supported.";
-/** Chromium allows two captureVisibleTab calls a second; spacing them keeps a burst of screenshots from failing. */
+/** Chromium allows two captureVisibleTab calls a second. */
 const CAPTURE_SPACING_MS = 550;
 const CAPTURE_QUOTA = /MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND/;
 const JPEG = { format: "jpeg", quality: 85 };
-/** Without storage.session: one id per broker lifetime, so closed tabs are still foreign after a restart. */
 let sessionId: string | undefined;
 let debuggers: Debuggers | undefined;
 let webRequests: WebRequests | undefined;
@@ -49,46 +44,41 @@ function tabOf(tab: TabInfo): Tab {
 const tabsOf = (tabs: readonly TabInfo[]) => tabs.map(tabOf);
 
 interface LoadWait {
-	/** The navigation to wait for, run once the listeners are attached. */
 	trigger?: () => Promise<unknown>;
-	/** The tab counts as loading: its next `complete` ends the wait, as does one it already reached. */
-	loading?: boolean;
-	/** Watch an action's side effects instead of a navigation: give up after this long without a load, count any `complete`, and let a closing tab end the wait. */
-	settleMs?: number;
+	assumeLoading?: boolean;
+	giveUpUnlessStartedMs?: number;
+	closedTabEndsWait?: boolean;
 }
 
-/** Waits for the tab's load, then returns the tab, so the next tool reads the new page, not the old one. */
 async function waitForLoad(tabId: number, wait: LoadWait = {}): Promise<Tab> {
 	await loadEnded(tabId, wait);
 	return tabOf(await ext.tabs.get(tabId));
 }
 
-/** Waits for the tab's load; false when a settle window passed without one. */
-async function loadEnded(tabId: number, { trigger, loading = false, settleMs }: LoadWait): Promise<boolean> {
-	const watching = settleMs !== undefined;
+async function loadEnded(tabId: number, { trigger, assumeLoading = false, giveUpUnlessStartedMs, closedTabEndsWait = false }: LoadWait): Promise<boolean> {
+	const anyCompleteEndsWait = giveUpUnlessStartedMs !== undefined;
 	let listener: Parameters<typeof ext.tabs.onUpdated.addListener>[0] | undefined;
 	let removed: Parameters<typeof ext.tabs.onRemoved.addListener>[0] | undefined;
 	const timers: ReturnType<typeof setTimeout>[] = [];
 	try {
 		return await new Promise<boolean>((resolve, reject) => {
-			let started = loading;
+			let started = assumeLoading;
 			listener = (id, change) => {
 				if (id !== tabId) return;
 				if (change.status === "loading") started = true;
-				else if (change.status === "complete" && (started || watching)) resolve(true);
+				else if (change.status === "complete" && (started || anyCompleteEndsWait)) resolve(true);
 			};
 			removed = (id) => {
 				if (id !== tabId) return;
-				if (watching) resolve(true);
+				if (closedTabEndsWait) resolve(true);
 				else reject(new Error(`Tab ${tabId} was closed while loading.`));
 			};
 			ext.tabs.onUpdated.addListener(listener);
 			ext.tabs.onRemoved.addListener(removed);
 			timers.push(setTimeout(() => resolve(true), LOAD_TIMEOUT_MS));
-			if (watching) timers.push(setTimeout(() => { if (!started) resolve(false); }, settleMs));
+			if (giveUpUnlessStartedMs !== undefined) timers.push(setTimeout(() => { if (!started) resolve(false); }, giveUpUnlessStartedMs));
 			if (trigger) trigger().catch(reject);
 			else {
-				// Read after listening, so a load that finished (or began) before the listener was there is still seen.
 				ext.tabs.get(tabId).then((tab) => {
 					if (tab.status === "loading") started = true;
 					else if (tab.status === "complete" && started) resolve(true);
@@ -102,7 +92,9 @@ async function loadEnded(tabId: number, { trigger, loading = false, settleMs }: 
 	}
 }
 
-/** Puts the tab in `group` when it still exists, else in this extension's own group. Best-effort: returns undefined without. */
+const loadStartingSoon = (tabId: number) => loadEnded(tabId, { giveUpUnlessStartedMs: SETTLE_WINDOW_MS, closedTabEndsWait: true });
+const loadInProgress = (tabId: number) => loadEnded(tabId, { assumeLoading: true, closedTabEndsWait: true });
+
 async function groupTab(tabId: number, group: number | null | undefined, windowId: number | undefined): Promise<number | undefined> {
 	const groupApi = ext.tabs.group;
 	if (!groupApi) return undefined;
@@ -110,7 +102,6 @@ async function groupTab(tabId: number, group: number | null | undefined, windowI
 		try {
 			return await groupApi.call(ext.tabs, { groupId: group, tabIds: [tabId] });
 		} catch {
-			// The stored group is gone: fall through to this extension's own group.
 		}
 	}
 	try {
@@ -145,7 +136,6 @@ async function canInject(tabId: number): Promise<boolean> {
 	}
 }
 
-/** The grant to blame when injection failed: file access for local documents, site access otherwise. */
 async function accessRequired(tabId: number, cause: unknown): Promise<Error> {
 	const tab = await ext.tabs.get(tabId).catch(() => undefined);
 	return new Error(isFileUrl(tab?.url) ? LOCAL_FILE_ACCESS_REQUIRED : SITE_ACCESS_REQUIRED, { cause });
@@ -154,8 +144,8 @@ async function accessRequired(tabId: number, cause: unknown): Promise<Error> {
 async function siteAccess(tabId: number, context: Context): Promise<void> {
 	const tab = await ext.tabs.get(tabId);
 	if (isFileUrl(tab.url)) {
-		// A probe is the ground truth: old Firefox injects file:// pages without a grant the settings API would
-		// report (it says false even when injection works); browsers that truly cannot inject get the error's steps.
+		// Old Firefox injects file:// pages without a grant the settings API would report (it says false even when
+		// injection works).
 		if (!(await canInject(tabId))) throw new Error(LOCAL_FILE_ACCESS_REQUIRED);
 		return;
 	}
@@ -183,7 +173,6 @@ async function siteAccess(tabId: number, context: Context): Promise<void> {
 				if (granted) finish();
 			}, finish);
 		};
-		// The listener gets a permissions argument, so it asks for a fresh tab instead of reusing the first one.
 		const added = () => check(ext.tabs.get(tabId));
 		const removed = (id: number) => {
 			if (id === tabId) finish(new Error(SITE_ACCESS_REQUIRED));
@@ -199,16 +188,11 @@ async function siteAccess(tabId: number, context: Context): Promise<void> {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** The error a page tool gets while a dialog freezes the page: none of its scripts, the page tools' included, run. */
 function dialogBlocks(dialog: Dialog): string {
 	const asked = dialog.type === "beforeunload" ? "a question whether to leave the page" : `a ${dialog.type} dialog: “${dialog.message}”`;
 	return `The page shows ${asked}. It is frozen until the dialog is answered: answer it with page_dialog first.`;
 }
 
-/**
- * A load the debugger watches: a dialog that holds it up — a leave-page question, most often — ends the wait with
- * what page_dialog must answer, instead of the load timeout passing with the tab still where it was.
- */
 async function loadUnlessDialog(native: Debuggers, tabId: number, loaded: Promise<Tab>): Promise<Tab> {
 	loaded.catch(() => {});
 	const stop = new AbortController();
@@ -229,10 +213,7 @@ async function loadUnlessDialog(native: Debuggers, tabId: number, loaded: Promis
 const captures = new Serial();
 let lastCapture = 0;
 
-/**
- * The visible tab of a window, checked to be `tabId` before and after: captureVisibleTab takes a window, not a tab,
- * so a switch during the capture would hand over whatever the user turned to. Such a capture is discarded.
- */
+/** captureVisibleTab takes a window, not a tab, so a switch during the capture would hand over whatever the user turned to. */
 function captureVisible(tabId: number): Promise<string> {
 	const capture = ext.tabs.captureVisibleTab;
 	if (!capture) return Promise.reject(new Error("This browser cannot capture screenshots."));
@@ -276,12 +257,10 @@ function captureVisible(tabId: number): Promise<string> {
 	});
 }
 
-/** The tab's picture: by id where the browser can (Firefox; the debugger), else from its window once it is checked. */
 async function captureTab(tabId: number, native: boolean): Promise<string> {
 	if (ext.tabs.captureTab) return ext.tabs.captureTab(tabId, JPEG);
 	if (native && debuggers?.supported) {
 		const tab = await ext.tabs.get(tabId);
-		// The visible tab needs no debugger; a background one has no other way, so it attaches for it.
 		const ready = debuggers.attached(tabId) || (!tab.active && (await debuggers.native(tabId)).reason === undefined);
 		if (ready) {
 			try {
@@ -296,10 +275,7 @@ async function captureTab(tabId: number, native: boolean): Promise<string> {
 	return captureVisible(tabId);
 }
 
-/**
- * Runs in the page's own world, where its uncaught errors are seen (the extension's world never sees them), and hands
- * each to page.js as text under an event name only the two share.
- */
+/** The page's uncaught errors are seen only in its own world; the extension's world never sees them. */
 function watchPageErrors(name: string) {
 	const send = (message: string) => document.dispatchEvent(new CustomEvent(name, { detail: message }));
 	const describe = (value: unknown) => (value instanceof Error ? `${value.name}: ${value.message}` : String(value));
@@ -321,8 +297,6 @@ async function injectPage(tabId: number) {
 			}) as (...args: never[]) => unknown,
 			args: [tabId, errors],
 		});
-		// Once per document: a page.js already there keeps the watcher it has. page.js only listens for what the
-		// watcher sends, so the two go in together.
 		await Promise.all([
 			first?.result === true && ext.scripting.executeScript({ target: { tabId }, world: "MAIN", func: watchPageErrors as (...args: never[]) => unknown, args: [errors] })
 				.catch((error: unknown) => console.debug("[oshawott broker] page errors", tabId, error)),
@@ -371,7 +345,7 @@ export async function startBroker(context: Context): Promise<Host<Principal>> {
 							openTab: async ({ url, active, group }) => {
 								const tab = await ext.tabs.create({ url, active: active ?? true });
 								const groupId = await groupTab(tab.id!, group, tab.windowId);
-								const opened = await waitForLoad(tab.id!, { loading: true });
+								const opened = await waitForLoad(tab.id!, { assumeLoading: true });
 								return { ...opened, ...(groupId === undefined ? {} : { groupId }) };
 							},
 							navigateTab: ({ tabId, url, history }) => {
@@ -390,13 +364,11 @@ export async function startBroker(context: Context): Promise<Host<Principal>> {
 							},
 							settle: async ({ tabId, cursor }) => {
 								const begun = Date.now();
-								const loaded = await loadEnded(tabId, { settleMs: SETTLE_WINDOW_MS });
-								// A window that passed without a load counts toward the requests' quiet; a loaded page's own requests start after it.
+								const loaded = await loadStartingSoon(tabId);
 								const quietSince = loaded ? Date.now() : begun;
 								const observed: Observed = native.attached(tabId) ? await native.observe(tabId, cursor ?? native.cursor(tabId)!, quietSince)
 									: cursor === undefined ? {} : await requests.observe(tabId, cursor, quietSince);
-								// A load the requests led to — a form sent by fetch, then a redirect — ends the settle too; a frozen page loads nothing.
-								if (!observed.dialog) await loadEnded(tabId, { loading: true, settleMs: 0 });
+								if (!observed.dialog) await loadInProgress(tabId);
 								return { tab: tabOf(await ext.tabs.get(tabId)), ...observed };
 							},
 							capture: async ({ tabId, native: wanted }) => ({ dataUrl: await captureTab(tabId, wanted === true) }),
@@ -426,7 +398,7 @@ export async function startBroker(context: Context): Promise<Host<Principal>> {
 							},
 							watch: async ({ tabId, native: wanted }) => {
 								const { reason } = wanted ? await native.native(tabId) : {};
-								// The debugger sees what webRequest misses — a request a service worker answers — so it counts where attached.
+								// The debugger sees what webRequest misses: a request a service worker answers.
 								const cursor = native.attached(tabId) ? native.cursor(tabId) : requests.watch(tabId);
 								return { ...(cursor === undefined ? {} : { cursor }), ...(reason === undefined ? {} : { reason }) };
 							},

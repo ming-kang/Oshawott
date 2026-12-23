@@ -7,11 +7,6 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { RELEASES } from "../src/manifest.ts";
 import { dist, freshDir, root } from "./lib/paths.mjs";
 
-// After `npm run package`: Mozilla signs dist/firefox on AMO's unlisted channel, so release Firefox installs it. The
-// signed xpi and the update manifest naming it go to dist/signed, for the release to publish (docs/distribution.md).
-// web-ext only submits; this script waits for approval itself, retrying AMO's transient failures, and skips the
-// submission when AMO already has this version, so a failed run can simply be run again.
-// Arguments go on to `web-ext sign`, such as `--api-proxy=<url>`; `--approval-timeout=<ms>` bounds the wait here.
 for (const name of ["WEB_EXT_API_KEY", "WEB_EXT_API_SECRET"]) {
 	if (!process.env[name]) throw new Error(`${name} is not set: put your AMO API credentials in .env (docs/distribution.md)`);
 }
@@ -49,14 +44,12 @@ const xpi = `oshawott-${version}-firefox.xpi`;
 await mkdir(dist("signed"), { recursive: true });
 await writeFile(dist("signed", xpi), signed);
 
-// Firefox reads this from the latest release (the manifest's update_url) and installs any higher version it names.
 const updates = { addons: { [gecko.id]: { updates: [
 	{ version, update_link: `${RELEASES}/download/v${version}/${xpi}`, update_hash: hash },
 ] } } };
 await writeFile(dist("signed", "updates.json"), `${JSON.stringify(updates, null, 2)}\n`);
 console.log(`dist/signed/${xpi}\ndist/signed/updates.json`);
 
-/** The version's file once AMO has signed it. */
 async function approved() {
 	const deadline = Date.now() + approvalTimeout;
 	console.log(`Waiting for AMO to approve ${version}...`);
@@ -71,12 +64,10 @@ async function approved() {
 	}
 }
 
-/** AMO's details of this version, or `undefined` before it is submitted. */
 async function details() {
 	return (await amo(versionUrl))?.json();
 }
 
-/** An authenticated AMO request, `undefined` when not found; network, rate-limit and server failures are retried. */
 async function amo(url) {
 	for (let attempt = 1; ; attempt++) {
 		const response = await fetch(url, { headers: { Authorization: `JWT ${jwt()}` } }).catch((error) => error);
@@ -93,7 +84,6 @@ async function amo(url) {
 	}
 }
 
-/** A short-lived token for AMO's API, signed with the API secret. */
 function jwt() {
 	const part = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
 	const iat = Math.floor(Date.now() / 1000);

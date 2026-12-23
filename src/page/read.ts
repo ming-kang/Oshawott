@@ -16,7 +16,6 @@ const clean = (text: string) => text.replace(/\n{3,}/g, "\n\n");
 
 function componentText(root: ShadowRoot): string {
 	const range = root.ownerDocument.createRange();
-	// Text nodes share their parent element's style: resolve each element's style once per read.
 	const styles = new Map<Element, CSSStyleDeclaration>();
 	const styleOf = (element: Element) => {
 		let style = styles.get(element);
@@ -39,7 +38,7 @@ function componentText(root: ShadowRoot): string {
 	return [...root.childNodes].map(read).join(" ");
 }
 
-/** The root's text plus what flat `innerText` misses: the text of same-origin frames and of page components. */
+/** Flat `innerText` misses the text of same-origin frames and of page components. */
 function pageText(root: Element): string {
 	const main = clean(textOf(root));
 	const flat = squash(main);
@@ -82,7 +81,6 @@ function target({ ref: name, selector }: { ref?: string; selector?: string }, fa
 
 const CELLS = "[role=cell], [role=gridcell], [role=columnheader], [role=rowheader]";
 
-/** Visible rows, read only as far as `shapeGrid` can return them. */
 function gridRows(table: Element): RawRow[] {
 	if (isTable(table)) {
 		const [rows] = takeWhere(table.rows, visible, RAW_ROWS);
@@ -113,7 +111,6 @@ function listItems(list: Element): string[] {
 	return entries.map(({ term, details }) => [term, details.join("; ")].filter(Boolean).join(": "));
 }
 
-/** A list nested in another list inside `root` is already part of that list's item text. */
 function outermost(list: Element, root: Element) {
 	if (list === root) return true;
 	for (let outer = parentOf(list); outer; outer = parentOf(outer)) {
@@ -150,7 +147,6 @@ function structureOf(root: Element): Static<typeof Structure> {
 	};
 }
 
-/** Visible frames this page cannot read into, where only a picture and native input reach. */
 function foreignFrames(root: Element): NonNullable<Static<typeof SnapshotResult>["frames"]> {
 	const frames: NonNullable<Static<typeof SnapshotResult>["frames"]> = [];
 	const round = (n: number) => Math.round(n);
@@ -200,7 +196,7 @@ const isPassword = (element: Element) => element.tagName === "INPUT" && element.
 
 const templateContent = (element: Element) => element.tagName === "TEMPLATE" ? (element as HTMLTemplateElement).content.children : [];
 
-/** `root` and every element under it, including inside `<template>` contents, which selectors do not reach. */
+/** Selectors do not reach inside `<template>` contents. */
 function* everyElement(root: Element): Generator<Element> {
 	for (const each of [root, ...root.querySelectorAll("*")]) {
 		yield each;
@@ -228,7 +224,6 @@ function inspectOne(target: Element, include: ReadonlySet<string>, styles: reado
 		truncated: false,
 	};
 	if (include.has("attributes")) {
-		// An overlong name is left out rather than cut: a cut name would be a different attribute.
 		const named = [...target.attributes].filter(({ name }) => name.length <= LIMITS.attributeName);
 		const [attributes, more] = take(named, LIMITS.attributes);
 		truncated ||= more || named.length < target.attributes.length;
@@ -268,12 +263,9 @@ export function inspect(args: Args<"page_inspect">): Static<typeof InspectResult
 	return { url: clip(location.href, LIMITS.url)[0], matched: found.length, truncated: more || elements.some((each) => each.truncated), elements };
 }
 
-/** Attributes that hold a URL, read back resolved against the document. */
 const URL_ATTRIBUTES = new Set(["href", "src", "action", "formaction", "poster", "cite", "data"]);
-/** `selector@attribute`; an `@` inside the selector itself (`a[href^="mailto:a@b"]`) is not followed by a bare name. */
 const FIELD = /^(.*?)@([\w:-]+)$/s;
 
-/** One field of an extracted item: the text of the first match of its selector in the item, or an attribute of it. */
 function fieldOf(item: Element, field: string): string | undefined {
 	const [, selector = field, attribute] = FIELD.exec(field) ?? [];
 	let found: Element | null;

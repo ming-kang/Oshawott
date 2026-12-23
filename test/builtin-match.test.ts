@@ -31,7 +31,6 @@ const providers: ProviderSummary[] = [
 	]),
 ];
 
-// Adjust the custom fixture kind to "custom" so we verify non-builtins are excluded.
 providers[0] = { ...providers[0]!, kind: "custom" };
 
 const formatters = {
@@ -69,18 +68,16 @@ test("computeBuiltinChanges pre-checks default fields, preserves customized fiel
 	};
 	const blankChanges = computeBuiltinChanges(blankModel, ref, formatters);
 	assert.deepEqual(
-		blankChanges.map((item) => [item.field, item.checked, item.same]),
+		blankChanges.map((item) => [item.field, item.checked]),
 		[
-			["name", true, false],
-			["contextWindow", true, false],
-			["maxTokens", true, false],
-			["vision", true, false],
-			["thinkingLevels", true, false],
+			["name", true],
+			["contextWindow", true],
+			["maxTokens", true],
+			["vision", true],
+			["thinkingLevels", true],
 		],
 	);
 
-	// A gateway that already returned custom context/output limits keeps those unchecked by default,
-	// while still pre-checking missing vision and thinking capabilities.
 	const anthropicGatewayModel: ModelConfig = {
 		id: "claude-opus-5-5-high",
 		name: "Custom Opus Name",
@@ -91,13 +88,13 @@ test("computeBuiltinChanges pre-checks default fields, preserves customized fiel
 	};
 	const gatewayChanges = computeBuiltinChanges(anthropicGatewayModel, ref, formatters);
 	assert.deepEqual(
-		gatewayChanges.map((item) => [item.field, item.checked, item.same]),
+		gatewayChanges.map((item) => [item.field, item.checked]),
 		[
-			["name", false, false],
-			["contextWindow", false, false],
-			["maxTokens", false, false],
-			["vision", true, false],
-			["thinkingLevels", true, false],
+			["name", false],
+			["contextWindow", false],
+			["maxTokens", false],
+			["vision", true],
+			["thinkingLevels", true],
 		],
 	);
 
@@ -111,7 +108,6 @@ test("computeBuiltinChanges pre-checks default fields, preserves customized fiel
 	assert.equal(anthropicGatewayModel.vision, true);
 	assert.deepEqual(anthropicGatewayModel.thinkingLevels, ["off", "minimal", "low", "medium", "high"]);
 
-	// After applying all changes to a model, identical fields report same=true and checked=false.
 	const sameRefModel: ModelConfig = {
 		id: "my-sonnet-gateway",
 		name: ref.name,
@@ -120,6 +116,6 @@ test("computeBuiltinChanges pre-checks default fields, preserves customized fiel
 		vision: ref.vision,
 		thinkingLevels: [...ref.thinkingLevels],
 	};
-	const sameChanges = computeBuiltinChanges(sameRefModel, ref, formatters);
-	assert.equal(sameChanges.every((item) => item.same && !item.checked), true);
+	assert.deepEqual(computeBuiltinChanges(sameRefModel, ref, formatters), []);
+	assert.deepEqual(computeBuiltinChanges({ ...sameRefModel, vision: false }, ref, formatters).map((item) => item.field), ["vision"]);
 });

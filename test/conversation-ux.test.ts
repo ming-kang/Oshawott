@@ -208,7 +208,6 @@ test("automatic titles run once after a normal first answer and never overwrite 
 		const title = await until(() => summary(f.workspace, first)?.title === "Reset onboarding" ? true : undefined, "the generated title");
 		assert.equal(title, true);
 		assert.equal(f.faux.state.callCount, 2, "one conversation request and one title request");
-		// The request is the conversation's own model context — system messages and all — ended by the title question.
 		const target = await f.engine.harness.conversation(first as never, context);
 		const view = await target!.context(context);
 		assert.deepEqual(titleRequest?.messages.slice(0, -1), view.messages);

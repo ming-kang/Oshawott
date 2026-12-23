@@ -1,4 +1,3 @@
-// Heavy blocks yield between jobs. Plain text is already visible; enrichment never paces the answer.
 const jobs = new Set<() => void>();
 let frame: number | undefined;
 

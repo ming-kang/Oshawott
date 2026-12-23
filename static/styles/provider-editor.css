@@ -26,24 +26,6 @@
 	height: 36px;
 }
 
-.provider-field-group {
-	display: flex;
-	flex-direction: column;
-	gap: 5px;
-	min-width: 0;
-}
-
-.provider-field-note {
-	color: var(--text-3);
-	font: var(--font-ui-tertiary);
-	line-height: var(--leading-snug);
-	word-break: break-all;
-}
-
-.provider-field-note[data-warning="true"] {
-	color: var(--warn);
-}
-
 .section-heading-actions {
 	display: flex;
 	flex-wrap: wrap;
@@ -74,11 +56,6 @@
 
 .provider-option {
 	min-height: 38px;
-}
-
-.sign-in-mode {
-	color: var(--text-3);
-	font: var(--font-ui-secondary);
 }
 
 .provider-chosen {
@@ -199,17 +176,6 @@ a.btn {
 	white-space: nowrap;
 }
 
-.model-editor-meta {
-	max-width: 50%;
-	color: var(--text-3);
-	font: var(--font-ui-tertiary);
-	font-weight: 400;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
 .model-editor-actions {
 	grid-column: 1 / -1;
 	display: flex;
@@ -223,16 +189,11 @@ a.btn {
 }
 
 .model-builtin-panel,
-.provider-fetch-body {
+.provider-fetch-panel {
 	display: flex;
 	flex-direction: column;
 	gap: var(--space-2);
 	min-width: 0;
-}
-
-.provider-fetch-body .input {
-	flex: none;
-	width: 100%;
 }
 
 .builtin-ref-label {
@@ -256,15 +217,14 @@ a.btn {
 }
 
 .builtin-candidate-row {
-	display: flex;
-	flex-direction: column;
-	align-items: flex-start;
-	gap: var(--space-1);
+	display: block;
 	width: 100%;
-	padding: var(--space-2) var(--space-2);
+	padding: var(--space-2);
 	border: 0;
 	background: transparent;
 	color: var(--text);
+	font: var(--font-ui);
+	overflow-wrap: anywhere;
 	text-align: left;
 	cursor: pointer;
 	transition: var(--transition-press);
@@ -287,15 +247,6 @@ a.btn {
 	border-top: 1px solid var(--line);
 }
 
-.builtin-candidate-id {
-	max-width: 100%;
-	overflow: hidden;
-	font: var(--font-ui);
-	font-weight: var(--weight-medium);
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
 .fetch-model-row,
 .builtin-diff-row {
 	display: flex;
@@ -305,8 +256,7 @@ a.btn {
 	cursor: pointer;
 }
 
-.fetch-model-row[data-added="true"],
-.builtin-diff-row[data-same="true"] {
+.fetch-model-row[data-added="true"] {
 	opacity: 0.65;
 	cursor: default;
 }
@@ -320,7 +270,11 @@ a.btn {
 	accent-color: var(--accent);
 }
 
-.fetch-model-info,
+.fetch-model-row > span {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
 .builtin-diff-info {
 	flex: 1;
 	min-width: 0;
@@ -352,48 +306,14 @@ a.btn {
 	gap: 8px;
 }
 
-.provider-fetch-title {
-	font: var(--font-ui);
-	font-weight: var(--weight-emphasis);
-}
-
 .provider-fetch-note {
 	margin: 0;
 	color: var(--text-3);
 	font: var(--font-ui-secondary);
 }
 
-.provider-fetch-body {
-	margin-top: var(--space-2);
-}
-
 #provider-fetch-select-all {
 	align-self: flex-start;
-}
-
-.provider-fetch-actions {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--space-2);
-}
-
-.fetch-model-info strong,
-.fetch-model-name {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.fetch-model-info strong {
-	font: var(--font-ui);
-	font-weight: var(--weight-medium);
-}
-
-.fetch-model-name {
-	max-width: 100%;
-	color: var(--text-2);
-	font: var(--font-ui-tertiary);
 }
 
 .model-editor-grid {
@@ -430,33 +350,11 @@ a.btn {
 }
 
 .discovered-model {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
-	align-items: center;
-	gap: var(--space-1) var(--space-2);
-	padding: var(--space-2) var(--space-3);
-}
-
-.discovered-model > div {
-	min-width: 0;
-}
-
-.discovered-model strong,
-.discovered-model > div > span {
-	display: block;
 	overflow: hidden;
+	padding: var(--space-2) var(--space-3);
+	font: var(--font-ui);
 	text-overflow: ellipsis;
 	white-space: nowrap;
-}
-
-.discovered-model strong {
-	font: var(--font-ui);
-}
-
-.discovered-model > div > span,
-.model-capabilities {
-	color: var(--text-3);
-	font: var(--font-ui-tertiary);
 }
 
 @media (max-width: 380px) {

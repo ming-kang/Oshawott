@@ -25,7 +25,6 @@ export class IndexedDbCredentialStore implements CredentialStore {
 		return keys.result.map((key, i) => ({ providerId: String(key), type: values[i]!.type }));
 	}
 
-	/** `signal` cancels only the wait for the line: a write that has started always finishes. */
 	#queue<T>(work: () => Promise<T>, options?: AuthOperationOptions): Promise<T> {
 		const run = this.#line.then(() => {
 			options?.signal?.throwIfAborted();
@@ -35,7 +34,6 @@ export class IndexedDbCredentialStore implements CredentialStore {
 		return run;
 	}
 
-	/** Pi-AI's contract: `fn` returning undefined leaves the entry as it is (a refresh another request already did). */
 	modify(
 		providerId: string,
 		fn: (current: Credential | undefined) => Promise<Credential | undefined>,

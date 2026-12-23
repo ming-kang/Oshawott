@@ -14,7 +14,6 @@ type BuiltinFieldKey = "name" | "contextWindow" | "maxTokens" | "vision" | "thin
 
 export interface BuiltinFieldChange {
 	readonly field: BuiltinFieldKey;
-	readonly same: boolean;
 	checked: boolean;
 	readonly currentText: string;
 	readonly referenceText: string;
@@ -23,7 +22,6 @@ export interface BuiltinFieldChange {
 
 const MAX_CANDIDATES = 12;
 
-/** First-party providers rank ahead of aggregator catalogs when multiple built-ins share a model. */
 const CANONICAL_PROVIDERS = [
 	"anthropic", "openai", "google", "deepseek", "xai", "mistral", "groq",
 	"kimi-coding", "minimax", "zai", "moonshotai",
@@ -139,67 +137,44 @@ export function computeBuiltinChanges(
 	reference: ModelSummary,
 	format: DiffFormatters,
 ): BuiltinFieldChange[] {
-	const idTrimmed = current.id.trim();
-	const nameTrimmed = current.name.trim();
-	const nameSame = nameTrimmed === reference.name;
-	const nameDefaultLike = !nameTrimmed || nameTrimmed === idTrimmed;
-
-	const ctxSame = current.contextWindow === reference.contextWindow;
-	const ctxDefaultLike = current.contextWindow === DEFAULT_CONTEXT_WINDOW;
-
-	const maxSame = current.maxTokens === reference.maxTokens;
-	const maxDefaultLike = current.maxTokens === DEFAULT_MAX_TOKENS
-		|| current.maxTokens === Math.min(DEFAULT_MAX_TOKENS, current.contextWindow);
-
-	const visionSame = current.vision === reference.vision;
-	const visionDefaultLike = current.vision === false;
-
+	const changes: BuiltinFieldChange[] = [];
+	const name = current.name.trim();
+	if (name !== reference.name) changes.push({
+		field: "name",
+		checked: (!name || name === current.id.trim()) && reference.name !== reference.id,
+		currentText: name || format.unsetLabel,
+		referenceText: reference.name,
+		apply: (target) => { target.name = reference.name; },
+	});
+	if (current.contextWindow !== reference.contextWindow) changes.push({
+		field: "contextWindow",
+		checked: current.contextWindow === DEFAULT_CONTEXT_WINDOW,
+		currentText: compactTokens(current.contextWindow),
+		referenceText: compactTokens(reference.contextWindow),
+		apply: (target) => { target.contextWindow = reference.contextWindow; },
+	});
+	if (current.maxTokens !== reference.maxTokens) changes.push({
+		field: "maxTokens",
+		checked: current.maxTokens === DEFAULT_MAX_TOKENS || current.maxTokens === Math.min(DEFAULT_MAX_TOKENS, current.contextWindow),
+		currentText: compactTokens(current.maxTokens),
+		referenceText: compactTokens(reference.maxTokens),
+		apply: (target) => { target.maxTokens = reference.maxTokens; },
+	});
+	if (current.vision !== reference.vision) changes.push({
+		field: "vision",
+		checked: !current.vision,
+		currentText: format.formatBoolean(current.vision),
+		referenceText: format.formatBoolean(reference.vision),
+		apply: (target) => { target.vision = reference.vision; },
+	});
 	const currentLevels = canonicalLevels(current.thinkingLevels);
 	const referenceLevels = canonicalLevels(reference.thinkingLevels);
-	const levelsSame = currentLevels.length === referenceLevels.length
-		&& currentLevels.every((level, index) => level === referenceLevels[index]);
-	const levelsDefaultLike = currentLevels.length === 1 && currentLevels[0] === "off";
-
-	return [
-		{
-			field: "name",
-			same: nameSame,
-			checked: !nameSame && nameDefaultLike && reference.name !== reference.id,
-			currentText: nameTrimmed || format.unsetLabel,
-			referenceText: reference.name,
-			apply: (target) => { target.name = reference.name; },
-		},
-		{
-			field: "contextWindow",
-			same: ctxSame,
-			checked: !ctxSame && ctxDefaultLike,
-			currentText: compactTokens(current.contextWindow),
-			referenceText: compactTokens(reference.contextWindow),
-			apply: (target) => { target.contextWindow = reference.contextWindow; },
-		},
-		{
-			field: "maxTokens",
-			same: maxSame,
-			checked: !maxSame && maxDefaultLike,
-			currentText: compactTokens(current.maxTokens),
-			referenceText: compactTokens(reference.maxTokens),
-			apply: (target) => { target.maxTokens = reference.maxTokens; },
-		},
-		{
-			field: "vision",
-			same: visionSame,
-			checked: !visionSame && visionDefaultLike && reference.vision,
-			currentText: format.formatBoolean(current.vision),
-			referenceText: format.formatBoolean(reference.vision),
-			apply: (target) => { target.vision = reference.vision; },
-		},
-		{
-			field: "thinkingLevels",
-			same: levelsSame,
-			checked: !levelsSame && levelsDefaultLike && referenceLevels.some((level) => level !== "off"),
-			currentText: formatLevels(currentLevels, format.formatThinkingLevel),
-			referenceText: formatLevels(referenceLevels, format.formatThinkingLevel),
-			apply: (target) => { target.thinkingLevels = [...referenceLevels]; },
-		},
-	];
+	if (currentLevels.join() !== referenceLevels.join()) changes.push({
+		field: "thinkingLevels",
+		checked: currentLevels.join() === "off",
+		currentText: formatLevels(currentLevels, format.formatThinkingLevel),
+		referenceText: formatLevels(referenceLevels, format.formatThinkingLevel),
+		apply: (target) => { target.thinkingLevels = [...referenceLevels]; },
+	});
+	return changes;
 }

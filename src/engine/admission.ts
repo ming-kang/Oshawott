@@ -8,10 +8,6 @@ type Admission =
 	| { readonly admitted: false; readonly submissionId: SubmissionId }
 	| { readonly admitted: true; readonly submissionId: SubmissionId; readonly summary: WorkspaceChat; readonly workspace: WorkspaceState };
 
-/**
- * Admits a user input to the chat inside the caller's transaction, after the checks that must hold on the admission
- * line: another panel may remove this chat, or admit this request, meanwhile. A request already admitted stores nothing.
- */
 export async function admitInput(
 	services: Pick<FacetServices, "models" | "now">, tx: Tx, target: Conversation, chatId: number, draft: InputSubmissionDraft, requestId: string,
 ): Promise<Admission> {

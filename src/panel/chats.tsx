@@ -1,14 +1,13 @@
 import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, shallowRef, watch, type PropType } from "vue";
 import type { ChatStatus, ChatSummary } from "../contracts/chat.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
-import { ATTENTION, groupChats, listedChats, type ChatGroupKey } from "./chat-groups.ts";
-import { Icon, Logo } from "./components.tsx";
+import { ATTENTION, groupChats, listedChats } from "./chat-groups.ts";
+import { Icon } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
-import { language, t } from "./i18n/index.ts";
+import { t } from "./i18n/index.ts";
 import { ChatActionsMenu } from "./menus.tsx";
 import { toast, useAction } from "./ui.ts";
 
-/** Bumped at each midnight so "today/yesterday" groups roll over while the panel stays open. */
 const midnightTick = shallowRef(Date.now());
 let midnightTimer: ReturnType<typeof setTimeout> | undefined;
 function armMidnightTick() {
@@ -24,10 +23,7 @@ function armMidnightTick() {
 
 
 const context = BACKGROUND_CONTEXT;
-/** Keep short lists compact until the user requests search. */
 const SEARCH_THRESHOLD = 6;
-let dayFormat: Intl.DateTimeFormat | undefined;
-let timeFormat: Intl.DateTimeFormat | undefined;
 const statusLabel = (status: ChatStatus) => status === "idle" ? "" : t(`chat.status.${status}`);
 
 export const ChatsButton = defineComponent({
@@ -39,8 +35,6 @@ export const ChatsButton = defineComponent({
 			return ATTENTION.map((status) => ({ status, count: others.filter((chat) => chat.status === status).length }))
 				.filter(({ count }) => count);
 		});
-		// Only announce observed transitions on a healthy connection. Let brief gaps between
-		// task-graph and document updates settle, and coalesce simultaneous finishes.
 		const ended = new Set<number>();
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		onBeforeUnmount(() => clearTimeout(timer));
@@ -93,10 +87,7 @@ const RenameForm = defineComponent({
 			if (composing.value || pending.value) return;
 			await run(async () => {
 				const { id, title } = props.summary;
-				if (draft.value.trim() !== title) {
-					await props.controller.requireWorkspace().renameChat({ id, title: draft.value }, context);
-					toast(t("chat.renamed"));
-				}
+				if (draft.value.trim() !== title) await props.controller.requireWorkspace().renameChat({ id, title: draft.value }, context);
 				props.onClose();
 			});
 			await nextTick();
@@ -114,8 +105,8 @@ const RenameForm = defineComponent({
 					aria-label={`${t("chat.rename")}: ${props.summary.title || t("chat.untitled")}`}
 					onInput={(event) => { draft.value = (event.target as HTMLInputElement).value; }}
 					onCompositionstart={() => { composing.value = true; }} onCompositionend={() => { composing.value = false; }} />
-				<button class="icon-btn small" type="submit" data-action="save" title={t("chat.renameSave")} aria-label={t("chat.renameSave")} disabled={pending.value}><Icon name="check" size={14} /></button>
-				<button class="icon-btn small" type="button" data-action="cancel" title={t("chat.renameCancel")} aria-label={t("chat.renameCancel")}
+				<button class="icon-btn small" type="submit" data-action="save" title={t("save")} aria-label={t("save")} disabled={pending.value}><Icon name="check" size={14} /></button>
+				<button class="icon-btn small" type="button" data-action="cancel" title={t("cancel")} aria-label={t("cancel")}
 					disabled={pending.value} onClick={props.onClose}><Icon name="x" size={14} /></button>
 			</form>
 		);
@@ -147,10 +138,7 @@ const ChatRow = defineComponent({
 	props: {
 		controller: { type: Object as PropType<PanelController>, required: true },
 		summary: { type: Object as PropType<ChatSummary>, required: true }, current: Boolean, approval: Number,
-		/** Today's rows show a time, older ones a date; `first` rows carry their group's heading. */
-		group: { type: String as PropType<ChatGroupKey>, required: true }, first: Boolean,
-		/** The active search text; the matching slice of the title is highlighted. */
-		query: { type: String, default: "" },
+		heading: String, query: { type: String, default: "" },
 	},
 	setup(props) {
 		const renaming = shallowRef(false);
@@ -184,15 +172,10 @@ const ChatRow = defineComponent({
 		const closeRename = () => { renaming.value = false; focusAction("select"); };
 		return () => {
 			const status = statusLabel(props.summary.status);
-			const date = new Date(props.summary.updatedAt);
-			const format = props.group === "today"
-				? timeFormat ??= new Intl.DateTimeFormat(language(), { hour: "2-digit", minute: "2-digit" })
-				: dayFormat ??= new Intl.DateTimeFormat(language(), { month: "short", day: "numeric" });
-			const when = format.format(date);
 			const parts = marked.value;
 			return (
 				<div class="chat-entry" role="listitem">
-					{props.first && <h3 class="chat-group-head">{t(`chat.group.${props.group}`)}</h3>}
+					{props.heading && <h3 class="chat-group-head">{props.heading}</h3>}
 					<div class={{ "chat-item": true, editing: renaming.value }} data-id={props.summary.id} ref={row}
 						data-current={props.current ? "true" : undefined} data-expanded={menuOpen.value ? "" : undefined}>
 						{renaming.value ? (
@@ -200,7 +183,7 @@ const ChatRow = defineComponent({
 						) : (
 							<div class="chat-row" onContextmenu={(event) => { event.preventDefault(); openMenu(); }}>
 								<button class="chat-select" title={title.value} type="button" data-action="select"
-									aria-label={`${title.value}${status ? `, ${status}` : ""}, ${t("chat.lastActive")} ${when}`}
+									aria-label={`${title.value}${status ? `, ${status}` : ""}`}
 									aria-current={props.current ? "true" : undefined}
 									onClick={() => props.approval === undefined ? props.controller.selectChat(props.summary.id) : props.controller.selectVersion(props.approval)}
 									onKeydown={(event) => {
@@ -210,14 +193,8 @@ const ChatRow = defineComponent({
 									{status && <span class="chat-status-dot" data-status={props.summary.status} title={status} />}
 									<span class="chat-title">{parts.match ? <>{parts.head}<mark>{parts.match}</mark>{parts.tail}</> : parts.head}</span>
 								</button>
-								{props.approval !== undefined && <button type="button" class="btn small ghost chat-approval" data-action="approval"
-									aria-label={`${t("chat.openApproval")}: ${title.value}`} title={t("chat.openApproval")}
-									onClick={() => props.controller.selectVersion(props.approval!)}>{t("chat.review")}</button>}
-								<span class="chat-trail">
-									<time datetime={date.toISOString()} title={`${t("chat.lastActive")}: ${date.toLocaleString(language())}`}>{when}</time>
-									<button class="icon-btn small chat-more" type="button" data-action="more" title={t("chat.more")} aria-label={`${t("chat.more")}: ${title.value}`}
-										aria-haspopup="menu" aria-expanded={menuOpen.value} ref={more} onClick={() => openMenu()}><Icon name="more" size={16} /></button>
-								</span>
+								<button class="icon-btn small chat-more" type="button" data-action="more" title={t("chat.more")} aria-label={`${t("chat.more")}: ${title.value}`}
+									aria-haspopup="menu" aria-expanded={menuOpen.value} ref={more} onClick={() => openMenu()}><Icon name="more" size={16} /></button>
 							</div>
 						)}
 					</div>
@@ -233,7 +210,6 @@ export const ChatDrawer = defineComponent({
 		const { store } = props.controller;
 		const chats = computed(() => listedChats(store.chats.value));
 		const currentGroup = computed(() => store.chats.value.find((chat) => chat.id === store.id.value)?.group);
-		// Start after the open version, so repeated reviews can visit every pending sibling.
 		const approvals = computed(() => {
 			const pending = store.chats.value.filter((chat) => chat.status === "approval");
 			const start = pending.findIndex((chat) => chat.id === store.id.value) + 1;
@@ -247,10 +223,9 @@ export const ChatDrawer = defineComponent({
 		const searchable = shallowRef(chats.value.length >= SEARCH_THRESHOLD);
 		watch(chats, (items) => { if (items.length >= SEARCH_THRESHOLD) searchable.value = true; });
 
-		// One keyed list for every group, so a row that changes group moves instead of being rebuilt.
 		armMidnightTick();
 		const entries = computed(() => groupChats(chats.value, (midnightTick.value, Date.now()), { query: query.value, untitled: t("chat.untitled") })
-			.flatMap((group) => group.chats.map((summary, index) => ({ summary, group: group.key, first: index === 0 }))));
+			.flatMap((group) => group.chats.map((summary, index) => ({ summary, heading: index ? undefined : t(`chat.group.${group.key}`) }))));
 		const drawer = shallowRef<HTMLElement>();
 		const search = shallowRef<HTMLInputElement>();
 		watch(entries, async (_next, previous) => {
@@ -261,8 +236,7 @@ export const ChatDrawer = defineComponent({
 			const index = previous.findIndex((entry) => entry.summary.id === id);
 			await nextTick();
 			if (!drawer.value) return;
-			// A keyed move normally preserves focus. If the browser blurred it, restore the same
-			// control; if its row disappeared, choose the nearest surviving row instead of body.
+			// The browser can blur a focused control during a keyed move.
 			if (document.activeElement !== document.body || !row) return;
 			const rows = [...drawer.value!.querySelectorAll<HTMLElement>(".chat-item")];
 			const current = rows.find((item) => Number(item.dataset.id) === id);
@@ -282,7 +256,7 @@ export const ChatDrawer = defineComponent({
 					searchable.value = true;
 					void nextTick(() => { search.value?.focus(); search.value?.select(); });
 				}}>
-				<div class="panel-head"><Logo size={22} /><span class="panel-title">{t("chat.list")}</span>
+				<div class="panel-head"><span class="panel-title">{t("chat.list")}</span>
 					<button class="btn small ghost" type="button" onClick={() => props.controller.selectChat(undefined)}><Icon name="plus" size={14} />{t("chat.new")}</button></div>
 				{searchable.value && (
 					<div class="chat-search"><Icon name="search" size={14} />
@@ -299,9 +273,9 @@ export const ChatDrawer = defineComponent({
 					</div>
 				)}
 				<div class="chat-list">
-					{entries.value.length ? <div role="list">{entries.value.map(({ summary, group, first }) => (
+					{entries.value.length ? <div role="list">{entries.value.map(({ summary, heading }) => (
 						<ChatRow controller={props.controller} summary={summary} current={summary.group === currentGroup.value} approval={approvals.value.get(summary.group)}
-							group={group} first={first} query={query.value} key={summary.group} />
+							heading={heading} query={query.value} key={summary.group} />
 					))}</div> : <div class="list-empty" role="status">{t(query.value.trim() ? "chat.noMatch" : "chat.none")}</div>}
 				</div>
 			</aside>

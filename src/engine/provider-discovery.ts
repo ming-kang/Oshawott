@@ -211,7 +211,6 @@ interface ProbeProviderModelsOptions {
 	readonly signal?: AbortSignal;
 }
 
-/** Errors deliberately omit response bodies, headers and credentials. */
 export async function probeProviderModels(
 	options: ProbeProviderModelsOptions,
 	fetcher: typeof fetch = fetch,

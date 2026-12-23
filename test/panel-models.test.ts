@@ -5,7 +5,8 @@ import { test } from "node:test";
 import { transformSync } from "esbuild";
 import { createModels, fauxAssistantMessage, fauxProvider, InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import type { ProviderSummary } from "../src/contracts/chat.ts";
-import { clampThinking, shownModel, supportedThinkingLevels } from "../src/panel/models.ts";
+import { clampThinking, newChatModel, supportedThinkingLevels } from "../src/panel/models.ts";
+import { endpointUrl } from "../src/panel/provider-utils.ts";
 import { deferred, until } from "./support/wait.ts";
 
 const model = (id: string, name: string, vision: boolean): ProviderSummary["models"][number] => ({
@@ -22,18 +23,18 @@ const providers: ProviderSummary[] = [
 ];
 
 test("new-chat fallback skips disconnected providers and missing models", () => {
-	assert.deepEqual(shownModel(providers, undefined), { provider: "first", modelId: "one" });
-	assert.deepEqual(shownModel(providers, { provider: "offline", modelId: "unavailable" }), { provider: "first", modelId: "one" });
-	assert.deepEqual(shownModel(providers, { provider: "second", modelId: "gone" }), { provider: "first", modelId: "one" });
+	assert.deepEqual(newChatModel(providers, undefined), { provider: "first", modelId: "one" });
+	assert.deepEqual(newChatModel(providers, { provider: "offline", modelId: "unavailable" }), { provider: "first", modelId: "one" });
+	assert.deepEqual(newChatModel(providers, { provider: "second", modelId: "gone" }), { provider: "first", modelId: "one" });
 	const choice = { provider: "second", modelId: "three" };
-	assert.equal(shownModel(providers, choice), choice);
+	assert.equal(newChatModel(providers, choice), choice);
 });
 
 test("new chats have no sendable model without a connected catalog", () => {
 	const choice = { provider: "offline", modelId: "unavailable" };
-	assert.equal(shownModel([], choice), undefined);
-	assert.equal(shownModel([providers[1]!], undefined), undefined);
-	assert.equal(shownModel([], undefined), undefined);
+	assert.equal(newChatModel([], choice), undefined);
+	assert.equal(newChatModel([providers[1]!], undefined), undefined);
+	assert.equal(newChatModel([], undefined), undefined);
 });
 
 test("thinking choices come from the selected model and clamp to a supported level", () => {
@@ -45,6 +46,16 @@ test("thinking choices come from the selected model and clamp to a supported lev
 	assert.equal(clampThinking(supportedThinkingLevels(list, ref), "medium"), "high");
 	assert.equal(clampThinking(supportedThinkingLevels(list, ref), "minimal"), "low");
 	assert.equal(clampThinking(["off"], "max"), "off");
+});
+
+test("endpoints drop trailing slashes, and the /v1 that the Anthropic client appends itself", () => {
+	assert.equal(endpointUrl("anthropic-messages", " https://api.example.com/v1/ "), "https://api.example.com");
+	assert.equal(endpointUrl("anthropic-messages", "https://api.example.com/proxy/v1"), "https://api.example.com/proxy");
+	assert.equal(endpointUrl("anthropic-messages", "https://v1"), "https://v1");
+	assert.equal(endpointUrl("openai-responses", "https://api.example.com/v1/"), "https://api.example.com/v1");
+	for (const value of ["", "api.example.com", "ftp://api.example.com", "https://user@api.example.com", "https://api.example.com?a=1"]) {
+		assert.equal(endpointUrl("openai-completions", value), undefined);
+	}
 });
 
 test("panel sends request missing access synchronously only for usable models and preserve drafts when the chat model disappears", async () => {

@@ -17,7 +17,6 @@ export const PORTS = {
 	panel: "oshawott:panel",
 } as const;
 
-/** One-shot messages (not links), which wake a sleeping service worker or event page. */
 export const MESSAGES = {
 	ensureEngine: "oshawott:ensure-engine",
 	wakeBroker: "oshawott:wake-broker",

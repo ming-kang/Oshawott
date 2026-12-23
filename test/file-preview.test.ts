@@ -16,6 +16,6 @@ test("a NUL inside the 8 KB window or invalid UTF-8 is binary", () => {
 
 test("a multi-byte character sliced by the 8 KB window still sniffs as text", () => {
 	const bytes = new Uint8Array(8192).fill(0x61);
-	bytes[8191] = 0xc3; // The lead byte of "é"; its continuation would land past the window.
+	bytes[8191] = 0xc3;
 	assert.deepEqual(previewKind("log.dat", bytes), { type: "text" });
 });

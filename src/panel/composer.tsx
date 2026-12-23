@@ -36,10 +36,11 @@ export const Composer = defineComponent({
 
 		const context = () => {
 			const tab = controller.tab.value;
-			const workingChip = working.value?.title ? (
-				<button class="tab-chip working" id="working-tab" type="button" title={t("tab.workingHint")}
+			const workingLabel = working.value?.title && t("tab.working", working.value.title);
+			const workingChip = workingLabel ? (
+				<button class="tab-chip working" id="working-tab" type="button" title={workingLabel}
 					onClick={() => void ext.tabs.update(working.value!.id, { active: true }).catch(() => undefined)}>
-					<span class="spinner" /><span class="name">{t("tab.working", working.value!.title!)}</span>
+					<span class="spinner" /><span class="name">{workingLabel}</span>
 				</button>
 			) : null;
 			if (!tab) return <><span class="tab-chip" data-available="false"><Icon name="globe" size={13} /><span class="name">{t("tab.none")}</span></span>{workingChip}</>;
@@ -90,22 +91,19 @@ export const Composer = defineComponent({
 					{ref && !store.configuration.value && (
 						<div class="composer-notice" id="model-warning" role="alert">
 							<Icon name="alert" size={15} />
-							<span>{t("model.unavailable", `${ref.provider} / ${ref.modelId}`)}
-								<span class="model-recovery">
-									{store.hasModels.value && <button class="btn small" type="button" onClick={() => controller.openModelMenu()}>{t("model.choose")}</button>}
-									<button class="btn small" type="button" onClick={() => controller.openSettings()}>{t("model.manage")}</button>
-								</span>
-							</span>
+							<span>{t("model.unavailable", `${ref.provider} / ${ref.modelId}`)}</span>
+							{store.hasModels.value ? <button class="btn small" type="button" onClick={() => controller.openModelMenu()}>{t("model.choose")}</button>
+								: <button class="btn small" type="button" onClick={() => controller.openSettings()}>{t("model.manage")}</button>}
 						</div>
 					)}
 					{ready && visionBlocked.value && (
 						<div class="composer-notice" id="vision-warning" role="alert">
 							<Icon name="alert" size={15} /><span>{t("problem.vision", ref ? modelName(store.providers.value, ref) : t("model.choose"))}</span>
-							<button class="btn small" type="button" onClick={() => controller.openModelMenu()}>{t("failure.chooseModel")}</button>
+							<button class="btn small" type="button" onClick={() => controller.openModelMenu()}>{t("model.choose")}</button>
 						</div>
 					)}
 					<AttachmentTray picker={composer.attachments} />
-					<textarea id="prompt" rows={1} placeholder={busy ? t("composer.placeholderBusy") : t("composer.placeholder")}
+					<textarea id="prompt" rows={1} placeholder={t("composer.placeholder")}
 						aria-label={t("composer.placeholder")} value={composer.text} ref={composer.prompt}
 						onInput={(event) => composer.editText((event.target as HTMLTextAreaElement).value)}
 						onCompositionstart={() => { composing.value = true; }}

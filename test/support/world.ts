@@ -1,5 +1,3 @@
-// The hosts around an Engine, offline: a Broker serving a fake browser, page hosts, links and connected panels.
-// A test sets up only what it exercises and overrides the rest.
 import { createModels, type fauxProvider, InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { Browser } from "../../src/contracts/browser.ts";
@@ -27,7 +25,6 @@ const unused = async (): Promise<never> => {
 	throw new Error("unused");
 };
 
-/** A browser with no tabs and no native input (as Firefox); `overrides` supply what a test exercises. */
 export function fakeBrowser(overrides: Partial<BrowserMembers> = {}): BrowserMembers {
 	return {
 		listTabs: async () => [], activeTab: async () => null, getTab: async () => null,
@@ -56,7 +53,6 @@ export async function servePage(tabId: number, members: PageMembers, onError: On
 	return page;
 }
 
-/** Two connected link ends; `portPair` runs them through `portLink` over fake `runtime.Port`s, as in the browsers. */
 export type LinkPair = () => [Link, Link];
 export const portPair: LinkPair = () => {
 	const [a, b] = fakePortPair();
@@ -69,7 +65,6 @@ export function linkTo(host: Host<Principal>, pair: LinkPair = memoryLinkPair): 
 	return engineEnd;
 }
 
-/** A memory storage whose `close` keeps its data, as IndexedDB outlives the Engine that had it open. */
 export function persistentStorage(): MemoryStorage {
 	return new Proxy(new MemoryStorage(), {
 		get(target, key) {
@@ -98,7 +93,6 @@ export async function openEngine(broker: Host<Principal>, options: Partial<Engin
 export interface Panel {
 	readonly host: Host<Principal>;
 	readonly workspace: WorkspaceRef;
-	/** Opens chat `id`; `close` releases it. */
 	chat(id: number): Promise<ChatRef>;
 	close(): Promise<void>;
 }

@@ -6,7 +6,7 @@ import { type ExecutionEnv, getOrThrow } from "@earendil-works/pi-durable/env";
 import { obj } from "@earendil-works/pi-schema";
 import { MAX_FILE_BYTES } from "../src/contracts/chat.ts";
 import { MAX_CHAT_FILE_BYTES } from "../src/lib/attachments.ts";
-import { FileDeletesDoc, WorkspaceDoc } from "../src/engine/docs.ts";
+import { FileDeletesDoc, type LegacyWorkspaceState, WorkspaceDoc } from "../src/engine/docs.ts";
 import type { Engine } from "../src/engine/engine.ts";
 import { ChatFiles, type FileBackend } from "../src/engine/files.ts";
 import { openFiles } from "./support/files.ts";
@@ -126,13 +126,14 @@ test("startup clears files from a chat deleted by an older version", async () =>
 		const chatFiles = new ChatFiles(files, id);
 		getOrThrow(await chatFiles.writeFile("notes.txt", "legacy pending delete", context));
 		await world.engine().harness.commit(async (tx) => {
-			const doc = await tx.doc(WorkspaceDoc);
+			const doc: LegacyWorkspaceState = await tx.doc(WorkspaceDoc);
 			doc.chats = doc.chats.filter((chat) => chat.id !== id);
 			doc.pendingFileDeletes = [id];
 		}, context);
 		await world.restart();
 		assert.deepEqual(getOrThrow(await chatFiles.workspaceFiles(context)), []);
-		assert.equal((await world.engine().harness.snapshot(WorkspaceDoc, context))?.pendingFileDeletes, undefined);
+		const workspace: Readonly<LegacyWorkspaceState> | undefined = await world.engine().harness.snapshot(WorkspaceDoc, context);
+		assert.equal(workspace?.pendingFileDeletes, undefined);
 	});
 });
 

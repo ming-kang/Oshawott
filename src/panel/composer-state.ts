@@ -62,7 +62,6 @@ export class ComposerState implements DraftSource {
 
 	focus(options?: FocusOptions) { this.prompt.value?.focus(options); }
 
-	/** Inserts text at the caret (or the end when the prompt isn't focused), padded by spaces as needed. */
 	insertText(text: string) {
 		const prompt = this.prompt.value;
 		const focused = prompt && document.activeElement === prompt;

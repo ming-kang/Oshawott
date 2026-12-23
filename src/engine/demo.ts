@@ -122,11 +122,9 @@ export function demoProvider() {
 		const zh = CJK.test(requested);
 		const url = URL_IN_TEXT.exec(requested)?.[0]?.replace(/[.,，。;；!?！？]+$/, "");
 		const method = /^\s*POST\s+https?:\/\//i.test(requested) ? "POST" : "GET";
-		// "Fail": a scripted model error that keeps failing across retries, so error notices can be exercised end to end.
 		if (/\bfail\b|失败/.test(requested)) {
 			return fauxAssistantMessage("", { stopReason: "error", errorMessage: `500: {"message":"The server had an error while processing your request","type":"server_error"}` });
 		}
-		// "Steps": a scripted multi-tool run (one failing) so a folded tool group renders in screenshots.
 		const steps = /\bsteps?\b|步骤/.test(requested);
 		if (steps && last?.role === "toolResult") {
 			return fauxAssistantMessage(zh ? "四步都跑完了。" : "All four steps finished.");
@@ -169,7 +167,6 @@ export function demoProvider() {
 				{ stopReason: "toolUse" },
 			);
 		}
-		// "Click …": read the page, click its first button and say what happened. Exercises an action that changes a page.
 		const clicking = /\bclick\b|点击/i.test(requested);
 		if (last?.role === "toolResult" && last.toolName === "page_click") {
 			const text = textOf(last);
@@ -201,10 +198,6 @@ export function demoProvider() {
 	return { ...handle.provider, name: "Demo" };
 }
 
-/**
- * Dev builds only: a provider whose only auth is a sign-in that needs no account. It shows a device code, then asks for
- * the code `demo`, so the smoke tests drive the real Engine sessions and Panel UI.
- */
 export function demoAccountProvider(): Provider {
 	const handle = fauxProvider({ provider: "demo-account", models: [{ id: "demo-account", name: "Demo account" }] });
 	handle.setResponses([() => fauxAssistantMessage("Signed in to the demo account.")]);

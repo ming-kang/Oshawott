@@ -31,6 +31,14 @@ textarea {
 	color: inherit;
 }
 
+pre code {
+	font: inherit;
+}
+
+::-webkit-search-cancel-button {
+	display: none;
+}
+
 button {
 	cursor: pointer;
 }
@@ -73,7 +81,6 @@ button:disabled {
 	stroke-linejoin: round;
 }
 
-.logo,
 .mascot {
 	flex: none;
 }

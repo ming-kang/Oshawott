@@ -1,4 +1,3 @@
-/** Insert only changed positions; unchanged controls keep focus and browser-owned state. */
 export function reconcileChildren(parent: Node, children: readonly Node[]) {
 	for (let i = 0; i < children.length; i++) {
 		const child = children[i]!;
@@ -7,7 +6,6 @@ export function reconcileChildren(parent: Node, children: readonly Node[]) {
 	while (parent.childNodes.length > children.length) parent.removeChild(parent.lastChild!);
 }
 
-/** Keep unchanged text (and a selection inside it) intact, including while appending a stream. */
 export function updateText(node: Text, value: string) {
 	const before = node.data;
 	if (before === value) return;
@@ -18,7 +16,6 @@ export function updateText(node: Text, value: string) {
 	node.replaceData(start, before.length - start - end, value.slice(start, value.length - end));
 }
 
-/** Morph highlighter-generated spans, without replacing the scrolling code container. */
 export function patchHighlighted(parent: Node, fresh: readonly Node[]) {
 	for (let i = 0; i < fresh.length; i++) {
 		const next = fresh[i]!;

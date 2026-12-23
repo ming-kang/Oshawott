@@ -2,6 +2,9 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { crc32, deflateRawSync } from "node:zlib";
 
+const ZIP_VERSION_2_0 = 20;
+const UTF8_NAMES_FLAG = 0x0800;
+
 /** An MS-DOS date and time, the only timestamp a plain zip entry has (local time, two-second steps). */
 function dosTime(date) {
 	return {
@@ -10,10 +13,6 @@ function dosTime(date) {
 	};
 }
 
-/**
- * A zip archive of every file below `dir`, by `/`-separated path in a stable order: what Chromium's "Load unpacked"
- * needs once extracted, and what Firefox installs as an xpi. Entries are deflated unless that would make them larger.
- */
 export async function zipDirectory(dir) {
 	const paths = (await readdir(dir, { recursive: true, withFileTypes: true }))
 		.filter((entry) => entry.isFile())
@@ -30,10 +29,9 @@ export async function zipDirectory(dir) {
 		const body = method === 8 ? deflated : data;
 		const name = Buffer.from(path, "utf8");
 		const { time, date } = dosTime((await stat(file)).mtime);
-		// Version 2.0, UTF-8 names, method, time, date, CRC-32, compressed and uncompressed sizes, name length.
 		const fields = (header) => {
-			header.writeUInt16LE(20, 4);
-			header.writeUInt16LE(0x0800, 6);
+			header.writeUInt16LE(ZIP_VERSION_2_0, 4);
+			header.writeUInt16LE(UTF8_NAMES_FLAG, 6);
 			header.writeUInt16LE(method, 8);
 			header.writeUInt16LE(time, 10);
 			header.writeUInt16LE(date, 12);
@@ -49,7 +47,7 @@ export async function zipDirectory(dir) {
 		const central = Buffer.alloc(46);
 		fields(central.subarray(2));
 		central.writeUInt32LE(0x02014b50, 0);
-		central.writeUInt16LE(20, 4);
+		central.writeUInt16LE(ZIP_VERSION_2_0, 4);
 		central.writeUInt32LE(offset, 42);
 		parts.push(local, name, body);
 		directory.push(central, name);

@@ -33,8 +33,7 @@
 	color: var(--text-3);
 }
 
-.attachment-chip-copy,
-.user-attachment-copy {
+.attachment-chip-copy {
 	display: flex;
 	flex-direction: column;
 	min-width: 0;
@@ -43,6 +42,7 @@
 }
 
 .attachment-name {
+	min-width: 0;
 	overflow: hidden;
 	color: var(--text);
 	font: var(--font-ui-secondary);
@@ -50,19 +50,14 @@
 	white-space: nowrap;
 }
 
-.attachment-size {
-	color: var(--text-3);
+.attachment-message {
+	color: var(--danger);
 	font: var(--font-ui-tertiary);
-	white-space: normal;
 }
 
 .attachment-error {
 	border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
 	background: var(--danger-soft);
-}
-
-.attachment-error .attachment-size {
-	color: var(--danger);
 }
 
 .composer-notice {
@@ -75,13 +70,6 @@
 	background: var(--warn-soft);
 	color: var(--warn);
 	font: var(--font-ui-secondary);
-}
-
-.model-recovery {
-	display: flex;
-	flex-wrap: wrap;
-	gap: var(--space-1);
-	margin-top: var(--space-1);
 }
 
 .composer-notice > span {
@@ -148,7 +136,7 @@
 	object-fit: cover;
 }
 
-.user-attachment-copy {
+.user-attachment .attachment-name {
 	flex: 1;
 }
 
@@ -197,9 +185,5 @@
 
 .queue-existing-attachments {
 	grid-column: 1 / -1;
-}
-
-.queue-edit-bar .attachment-add {
-	margin-right: auto;
 }
 

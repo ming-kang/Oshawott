@@ -47,7 +47,6 @@ test("close ends both sides once, and a late close listener runs at once", async
 	let late = 0;
 	right.onClose(() => late++);
 	assert.equal(late, 1);
-	// Sending on a closed link is a no-op.
 	left.send(new Uint8Array([1]));
 });
 

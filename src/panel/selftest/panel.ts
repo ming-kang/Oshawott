@@ -26,7 +26,6 @@ export async function testPanel(source: Source, origin?: string) {
 		await until(() => !dialog.isConnected);
 	};
 
-	// These keys are only saved and cleared locally; all model requests still use the demo provider.
 	click("#settings-toggle");
 	await until(() => document.activeElement?.id === "settings-back");
 	step("settings opens as a named modal and receives focus", document.querySelector("#settings")?.getAttribute("aria-modal") === "true" && document.activeElement?.id === "settings-back" && document.querySelector("#settings-back")?.hasAttribute("aria-label") === true);
@@ -82,8 +81,8 @@ export async function testPanel(source: Source, origin?: string) {
 	input.dispatchEvent(new Event("input", { bubbles: true }));
 	click("#provider-save");
 	await until(() => {
-		const provider = source.providers.value.find((item) => item.id === "anthropic");
-		return provider?.configured && document.querySelector('.provider[data-provider="anthropic"] .provider-head')?.textContent.includes(t("settings.modelCount", provider.models.length));
+		const row = document.querySelector('.provider[data-provider="anthropic"]');
+		return source.providers.value.find((item) => item.id === "anthropic")?.configured && row && !row.querySelector(".pill");
 	});
 	step("saving a built-in provider adds a configured text row", !document.querySelector('.provider[data-provider="anthropic"] .provider-mark'));
 	click('.provider[data-provider="anthropic"] .provider-head');
@@ -91,7 +90,7 @@ export async function testPanel(source: Source, origin?: string) {
 	step("settings refresh after saving a key without exposing it", document.querySelector<HTMLInputElement>("#provider-key")?.value === "");
 	click("#provider-delete");
 	const removeKey = await until(() => document.querySelector<HTMLButtonElement>(".confirm-action:not(:disabled)"));
-	step("an unused key shows no migration choice", !!document.querySelector(".provider-usage")?.textContent.includes(t("settings.notInUse")) && !document.querySelector("#provider-replacement"));
+	step("an unused key shows no migration choice", !document.querySelector(".provider-usage") && !document.querySelector("#provider-replacement"));
 	removeKey.click();
 	await until(() => source.providers.value.find((provider) => provider.id === "anthropic")?.configured === false
 		&& !document.querySelector('.provider[data-provider="anthropic"]'));
@@ -146,10 +145,14 @@ export async function testPanel(source: Source, origin?: string) {
 	await discard(true);
 	await until(() => instructions.value === "Other panel instructions" && !document.querySelector("#settings-instructions-status"));
 	step("loading the latest instructions explicitly discards the local draft", instructions.value === "Other panel instructions" && !document.querySelector("#settings-instructions-status"));
+	const saveInstructions = document.querySelector<HTMLButtonElement>("#instructions-save")!;
+	const cleanSave = saveInstructions.disabled;
 	instructions.value = "Panel smoke instructions";
 	instructions.dispatchEvent(new Event("input", { bubbles: true }));
-	click("#instructions-save");
-	await until(() => source.instructions.value === "Panel smoke instructions" && document.querySelector<HTMLButtonElement>("#instructions-save")?.disabled === false);
+	await until(() => !saveInstructions.disabled);
+	step("only changed instructions can be saved", cleanSave);
+	saveInstructions.click();
+	await until(() => source.instructions.value === "Panel smoke instructions" && !instructions.disabled && saveInstructions.disabled);
 	setInput("#settings-instructions", "Keep my draft");
 	click("#instructions-restore");
 	(await until(() => document.querySelector<HTMLButtonElement>(".confirm-cancel"))).click();
@@ -162,8 +165,9 @@ export async function testPanel(source: Source, origin?: string) {
 	step("global instructions save and restore without clobbering their editor", true);
 	instructions.value = " \n\t ";
 	instructions.dispatchEvent(new Event("input", { bubbles: true }));
-	click("#instructions-save");
-	await until(() => source.instructions.value === originalInstructions && instructions.value === originalInstructions && document.querySelector<HTMLButtonElement>("#instructions-save")?.disabled === false);
+	await until(() => !saveInstructions.disabled);
+	saveInstructions.click();
+	await until(() => source.instructions.value === originalInstructions && instructions.value === originalInstructions && !instructions.disabled);
 	step("whitespace-only instructions saves settle to the built-in text", true);
 	const theme = document.documentElement.dataset.theme ?? "system";
 	click('#settings [data-value="dark"]');
@@ -195,7 +199,6 @@ export async function testPanel(source: Source, origin?: string) {
 		&& !document.querySelector(".chat-search button"));
 	const chatSelect = document.querySelector<HTMLElement>(".chat-select")!;
 	const chatRow = chatSelect.closest<HTMLElement>(".chat-item")!;
-	// The drawer slides in and the actions rise: measure the resting layout. A running chat's pulse never finishes.
 	const settled = () => Promise.all(document.querySelector("#chat-drawer")!.getAnimations({ subtree: true })
 		.filter((animation) => animation.effect?.getTiming().iterations !== Infinity).map((animation) => animation.finished));
 	await settled();
@@ -230,7 +233,6 @@ export async function testPanel(source: Source, origin?: string) {
 	rename.setSelectionRange(6, 11);
 	const resetId = await source.createChat({ title: "Panel smoke reset" }, BACKGROUND_CONTEXT);
 	await until(() => document.querySelector(`.chat-item[data-id="${resetId}"] [data-action="more"]`) !== null);
-	// Two days on, this update moves every row out of "today": a row that changes day group must keep its state.
 	const realNow = Date.now;
 	Date.now = () => realNow() + 2 * 86_400_000;
 	let regrouped = false;
@@ -250,7 +252,7 @@ export async function testPanel(source: Source, origin?: string) {
 	click('.chat-actions-menu [data-action="reset"]');
 	const confirmReset = await until(() => document.querySelector<HTMLButtonElement>(".confirm-action"));
 	const requiresConfirm = document.activeElement?.matches(".confirm-cancel") === true
-		&& document.querySelector("#confirm-subject")?.textContent === "Panel smoke reset updated";
+		&& document.querySelector("#confirm-subject")?.textContent === t("chat.resetTitle", "Panel smoke reset updated");
 	confirmReset.click();
 	await until(() => !document.querySelector(".chat-actions-menu"));
 	step("resetting a background chat keeps its row and focus-managed controls", source.chats.value.some((chat) => chat.id === resetId));
@@ -275,8 +277,6 @@ export async function testPanel(source: Source, origin?: string) {
 
 	click("#model");
 	await until(() => document.querySelector("#model-menu"));
-	// Like Effort, the picker hugs its button and may overlap the composer instead of clearing it;
-	// poll past the entrance animation before measuring.
 	const modelAlignment = await until(() => {
 		const menu = document.querySelector("#model-menu")!.getBoundingClientRect();
 		const button = document.querySelector("#model")!.getBoundingClientRect();
@@ -340,7 +340,6 @@ export async function testPanel(source: Source, origin?: string) {
 		await until(() => !document.querySelector("#files"));
 	}
 
-	// An edit keeps the conversation title and opens a different version.
 	const parentTitle = document.querySelector<HTMLElement>("#title")?.textContent ?? "";
 	const chatsBefore = source.chats.value.length;
 	const userRows = await until(() => {
@@ -417,8 +416,8 @@ export async function testPanel(source: Source, origin?: string) {
 	await openMenu(edited.id);
 	click('.chat-actions-menu [data-action="remove"]');
 	const deletion = await until(() => document.querySelector<HTMLDialogElement>(".confirm-dialog[open]"));
-	const wholeChat = deletion.querySelector("#confirm-subject")?.textContent === parentTitle
-		&& deletion.querySelector(".confirm-action")?.textContent === t("chat.deleteAll");
+	const wholeChat = deletion.querySelector("#confirm-subject")?.textContent === t("deleteTitle", parentTitle)
+		&& deletion.querySelector(".confirm-action")?.textContent === t("delete");
 	deletion.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
 	deletion.click();
 	await until(() => !document.querySelector(".confirm-dialog"));

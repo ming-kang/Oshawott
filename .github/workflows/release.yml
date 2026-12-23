@@ -1,6 +1,5 @@
 name: Release
 
-# `npm version <patch|minor|major>` commits and tags a version; pushing the tag publishes it (docs/distribution.md).
 on:
   push:
     tags: ["v*"]

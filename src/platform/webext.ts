@@ -83,13 +83,11 @@ interface WebExt {
 		captureVisibleTab?(windowId: number, options: { format?: string; quality?: number }): Promise<string>;
 		/** Firefox only: captures a tab by id, in the background too. */
 		captureTab?(tabId: number, options: { format?: string; quality?: number }): Promise<string>;
-		/** Tab groups; absent where the browser does not have them. */
 		group?(options: { groupId?: number; tabIds: number | number[]; createProperties?: { windowId?: number } }): Promise<number>;
 		readonly onRemoved: WebExtEvent<(tabId: number) => void>;
 		readonly onActivated: WebExtEvent<(info: { tabId: number; windowId: number }) => void>;
 		readonly onUpdated: WebExtEvent<(tabId: number, change: { status?: string; url?: string }, tab: TabInfo) => void>;
 	};
-	/** Tab group metadata; absent where `tabs.group` is. */
 	readonly tabGroups?: {
 		update(groupId: number, properties: { title?: string; color?: string }): Promise<unknown>;
 	};
@@ -119,7 +117,6 @@ interface WebExt {
 		setBadgeText(details: { text: string }): Promise<void>;
 		setBadgeBackgroundColor(details: { color: string }): Promise<void>;
 	};
-	/** Observation only: what requests tabs make and how they end. */
 	readonly webRequest?: {
 		readonly onBeforeRequest: WebRequestEvent<RequestDetails>;
 		readonly onCompleted: WebRequestEvent<RequestDetails & { readonly statusCode: number }>;

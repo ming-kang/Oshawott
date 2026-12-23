@@ -3,14 +3,13 @@ import { BrokerHost } from "./hosts.ts";
 
 export const MODIFIERS = ["Alt", "Control", "Meta", "Shift"] as const;
 
-/** A JavaScript dialog the page opened: while one is open, the page's scripts, the page tools' included, are frozen. */
+/** While a dialog is open, the page's scripts, the page tools' included, are frozen. */
 export const DialogSchema = obj({
 	type: oneOf("alert", "confirm", "prompt", "beforeunload"),
 	message: str(),
 	defaultPrompt: opt(str()),
 });
 
-/** An XHR or fetch the page made during an action. */
 export const RequestSchema = obj({
 	method: str(),
 	url: str(),
@@ -25,7 +24,7 @@ export const TabSchema = obj({
 	url: str(),
 	title: str(),
 	active: bool(),
-	/** The tab's group when it is in one: openTab returns the group it put the new tab in. */
+	/** Only openTab sets it: the group it put the new tab in. */
 	groupId: opt(int()),
 });
 export type Tab = Static<typeof TabSchema>;
@@ -33,10 +32,7 @@ export type Tab = Static<typeof TabSchema>;
 export type Dialog = Static<typeof DialogSchema>;
 export type Request = Static<typeof RequestSchema>;
 
-/**
- * One step of native input, in top-viewport CSS pixels: the pointer moves, presses, releases or scrolls; a key is
- * pressed and released with `modifiers` held; text is inserted as an input method would; or the input pauses.
- */
+/** In top-viewport CSS pixels. A key is pressed and released with `modifiers` held; text is inserted as an input method would. */
 export const InputStep = obj({
 	kind: oneOf("move", "down", "up", "wheel", "key", "text", "pause"),
 	x: opt(num()),
@@ -68,7 +64,6 @@ export const Browser = remote("oshawott.browser", {
 		getTab: method(obj({ tabId: int() }), union([TabSchema, nul()])),
 		/** `group`: put the new tab in that tab group when it still exists, else in this extension's own group. */
 		openTab: method(obj({ url: str(), active: opt(bool()), group: opt(union([int(), nul()])) }), TabSchema),
-		/** Loads `url` in the tab, or moves in its history (`back`, `forward`, `reload`); returns once the page has loaded. */
 		navigateTab: method(obj({ tabId: int(), url: opt(str()), history: opt(oneOf("back", "forward", "reload")) }), TabSchema),
 		activateTab: method(obj({ tabId: int() }), TabSchema),
 		closeTab: method(obj({ tabId: int() })),
@@ -112,14 +107,12 @@ export const Browser = remote("oshawott.browser", {
 		 * absent where the browser cannot watch them.
 		 */
 		watch: method(obj({ tabId: int(), native: opt(bool()) }), obj({ cursor: opt(int()), reason: opt(NativeUnavailable) })),
-		/** Runs native input steps on an attached tab; stops early, reporting it, when a dialog opens. */
+		/** Stops early, reporting it, when a dialog opens. */
 		input: method(obj({ tabId: int(), steps: arr(InputStep, { min: 1, max: 64 }) }), obj({ dialog: opt(DialogSchema) })),
-		/** The dialog open on an attached tab, if any; waits up to `waitMs` for one to open. */
 		dialog: method(obj({ tabId: int(), waitMs: opt(int({ min: 0, max: 120_000 })) }), union([DialogSchema, nul()])),
 		answerDialog: method(obj({ tabId: int(), accept: bool(), text: opt(str()) })),
-		/** Lets go of every tab now; `forget` also forgets that the user stopped native input. */
+		/** `forget` also forgets that the user stopped native input. */
 		releaseNative: method(obj({ forget: opt(bool()) })),
-		/** Shows `text` on the toolbar button (empty clears it): how many chats wait for the user while the panel is closed. */
 		badge: method(obj({ text: str({ max: 4 }) })),
 	},
 });

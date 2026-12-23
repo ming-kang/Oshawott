@@ -155,7 +155,6 @@ test("fetch follows a redirect only to the https or www form of the same address
 		"https://example.com/docs", "https://example.com/docs/", "https://www.example.com/docs", "https://www.example.com/docs/",
 		"http://example.com/docs/", "http://www.example.com/docs", "http://www.example.com/docs/",
 	]);
-	// An address without a registrable name has no www form.
 	assert.deepEqual(redirectGuesses(new URL("https://127.0.0.1:8443/x")), ["https://127.0.0.1:8443/x/"]);
 	const requested: string[] = [];
 	const fake = (async (input: RequestInfo | URL) => {

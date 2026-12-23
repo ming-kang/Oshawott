@@ -1,5 +1,4 @@
 import { defineComponent, onBeforeUnmount, shallowRef, watch, type PropType } from "vue";
-import { formatBytes } from "../lib/bytes.ts";
 import { ATTACHMENT_ACCEPT, type AttachmentPicker } from "./attachments.ts";
 import { t } from "./i18n/index.ts";
 import { copyText, iconShapes, type IconName, toast } from "./ui.ts";
@@ -36,9 +35,6 @@ export const CopyButton = defineComponent({
 	},
 });
 
-export const Logo = ({ size = 24 }: { size?: number }) => (
-	<img class="logo" src={`icons/${size <= 32 ? "icon-small.svg" : "icon.svg"}`} width={size} height={size} alt="" draggable={false} aria-hidden="true" />
-);
 export const Mascot = ({ size = 56 }: { size?: number }) => (
 	<img class="mascot" src="icons/mascot.svg" width={size} height={size} alt="" draggable={false} aria-hidden="true" />
 );
@@ -86,10 +82,7 @@ export const AttachmentTray = defineComponent({
 						{item.previewUrl
 							? <img class="attachment-preview" src={item.previewUrl} alt="" width={36} height={36} />
 							: <span class="attachment-file-icon"><Icon name="file" size={17} /></span>}
-						<span class="attachment-chip-copy">
-							<span class="attachment-name" title={item.name}>{item.name}</span>
-							<span class="attachment-size">{formatBytes(item.data.length)}</span>
-						</span>
+						<span class="attachment-name" title={item.name}>{item.name}</span>
 						<button class="icon-btn small attachment-remove" type="button" title={t("attachments.remove")}
 							aria-label={`${t("attachments.remove")}: ${item.name}`} onClick={() => props.picker.remove(item.id)}>
 							<Icon name="x" size={13} />
@@ -99,7 +92,7 @@ export const AttachmentTray = defineComponent({
 				{props.picker.errors.map((error) => (
 					<div class="attachment-chip attachment-error" role="alert" key={error.id}>
 						<Icon name="alert" size={16} />
-						<span class="attachment-chip-copy"><span class="attachment-name">{error.name}</span><span class="attachment-size">{error.message}</span></span>
+						<span class="attachment-chip-copy"><span class="attachment-name">{error.name}</span><span class="attachment-message">{error.message}</span></span>
 						<button class="icon-btn small" type="button" title={t("attachments.dismiss")} aria-label={t("attachments.dismiss")}
 							onClick={() => props.picker.dismissError(error.id)}><Icon name="x" size={13} /></button>
 					</div>
@@ -131,7 +124,6 @@ export const AttachmentButton = defineComponent({
 	},
 });
 
-/** A narrow boundary for the imperative Markdown and tool-card kernels. */
 export const NativeView = defineComponent({
 	props: { element: { type: Object as PropType<HTMLElement>, required: true } },
 	setup(props) {

@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { dist, root } from "./lib/paths.mjs";
 import { zipDirectory } from "./lib/zip.mjs";
 
-// After `npm run build`: the release builds as archives to hand on (docs/distribution.md says how to install them).
 const { version } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
 const archives = { chromium: `oshawott-${version}-chromium.zip`, firefox: `oshawott-${version}-firefox.xpi` };
 for (const [target, name] of Object.entries(archives)) {
@@ -17,7 +16,7 @@ for (const [target, name] of Object.entries(archives)) {
 	console.log(`dist/${name}`);
 }
 
-// AMO reviews bundled code against the source it was built from: the committed tree, as `git archive` gives it.
+// AMO reviews bundled code against the source it was built from.
 const source = `oshawott-${version}-source.zip`;
 execFileSync("git", ["archive", "--format=zip", `--output=${dist(source)}`, "HEAD"], { cwd: root });
 console.log(`dist/${source}`);

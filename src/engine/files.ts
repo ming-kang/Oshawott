@@ -31,7 +31,6 @@ export type Entry = { readonly kind: "file" | "directory"; readonly size: number
 export interface FileTx {
 	get(path: string): Promise<Entry | undefined>;
 	data(path: string): Promise<Uint8Array | undefined>;
-	/** Every entry strictly below the directory `dir`, in no particular order. */
 	below(dir: string): Promise<(readonly [string, Entry])[]>;
 	put(path: string, entry: Entry, data?: Uint8Array): void;
 	delete(path: string): void;
@@ -42,10 +41,7 @@ export async function workspaceBytes(tx: FileTx): Promise<number> {
 }
 
 export interface FileBackend {
-	/**
-	 * Runs `fn` in one transaction on `chat`'s tree: all of its writes land, or none. `fn` awaits nothing but the
-	 * transaction's own reads (an IndexedDB transaction ends at the first await of anything else).
-	 */
+	/** `fn` awaits nothing but the transaction's own reads (an IndexedDB transaction ends at the first await of anything else). */
 	transact<T>(chat: number, mode: "readonly" | "readwrite", fn: (tx: FileTx) => Promise<T>): Promise<T>;
 	clear(chat: number): Promise<void>;
 	close?(): void;
@@ -76,8 +72,7 @@ function bySegments(a: readonly string[], b: readonly string[]): number {
 }
 
 const encoder = new TextEncoder();
-/** Stateless without `stream: true`, so one decoder serves every read. */
-const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
+const utf8KeepingBom = new TextDecoder("utf-8", { ignoreBOM: true });
 const bytesOf = (content: string | Uint8Array) => (typeof content === "string" ? encoder.encode(content) : content);
 
 function fail<T>(code: FileErrorCode, message: string, path?: string): Result<T, FileError> {
@@ -134,7 +129,6 @@ export class ChatFiles implements ExecutionEnv {
 		const stop = aborted<T>(context, path);
 		if (stop) return stop;
 		try {
-			// The active-chat check is outside the IndexedDB transaction: no unrelated await may occur inside it.
 			if (this.#requireActive) await this.#requireActive(context);
 			const cancelled = aborted<T>(context, path);
 			if (cancelled) return cancelled;
@@ -206,8 +200,7 @@ export class ChatFiles implements ExecutionEnv {
 
 	async readTextFile(path: string, context: Context): Promise<Result<string, FileError>> {
 		const read = await this.readBinaryFile(path, context);
-		// As Node's `readFile(path, "utf8")`: a byte-order mark stays.
-		return read.ok ? ok(utf8.decode(read.value)) : err(read.error);
+		return read.ok ? ok(utf8KeepingBom.decode(read.value)) : err(read.error);
 	}
 
 	async #lines(path: string, context: Context): Promise<Result<{ lines: string[]; terminated: number }, FileError>> {
@@ -252,7 +245,6 @@ export class ChatFiles implements ExecutionEnv {
 
 	async openBinaryReader(path: string, _options: { noFollow?: boolean } | undefined, context: Context): Promise<Result<BinaryReader, FileError>> {
 		const target = this.#resolve(path);
-		// The reader keeps the bytes it opened: a later rename or write does not change what it reads.
 		const opened = await this.#run("readonly", context, target, (tx) => this.#file(tx, target));
 		if (!opened.ok) return err(opened.error);
 		const { entry, data } = opened.value;
@@ -328,7 +320,6 @@ export class ChatFiles implements ExecutionEnv {
 		});
 	}
 
-	/** A committed IndexedDB transaction is already durable: this only checks that the directory exists. */
 	async flushDir(path: string, context: Context): Promise<Result<void, FileError>> {
 		const target = this.#resolve(path);
 		return this.#run("readonly", context, target, async (tx) => {
@@ -358,7 +349,6 @@ export class ChatFiles implements ExecutionEnv {
 			}
 			const moving = from.kind === "directory" ? await tx.below(source) : [];
 			const movingFiles = [[source, destination, from] as const, ...moving.map(([path, entry]) => [path, destination + path.slice(source.length), entry] as const)];
-			// The reads share this one transaction, so they overlap instead of queueing behind each other.
 			const datas = await Promise.all(movingFiles.map(([path, , entry]) => (entry.kind === "file" ? tx.data(path) : undefined)));
 			const moved: [string, Entry, Uint8Array | undefined][] = movingFiles.map(([, to, entry], index) => [to, entry, datas[index]]);
 			tx.delete(source);
@@ -419,7 +409,6 @@ export class ChatFiles implements ExecutionEnv {
 				if (!Number.isSafeInteger(maxEntries) || maxEntries <= 0) return fail("invalid", "maxEntries must be a positive integer", target);
 				const stop = aborted<{ entries: FileInfo[]; done: boolean }>(ctx, target);
 				if (stop) return stop;
-				// One transaction per page, not per entry: entries vanishing mid-read are simply skipped.
 				return this.#run("readonly", ctx, target, async (tx) => {
 					const entries: FileInfo[] = [];
 					while (next < paths.length && entries.length < maxEntries) {

@@ -11,14 +11,8 @@ import { IndexedDbCredentialStore } from "../src/engine/credentials.ts";
 import { loginFailure, LoginSessions, type OAuthSetups } from "../src/engine/oauth.ts";
 import { until } from "./support/wait.ts";
 import { connectPanel, context, openEngine, serveBrowser } from "./support/world.ts";
-// @ts-expect-error The build helper is plain JavaScript without declarations.
-import * as piOAuth from "../scripts/lib/pi-ai.mjs";
+import { BROWSER_FLOWS, loaderSource, staticNodeImports } from "../scripts/lib/pi-ai.mjs";
 
-const { BROWSER_FLOWS, loaderSource, staticNodeImports } = piOAuth as {
-	BROWSER_FLOWS: Record<string, [loader: string, module: string, name: string]>;
-	loaderSource: () => string;
-	staticNodeImports: (source: string) => string[];
-};
 const SECRETS = /access-\w+|refresh-\w+|pasted-code/;
 const token = (n: number, extra: Record<string, unknown> = {}): OAuthCredential =>
 	({ type: "oauth", access: `access-${n}`, refresh: `refresh-${n}`, expires: Date.now() + 3_600_000, ...extra });
@@ -33,7 +27,6 @@ function account(id: string, login: OAuthAuth["login"], more: Partial<OAuthAuth>
 	};
 }
 
-/** A device-code flow that then asks for a pasted code, as the real flows do between them. */
 const deviceThenCode: OAuthAuth["login"] = async (interaction) => {
 	interaction.notify({ type: "device_code", userCode: "ABCD-1234", verificationUri: "https://auth.test/device", expiresInSeconds: 600 });
 	const code = await interaction.prompt({ type: "manual_code", message: "Paste the code", signal: interaction.signal });
@@ -172,7 +165,6 @@ test("a panel signs in through the Engine, sees only the account's models, and s
 
 	const id = await first.workspace.startLogin({ provider: "acct" }, context);
 	await until(() => first.workspace.logins.value[0]?.prompt);
-	// A panel that is closed and reopened finds the same sign-in.
 	await first.close();
 	const second = await open();
 	const { workspace } = second;
@@ -186,7 +178,6 @@ test("a panel signs in through the Engine, sees only the account's models, and s
 	await workspace.dismissLogin({ id }, context);
 	await until(() => workspace.logins.value.length === 0);
 
-	// Signing out cancels a sign-in still running and leaves no credential behind.
 	const retry = await workspace.startLogin({ provider: "acct" }, context);
 	await until(() => workspace.logins.value.find((login) => login.id === retry)?.prompt);
 	await workspace.removeCredential({ provider: "acct" }, context);
@@ -216,7 +207,6 @@ test("concurrent requests rotate an expired token once, and the rotation survive
 	assert.deepEqual(refreshed, ["refresh-1"], "one refresh serves every concurrent request");
 	assert.ok(auths.every((auth) => auth?.auth.apiKey === "access-11"));
 
-	// A new Engine (or browser session) reads the rotated token from the same database and has nothing to refresh.
 	const restarted = createModels({ credentials: new IndexedDbCredentialStore(database) });
 	restarted.setProvider(provider());
 	assert.equal((await restarted.getAuth("acct"))?.auth.apiKey, "access-11");
@@ -235,7 +225,6 @@ test("only loopback-free sign-ins are registered, and the build bundles exactly 
 	assert.equal(byId.get("openai-codex")?.auth.apiKey, undefined, "Codex is sign-in only");
 	for (const id of ["openai", "openrouter"]) assert.ok(byId.get(id)?.auth.apiKey && !byId.get(id)?.auth.oauth, `${id} keeps its API key only`);
 
-	// Each loader the replacement module defines must exist in the installed Pi-AI, with the export it reads.
 	const oauthDir = new URL("../node_modules/@earendil-works/pi-ai/dist/auth/oauth/", import.meta.url);
 	const original = await readFile(new URL("load.js", oauthDir), "utf8");
 	const replacement = loaderSource();

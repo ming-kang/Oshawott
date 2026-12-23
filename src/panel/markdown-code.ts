@@ -1,7 +1,7 @@
 import type { CodeBlockNode } from "stream-markdown-parser";
 import { patchHighlighted, updateText } from "./dom-update.ts";
 import { fenceEnricher, fenceLanguage } from "./markdown-fences.ts";
-import "./markdown-mermaid.ts"; // Registers the built-in fence enrichers (Mermaid) on first code block.
+import "./markdown-mermaid.ts";
 import { t } from "./i18n/index.ts";
 import { enrich } from "./markdown-enrich.ts";
 import { copyButton, h, icon } from "./ui.ts";
@@ -51,8 +51,6 @@ export class CodeBlockView {
 				clearTimeout(this.#timer);
 				this.#timer = undefined;
 				this.#highlight();
-				// Closing a fence can leave its source unchanged; finalization, not a text edit,
-				// is what starts diagram enrichment.
 				if (wasLoading) this.#enrichFence();
 			}
 			return;
@@ -60,7 +58,6 @@ export class CodeBlockView {
 		this.#revision++;
 		this.#cancel?.();
 		this.#cancel = undefined;
-		// Any content or language change discards an in-flight or shown enrichment until it is re-run.
 		if (this.#fence !== undefined || this.element.hasAttribute("data-enriched")) this.#revertFence();
 		if (language === this.#language && text.startsWith(this.#text) && this.#code.textContent === this.#text && text.length <= 32_000) {
 			const tail = text.slice(this.#text.length);
@@ -77,7 +74,6 @@ export class CodeBlockView {
 			this.#highlight();
 			this.#enrichFence();
 		} else {
-			// Throttle, don't debounce: ongoing code streams still receive highlighting.
 			this.#timer ??= setTimeout(() => { this.#timer = undefined; this.#highlight(); }, 100);
 		}
 	}
@@ -94,13 +90,12 @@ export class CodeBlockView {
 				if (this.#disposed || revision !== this.#revision) return;
 				const markup = highlight(text, language);
 				if (markup === undefined) return;
-				// Only highlight.js-generated, escaped markup enters this inert template.
 				const template = h("template");
 				template.innerHTML = markup;
 				patchHighlighted(this.#code, [...template.content.childNodes]);
 				this.#code.classList.add("hljs");
 			});
-		}).catch(() => { /* The already visible source is the fallback. */ });
+		}).catch(() => {});
 	}
 
 	#enrichFence() {

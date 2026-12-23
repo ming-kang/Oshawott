@@ -12,7 +12,6 @@ export type TranscriptItem =
 
 const isUser = (entry: EntryRecord) => entry.kind === "pi.user" || entry.kind === USER_ENTRY;
 
-/** A gap may hide the resent input. Only match fork points within a contiguous loaded range. */
 export function transcriptVersions(items: readonly DurableItem[], chats: readonly ChatSummary[], current: number | undefined) {
 	const result = new Map<number, VersionSwitch>();
 	let users: number[] = [];
@@ -38,7 +37,7 @@ export function transcriptVersions(items: readonly DurableItem[], chats: readonl
 	return result;
 }
 
-/** Scheduler-salvaged partial entries can lack byTaskId. Only adopt an unmistakable continuation. */
+/** Scheduler-salvaged partial entries can lack byTaskId. */
 function continuesResponse(before: AssistantMessage, after: AssistantMessage): boolean {
 	if (before.timestamp !== after.timestamp || before.provider !== after.provider || before.model !== after.model || before.content.length > after.content.length) return false;
 	return before.content.every((block, index) => {
@@ -53,10 +52,6 @@ function hasContent(message: AssistantMessage | undefined) {
 	return message?.content.some((block) => (block.type === "text" && block.text) || (block.type === "thinking" && block.thinking) || block.type === "toolCall");
 }
 
-/**
- * Pure live-to-committed identity reconciliation. The previous live key moves to its committed
- * entry, so Vue keeps the same AssistantView, disclosures, selection and code scroll position.
- */
 export function transcriptItems(view: TranscriptView, previous: readonly TranscriptItem[] = []): TranscriptItem[] {
 	const previousLive = previous.find((item): item is Extract<TranscriptItem, { kind: "live" }> => item.kind === "live");
 	const previousEntries = new Map(previous.flatMap((item) => item.kind === "entry" ? [[item.entry.id, item.key] as const] : []));
@@ -67,8 +62,7 @@ export function transcriptItems(view: TranscriptView, previous: readonly Transcr
 		else {
 			const entry = item.entry;
 			let key = previousEntries.get(entry.id) ?? `entry:${entry.id}`;
-			// Promotion is for a newly committed entry only. An older committed answer must never
-			// consume a later generation merely because Durable reused its task ID.
+			// Durable reuses one task ID across a run's generations.
 			if (!previousEntries.has(entry.id) && entry.kind === "pi.assistant" && previousLive) {
 				const message = entry.model?.[0];
 				if (message?.role === "assistant" && (entry.byTaskId === undefined || entry.byTaskId === previousLive.taskId)
@@ -107,10 +101,6 @@ const toolCalls = (item: TranscriptItem): { id: string; name: string }[] => {
 const isToolResult = (item: TranscriptItem): boolean =>
 	item.kind === "entry" && item.entry.kind === "pi.tool-result" && item.entry.model?.[0]?.role === "toolResult";
 
-/**
- * Collapse a maximal sequence of tool-call-only assistant entries and their results once it
- * holds more calls than the threshold. A run still at the committed tail stays open while busy.
- */
 export function groupToolRuns(items: readonly TranscriptItem[], busy: boolean): TranscriptRow[] {
 	const rows: TranscriptRow[] = [];
 	const lastEntry = items.findLast((item) => item.kind === "entry");

@@ -11,7 +11,6 @@
 	pointer-events: none;
 }
 
-/* A sheet covers the dock, so its toasts sit at the bottom of the sheet. */
 body:has(.sheet) .toasts {
 	bottom: var(--space-4);
 }

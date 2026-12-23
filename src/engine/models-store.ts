@@ -3,7 +3,6 @@ import { openDatabase, transaction } from "../lib/idb.ts";
 
 const STORE = "models";
 
-/** The discovered model catalogs; an operation's signal aborts its transaction, so a cancelled write never lands. */
 export class IndexedDbModelsStore implements ModelsStore {
 	#db: Promise<IDBDatabase>;
 

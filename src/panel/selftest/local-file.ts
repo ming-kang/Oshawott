@@ -6,7 +6,6 @@ type Step = { name: string; ok: boolean; detail?: string };
 const TITLE = "Oshawott local document";
 const TEXT = "Local file smoke marker";
 
-/** An already-open local document through the real Broker and Page, plus the Panel's target availability. */
 export async function testLocalFilePage(origin: string, call: PageCall): Promise<Step[]> {
 	const steps: Step[] = [];
 	const step = (name: string, ok: boolean, detail?: string) => steps.push({ name, ok, ...(detail ? { detail } : {}) });
@@ -39,7 +38,6 @@ export async function testLocalFilePage(origin: string, call: PageCall): Promise
 			await ext.tabs.update(restore, { active: true }).catch(() => {});
 			await until(() => document.querySelector("#tab-chip .name")?.textContent === "Oshawott test page" || undefined).catch(() => {});
 		}
-		// Leave the Panel visible without making the more-recent local tab its fallback target.
 		if (panel !== undefined) await ext.tabs.update(panel, { active: true }).catch(() => {});
 	}
 	return steps;

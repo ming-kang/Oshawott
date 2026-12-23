@@ -6,9 +6,9 @@ import { Icon, Segmented } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { t } from "./i18n/index.ts";
 import { LoginCard } from "./login-card.tsx";
-import { DiscoveredModel, Field, ModelEditor } from "./provider-models.tsx";
+import { Field, ModelEditor } from "./provider-models.tsx";
 import { changedModels, editImpact, removalOptions } from "./provider-usage.tsx";
-import { baseUrlPlaceholder, connectionNote, defaultModel, modelCapabilitiesText, providerNotice, providerRank, useFirstConnection, validEndpointUrl } from "./provider-utils.ts";
+import { baseUrlPlaceholder, defaultModel, endpointUrl, providerNotice, providerRank, useFirstConnection } from "./provider-utils.ts";
 import { errorMessage, toast, toastError, useAction, useCombobox } from "./ui.ts";
 
 type ProviderKind = "builtin" | "custom";
@@ -37,14 +37,12 @@ export const ProviderEditorSheet = defineComponent({
 		const fetchState = shallowRef<FetchState>({ kind: "idle" });
 		const fetchChecked = shallowRef<ReadonlySet<string>>(new Set());
 		const fetchSearch = shallowRef("");
-		/** Set by a refused save or fetch: from then on the fields that block it are marked until they are filled. */
 		const checked = shallowRef<"save" | "fetch">();
-		// A refusal was about the provider then shown; another one starts unmarked.
 		watch([kind, builtinId], () => { checked.value = undefined; });
 		const sheet = shallowRef<HTMLElement>();
-		const refuse = (reason: "save" | "fetch", message: string) => {
+		const refuse = (reason: "save" | "fetch", message?: string) => {
 			checked.value = reason;
-			toast(message, "error");
+			if (message) toast(message, "error");
 			void nextTick(() => {
 				const field = sheet.value?.querySelector<HTMLElement>('[aria-invalid="true"], input[type=number]:invalid');
 				field?.closest("details")?.setAttribute("open", "");
@@ -66,7 +64,6 @@ export const ProviderEditorSheet = defineComponent({
 			if (saved && connection.first) connection.saved(saved);
 			else if (release()) controller.openSettings();
 		};
-		const usage = shallowRef<ProviderUsage | null>(); // undefined while loading, null on failure
 		const readUsage = async (provider: string, expected?: ProviderUsage) => {
 			let result: ProviderUsage;
 			try { result = await controller.requireWorkspace().providerUsage({ provider }, context); }
@@ -74,13 +71,6 @@ export const ProviderEditorSheet = defineComponent({
 			if (expected && JSON.stringify(result) !== JSON.stringify(expected)) throw new Error(t("settings.usageChanged"));
 			return result;
 		};
-		const loadUsage = async () => {
-			usage.value = undefined;
-			try { usage.value = await readUsage(id); }
-			catch { usage.value = null; }
-		};
-		if (existing?.kind === "custom") void loadUsage();
-		const usedModels = computed(() => new Set([usage.value?.defaultModel, ...(usage.value?.chats.map((chat) => chat.modelId) ?? [])]));
 		const modelKeys = new WeakMap<object, string>();
 		const modelKey = (model: ModelConfig) => {
 			let key = modelKeys.get(model);
@@ -104,10 +94,9 @@ export const ProviderEditorSheet = defineComponent({
 			.filter((provider) => !search.value.trim() || `${provider.name} ${provider.id}`.toLowerCase().includes(search.value.trim().toLowerCase()))
 			.sort((a, b) => providerRank(a) - providerRank(b) || a.name.localeCompare(b.name)));
 		watch(chosen, (value) => { if (!value) builtinId.value = ""; });
-		const endpoint = computed(() => connectionNote(draft.api, draft.baseUrl));
 		const keyFieldHidden = computed(() => kind.value === "builtin" && (!currentSummary.value || currentSummary.value.apiKey === false));
 		const keyMissing = computed(() => !key.value.trim() && !currentSummary.value?.configured);
-		const endpointInvalid = computed(() => !!checked.value && !validEndpointUrl(draft.baseUrl));
+		const endpointInvalid = computed(() => !!checked.value && !endpointUrl(draft.api, draft.baseUrl));
 		const filteredFetch = computed(() => {
 			if (fetchState.value.kind !== "results") return [];
 			const existing = new Set(draft.models.map((model) => model.id.trim()).filter(Boolean));
@@ -144,22 +133,17 @@ export const ProviderEditorSheet = defineComponent({
 		const importSelected = () => {
 			if (fetchState.value.kind !== "results" || !fetchChecked.value.size) return;
 			const existing = new Set(draft.models.map((model) => model.id.trim()).filter(Boolean));
-			let imported = 0;
 			for (const model of fetchState.value.models) {
 				if (!fetchChecked.value.has(model.id) || existing.has(model.id)) continue;
 				existing.add(model.id);
 				draft.models.push({ ...model, thinkingLevels: [...model.thinkingLevels] });
-				imported++;
 			}
 			closeFetch();
-			if (imported) toast(t("settings.importedModels", imported));
 		};
 		const probeCustomModels = async () => {
 			if (busy.value || fetchState.value.kind === "loading") return;
-			const rawUrl = draft.baseUrl.trim();
-			if (!rawUrl) return refuse("fetch", t("settings.endpointRequired"));
-			const baseUrl = validEndpointUrl(rawUrl);
-			if (!baseUrl) return refuse("fetch", t("settings.endpointInvalid"));
+			const baseUrl = endpointUrl(draft.api, draft.baseUrl);
+			if (!baseUrl) return refuse("fetch", draft.baseUrl.trim() ? t("settings.endpointInvalid") : undefined);
 			checked.value = undefined;
 			await fetching.run(async () => {
 				fetchState.value = { kind: "loading" };
@@ -180,42 +164,41 @@ export const ProviderEditorSheet = defineComponent({
 			});
 		};
 		const saveCustom = async (event: Event) => {
+			const baseUrl = endpointUrl(draft.api, draft.baseUrl);
 			const profile: ProviderProfile = {
-				id: draft.id, name: draft.name.trim(), baseUrl: draft.baseUrl.trim(), api: draft.api,
+				id: draft.id, name: draft.name.trim(), baseUrl: baseUrl ?? "", api: draft.api,
 				models: draft.models.map((model) => ({
 					id: model.id.trim(), name: model.name.trim() || model.id.trim(), contextWindow: model.contextWindow, maxTokens: model.maxTokens,
 					vision: model.vision, thinkingLevels: model.thinkingLevels.length ? [...model.thinkingLevels] : ["off"],
 				})),
 			};
-			if (!profile.name || !profile.baseUrl || profile.models.some((model) => !model.id)) return refuse("save", t("settings.completeFields"));
-			if (!validEndpointUrl(profile.baseUrl)) return refuse("save", t("settings.endpointInvalid"));
+			if (!profile.name || !draft.baseUrl.trim() || profile.models.some((model) => !model.id)) return refuse("save");
+			if (!baseUrl) return refuse("save", t("settings.endpointInvalid"));
 			for (const model of profile.models) {
 				if (!Number.isSafeInteger(model.contextWindow) || model.contextWindow < 1) return refuse("save", t("problem.context", model.id));
 				if (!Number.isSafeInteger(model.maxTokens) || model.maxTokens < 1) return refuse("save", t("problem.output", model.id));
 			}
-			if (keyMissing.value) return refuse("save", t("settings.keyRequired"));
+			if (keyMissing.value) return refuse("save");
 			checked.value = undefined;
 			const input = { profile, ...(key.value.trim() ? { key: key.value.trim() } : {}) };
 			const persist = () => controller.requireWorkspace().saveProvider(input, context);
 			const saved = () => {
 				kindLocked.value = true;
-				toast(t("settings.providerSaved"));
 				finish(profile.id);
 			};
 			const provider = summary();
 			const changes = provider && changedModels(provider, profile);
 			if (provider && changes && (changes.removed.size || changes.changed.size)) {
-				if (usage.value === undefined) return;
 				const active = controller.overlays.current.value;
 				const trigger = event.currentTarget;
-				await saving.run(loadUsage);
-				const reviewed = usage.value;
+				let reviewed = undefined as ProviderUsage | undefined;
+				await saving.run(async () => { reviewed = await readUsage(id); });
 				if (!reviewed || active !== controller.overlays.current.value) return;
 				const content = editImpact(reviewed, changes);
 				if (content) {
 					if (trigger instanceof HTMLElement) trigger.focus({ preventScroll: true });
 					controller.overlays.confirm(event, {
-						subject: provider.name, message: t("settings.editUsedModels"), action: t("settings.save"), content,
+						subject: t("settings.editUsedModels"), action: t("save"), content,
 						run: async () => { await readUsage(id, reviewed); await persist(); }, onSuccess: saved,
 					});
 					return;
@@ -230,12 +213,11 @@ export const ProviderEditorSheet = defineComponent({
 			if (!provider) return toast(t("settings.noBuiltinProviders"), "error");
 			if (!key.value.trim()) {
 				if (provider.configured) controller.openSettings();
-				else refuse("save", t("settings.keyRequired"));
+				else refuse("save");
 				return;
 			}
 			await saving.run(async () => {
 				await controller.requireWorkspace().setApiKey({ provider: provider.id, key: key.value.trim() }, context);
-				toast(t("settings.providerSaved"));
 				finish(provider.id);
 			});
 		};
@@ -254,9 +236,8 @@ export const ProviderEditorSheet = defineComponent({
 			const signOut = !custom && provider.auth === "oauth";
 			const options = removalOptions(provider.id, controller.store.providers.value, () => readUsage(provider.id));
 			controller.overlays.confirm(event, {
-				subject: provider.name, disabled: options.disabled, content: options.content,
-				message: t(custom ? "settings.deleteProviderHint" : signOut ? "login.signOutHint" : "settings.deleteCredentialHint"),
-				action: t(custom ? "settings.deleteProvider" : signOut ? "login.signOut" : "settings.deleteCredential"),
+				subject: signOut ? t("login.signOutTitle", provider.name) : t("deleteTitle", custom ? provider.name : `${provider.name} API Key`),
+				action: t(signOut ? "login.signOut" : "delete"), disabled: options.disabled, content: options.content,
 				run: async () => {
 					const source = controller.requireWorkspace();
 					try {
@@ -267,20 +248,16 @@ export const ProviderEditorSheet = defineComponent({
 						throw error;
 					}
 				},
-				onSuccess: () => {
-					toast(t(custom ? "settings.providerDeleted" : signOut ? "login.signedOut" : "settings.credentialDeleted"));
-					if (!signOut) finish();
-				},
+				onSuccess: () => { if (!signOut) finish(); },
 			});
 		};
 		return () => (
 			<section class="sheet" id="provider-editor" role="dialog" aria-modal="true" aria-labelledby="provider-editor-title" data-busy={String(busy.value)} ref={sheet}>
 				<div class="panel-head">
-					<button class="icon-btn" id="provider-back" type="button" title={t("settings.backLabel")} aria-label={t("settings.backLabel")} onClick={() => controller.openSettings()}><Icon name="back" size={18} /></button>
+					<button class="icon-btn" id="provider-back" type="button" title={t("back")} aria-label={t("back")} onClick={() => controller.openSettings()}><Icon name="back" size={18} /></button>
 					<span class="panel-title" id="provider-editor-title">{t(kindLocked.value ? "settings.editProvider" : "settings.addProvider")}</span>
-					{!keyFieldHidden.value && <button class="btn primary small" id="provider-save" type="button"
-						disabled={busy.value || (existing?.kind === "custom" && usage.value === undefined)} onClick={save}>
-						{saving.pending.value && <span class="spinner" />}{t("settings.save")}
+					{!keyFieldHidden.value && <button class="btn primary small" id="provider-save" type="button" disabled={busy.value} onClick={save}>
+						{saving.pending.value && <span class="spinner" />}{t("save")}
 					</button>}
 				</div>
 				<div class="sheet-body" inert={saving.pending.value}>
@@ -310,7 +287,6 @@ export const ProviderEditorSheet = defineComponent({
 												tabindex={-1} aria-selected="false" data-provider={provider.id}
 												onPointermove={() => { activeOption.value = index; }} onClick={() => void pick(provider.id)}>
 												<span class="menu-item-name">{provider.name}</span>
-												{provider.oauth && <span class="sign-in-mode">{t(provider.apiKey ? "settings.signInBadge" : "settings.signInOnly")}</span>}
 											</button>
 										)) : <div class="list-empty" role="status">{t(search.value ? "settings.noProviderMatch" : "settings.noBuiltinProviders")}</div>}
 									</div>
@@ -324,13 +300,12 @@ export const ProviderEditorSheet = defineComponent({
 								<Field label={t("settings.providerApi")}><select class="input" id="provider-api" value={draft.api} onChange={(event) => { draft.api = (event.target as HTMLSelectElement).value as ModelApi; }}>
 									<option value="openai-responses">OpenAI Responses</option><option value="openai-completions">OpenAI Chat Completions</option><option value="anthropic-messages">Anthropic Messages</option>
 								</select></Field>
-								<div class="provider-field-group"><Field label={t("settings.providerEndpoint")}><input class="input" id="provider-base-url" placeholder={baseUrlPlaceholder(draft.api)}
+								<Field label={t("settings.providerEndpoint")}><input class="input" id="provider-base-url" placeholder={baseUrlPlaceholder(draft.api)}
 									autocomplete="off" spellcheck="false" value={draft.baseUrl} aria-invalid={endpointInvalid.value} onInput={(event) => { draft.baseUrl = (event.target as HTMLInputElement).value; }} /></Field>
-									{endpoint.value && <span class="provider-field-note" id="provider-endpoint-hint" data-warning={String(endpoint.value.warning)}>{endpoint.value.text}</span>}</div>
 							</>
 						)}
 						{!keyFieldHidden.value && <Field label="API Key"><input class="input" id="provider-key" type="password" autocomplete="off" spellcheck="false"
-							placeholder={currentSummary.value?.configured ? t("settings.keepKey") : undefined} value={key.value} ref={keyInput}
+							placeholder={currentSummary.value?.configured ? "••••••••" : undefined} value={key.value} ref={keyInput}
 							aria-invalid={checked.value === "save" && keyMissing.value}
 							onInput={(event) => { key.value = (event.target as HTMLInputElement).value; }}
 							onCompositionstart={() => { composing.value = true; }}
@@ -343,7 +318,7 @@ export const ProviderEditorSheet = defineComponent({
 							disabled={busy.value || currentSummary.value.refreshing} onClick={() => void discover()}>
 							{refreshing.pending.value && <span class="spinner" />}{t(currentSummary.value.refreshing ? "settings.discovering" : "settings.getModels")}</button></div>
 						{currentSummary.value.models.length > 0 && <div class="card provider-models" id="provider-discovered-models">
-							{currentSummary.value.models.map((model) => <DiscoveredModel model={model} key={model.id} />)}
+							{currentSummary.value.models.map((model) => <div class="discovered-model" data-model={model.id} title={model.id} key={model.id}>{model.name}</div>)}
 						</div>}
 						{!currentSummary.value.refreshing && notice.value && <p class="provider-status" id="provider-discovery-status" role="status" data-error={String(!!currentSummary.value.discoveryError)}>
 							{notice.value}</p>}
@@ -357,42 +332,35 @@ export const ProviderEditorSheet = defineComponent({
 							}}><Icon name="plus" size={14} />{t("settings.addModel")}</button>
 						</div></div>
 						{fetchState.value.kind !== "idle" && <div class="card provider-fetch-panel" id="provider-fetch-panel">
-							<div class="provider-fetch-head"><strong class="provider-fetch-title">{t("settings.fetchTitle")}</strong>
-								<button class="icon-btn small" id="provider-fetch-close" type="button" title={t("settings.cancel")} aria-label={t("settings.cancel")} onClick={closeFetch}><Icon name="x" size={14} /></button></div>
-							{fetchState.value.kind === "loading" || fetchState.value.kind === "error" ? <p class="provider-status" id="provider-fetch-status" role="status" data-error={String(fetchState.value.kind === "error")}>
-								{fetchState.value.kind === "loading" ? t("settings.discovering") : fetchState.value.message}</p> : (
-								<div class="provider-fetch-body">
-									<input class="input" id="provider-fetch-search" type="search" autocomplete="off" spellcheck="false" placeholder={t("settings.fetchSearch")}
-										aria-label={t("settings.fetchSearch")} value={fetchSearch.value} onInput={(event) => { fetchSearch.value = (event.target as HTMLInputElement).value; }} />
-									<button class="btn small ghost" id="provider-fetch-select-all" type="button" disabled={!selectableFetch.value.length}
-										onClick={() => {
+							<div class="provider-fetch-head">
+								{fetchState.value.kind === "results" ? <input class="input" id="provider-fetch-search" type="search" autocomplete="off" spellcheck="false" placeholder={t("model.search")}
+									aria-label={t("model.search")} value={fetchSearch.value} onInput={(event) => { fetchSearch.value = (event.target as HTMLInputElement).value; }} />
+									: <p class="provider-status" id="provider-fetch-status" role="status" data-error={String(fetchState.value.kind === "error")}>{fetchState.value.kind === "error" ? fetchState.value.message : t("settings.discovering")}</p>}
+								<button class="icon-btn small" id="provider-fetch-close" type="button" title={t("cancel")} aria-label={t("cancel")} onClick={closeFetch}><Icon name="x" size={14} /></button>
+							</div>
+							{fetchState.value.kind === "results" && <>
+								<button class="btn small ghost" id="provider-fetch-select-all" type="button" disabled={!selectableFetch.value.length}
+									onClick={() => {
+										const next = new Set(fetchChecked.value);
+										for (const row of selectableFetch.value) { if (allFetchSelected.value) next.delete(row.model.id); else next.add(row.model.id); }
+										fetchChecked.value = next;
+									}}>{t(allFetchSelected.value ? "settings.fetchClearAll" : "selectAll")}</button>
+								<div class="provider-fetch-list" id="provider-fetch-list" role="group" aria-label={t("settings.models")}>
+									{filteredFetch.value.length ? filteredFetch.value.map(({ model, added }) => <label class="fetch-model-row" data-model={model.id} data-added={String(added)} key={model.id}>
+										<input type="checkbox" checked={added || fetchChecked.value.has(model.id)} disabled={added} onChange={(event) => {
 											const next = new Set(fetchChecked.value);
-											for (const row of selectableFetch.value) { if (allFetchSelected.value) next.delete(row.model.id); else next.add(row.model.id); }
+											if ((event.target as HTMLInputElement).checked) next.add(model.id); else next.delete(model.id);
 											fetchChecked.value = next;
-										}}>{t(allFetchSelected.value ? "settings.fetchClearAll" : "settings.fetchSelectAll")}</button>
-									<div class="provider-fetch-list" id="provider-fetch-list" role="group" aria-label={t("settings.fetchTitle")}>
-										{fetchState.value.models.length === 0 ? <div class="list-empty" role="status">{t("settings.fetchEmpty")}</div>
-											: filteredFetch.value.length === 0 ? <div class="list-empty" role="status">{t("settings.fetchNoMatch")}</div>
-												: filteredFetch.value.map(({ model, added }) => <label class="fetch-model-row" data-model={model.id} data-added={String(added)} key={model.id}>
-													<input type="checkbox" checked={added || fetchChecked.value.has(model.id)} disabled={added} onChange={(event) => {
-														const next = new Set(fetchChecked.value);
-														if ((event.target as HTMLInputElement).checked) next.add(model.id); else next.delete(model.id);
-														fetchChecked.value = next;
-													}} />
-													<span class="fetch-model-info"><strong>{model.id}</strong>{model.name && model.name !== model.id && <span class="fetch-model-name">{model.name}</span>}
-														<span class="model-capabilities">{modelCapabilitiesText(model, true)}</span></span>{added && <span class="pill">{t("settings.fetchAdded")}</span>}
-												</label>)}
-									</div>
-									{fetchState.value.truncated && <p class="provider-fetch-note">{t("settings.fetchTruncated")}</p>}
-									<div class="provider-fetch-actions"><button class="btn primary small" id="provider-import-models" type="button" disabled={!fetchChecked.value.size} onClick={importSelected}>
-										{fetchChecked.value.size ? t("settings.importModels", fetchChecked.value.size) : t("settings.importNone")}</button>
-										<button class="btn small" id="provider-fetch-cancel" type="button" onClick={closeFetch}>{t("settings.cancel")}</button></div>
+										}} />
+										<span>{model.id}</span>
+									</label>) : <div class="list-empty" role="status">{t(fetchState.value.models.length ? "model.none" : "settings.emptyCatalog")}</div>}
 								</div>
-							)}
+								{fetchState.value.truncated && <p class="provider-fetch-note">{t("settings.fetchTruncated")}</p>}
+								<button class="btn primary small" id="provider-import-models" type="button" disabled={!fetchChecked.value.size} onClick={importSelected}>{t("settings.importModels", fetchChecked.value.size)}</button>
+							</>}
 						</div>}
-						{existing && !usage.value && <p class="provider-status" role="status" data-error={String(usage.value === null)}>{t(usage.value === null ? "settings.usageFailed" : "settings.usageLoading")}</p>}
 						{draft.models.length > 0 && <div class="card provider-models" id="provider-manual-models">{draft.models.map((model, index) => (
-							<ModelEditor model={model} inUse={usedModels.value.has(model.id.trim())} providers={controller.store.providers.value} invalid={checked.value === "save" && !model.id.trim()}
+							<ModelEditor model={model} providers={controller.store.providers.value} invalid={checked.value === "save" && !model.id.trim()}
 								remove={() => draft.models.splice(index, 1)} key={modelKey(model)} />
 						))}</div>}
 					</section>}

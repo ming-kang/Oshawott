@@ -1,5 +1,3 @@
-// Native input through Chromium's debugger (the DevTools protocol on one tab): trusted pointer and key events, the
-// page's JavaScript dialogs, the XHR and fetch requests an action starts, and screenshots of a tab by id.
 import type { Dialog, InputStep, NativeUnavailable } from "../contracts/browser.ts";
 import { keyDefinition, type KeyDefinition } from "../lib/keys.ts";
 import { KeyedSerial } from "../lib/serial.ts";
@@ -9,13 +7,11 @@ import { type Listed, RequestLog } from "./requests.ts";
 type DebuggerApi = NonNullable<typeof ext.debugger>;
 
 const PROTOCOL = "1.3";
-/** A safety net: without active work the Engine releases every tab at once; a lost release still lets go after this. */
 const IDLE_MS = 5 * 60_000;
 /** The debugging bar the extension's first session opens resizes every page; measure after that layout lands. */
 const ATTACH_SETTLE_MS = 150;
 const COMMAND_TIMEOUT_MS = 10_000;
 const CAPTURE_TIMEOUT_MS = 5_000;
-/** Survives worker restarts but not the browser's: the user's "Cancel" on the bar holds for this browser session. */
 const DECLINED_KEY = "oshawott-native-declined";
 const MAX_MESSAGE = 500;
 const TRACKED = new Set(["XHR", "Fetch"]);
@@ -48,10 +44,6 @@ function keyEvent(type: string, definition: KeyDefinition, modifiers: number, te
 	};
 }
 
-/**
- * Modifiers down, the key down and up, modifiers up in reverse. Control or Meta make it a shortcut, which types
- * nothing; so do `editing` commands, which the key runs instead.
- */
 function keyCommands(name: string, modifiers: readonly string[] = [], editing?: readonly string[]): [string, object][] {
 	const definition = keyDefinition(name);
 	const commands: [string, object][] = [];
@@ -73,9 +65,6 @@ function keyCommands(name: string, modifiers: readonly string[] = [], editing?: 
 	return commands;
 }
 
-// ── Tabs ────────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-/** What the debugger knows of one attached tab: its requests, and a dialog, alerts and pointer state besides. */
 class TabState extends RequestLog {
 	dialog: Dialog | undefined;
 	alerts: string[] = [];
@@ -89,6 +78,11 @@ export interface Observed extends Listed {
 	alerts?: string[];
 	dialog?: Dialog;
 	fileChooser?: boolean;
+}
+
+function stuckButtonReleases({ buttons, at }: TabState): InputStep[] {
+	const stuck = (Object.keys(BUTTON_BITS) as Button[]).filter((button) => buttons & BUTTON_BITS[button]);
+	return stuck.map((button) => ({ kind: "up", ...at, button }));
 }
 
 export class Debuggers {
@@ -117,7 +111,6 @@ export class Debuggers {
 		return this.#tabs.get(tabId)?.dialog;
 	}
 
-	/** Attaches to the tab, or gives the reason native input cannot drive it. */
 	async native(tabId: number): Promise<{ reason?: NativeUnavailable }> {
 		if (!this.#api) return { reason: "unsupported" };
 		if (await this.#isDeclined()) return { reason: "declined" };
@@ -135,17 +128,14 @@ export class Debuggers {
 		return this.#inputs.run(tabId, async () => {
 			const state = this.#require(tabId);
 			this.#touch();
-			// A dialog that opened on a press dropped its release: let go first, or the next move would drag.
-			const held = (Object.keys(BUTTON_BITS) as Button[]).filter((button) => state.buttons & BUTTON_BITS[button]);
-			for (const step of [...held.map((button): InputStep => ({ kind: "up", ...state.at, button })), ...steps]) {
+			for (const step of [...stuckButtonReleases(state), ...steps]) {
 				if (state.dialog) return { dialog: state.dialog };
 				if (step.kind === "pause") {
 					await sleep(step.ms ?? 50);
 					continue;
 				}
 				for (const [method, params] of this.#commands(state, step)) {
-					// A command that opens a dialog does not return until the dialog closes: report the dialog instead.
-					// The rest of the steps are dropped, so nothing the model did not see is sent after it is answered.
+					// A command that opens a dialog does not return until the dialog closes.
 					const opened = new AbortController();
 					const sent = this.#send(tabId, method, params);
 					sent.catch(() => {});
@@ -177,15 +167,10 @@ export class Debuggers {
 		state.notify();
 	}
 
-	/** The cursor of an attached tab's requests: what a later `observe` lists requests after. */
 	cursor(tabId: number): number | undefined {
 		return this.#tabs.get(tabId)?.seq;
 	}
 
-	/**
-	 * What the tab did since `cursor`: the XHR and fetch requests started since then, once settled — a dialog cuts
-	 * that short, as the frozen page finishes nothing — with alerts shown and a dialog left open.
-	 */
 	async observe(tabId: number, cursor: number, quietSince?: number): Promise<Observed> {
 		const state = this.#tabs.get(tabId);
 		if (!state) return {};
@@ -201,7 +186,7 @@ export class Debuggers {
 		};
 	}
 
-	/** The tab's viewport as a JPEG data URL; a background tab whose page has no picture to give times out. */
+	/** A background tab whose page has no picture to give times out. */
 	async capture(tabId: number): Promise<string> {
 		this.#require(tabId);
 		this.#touch();
@@ -209,7 +194,6 @@ export class Debuggers {
 		return `data:image/jpeg;base64,${data}`;
 	}
 
-	/** Detaches from every tab; `forget` also forgets that the user stopped native input. */
 	async release({ forget = false }: { forget?: boolean } = {}): Promise<void> {
 		clearTimeout(this.#idle);
 		this.#idle = undefined;
@@ -271,10 +255,10 @@ export class Debuggers {
 			// One session runs its commands in order: send them together.
 			await Promise.all([
 				this.#send(tabId, "Page.enable"),
-				// Receipts read a request's method, URL and status only. By default the browser would also keep every
-				// response body for this session and send each POST body along with its request.
+				// By default the browser would also keep every response body for this session and send each POST body along
+				// with its request.
 				this.#send(tabId, "Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0, maxPostDataSize: 1 }),
-				// A file chooser a trusted click opens would be a native window nothing here can close: report it instead.
+				// A file chooser a trusted click opens would be a native window nothing here can close.
 				this.#send(tabId, "Page.setInterceptFileChooserDialog", { enabled: true }).catch(() => undefined),
 			]);
 		} catch (error) {
@@ -324,7 +308,6 @@ export class Debuggers {
 			case "Page.javascriptDialogOpening": {
 				const { type, message, defaultPrompt } = params as { type: Dialog["type"]; message: string; defaultPrompt?: string };
 				if (type === "alert") {
-					// An alert asks nothing: accept it at once, and report what it said.
 					state.alerts.push(clip(message, MAX_MESSAGE));
 					void this.#send(tabId, "Page.handleJavaScriptDialog", { accept: true }).catch(() => undefined);
 					return;
@@ -341,7 +324,7 @@ export class Debuggers {
 				state.fileChooser = true;
 				return;
 			case "Network.requestWillBeSent": {
-				// Each redirect hop repeats the request's id and type: it keeps the request's place.
+				// Each redirect hop repeats the request's id and type.
 				const { requestId, request, type } = params as { requestId: string; request: { url: string; method: string }; type?: string };
 				if (type && TRACKED.has(type)) state.started(requestId, request.method, request.url);
 				return;

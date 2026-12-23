@@ -15,7 +15,6 @@ test("refs repeat for the same element and survive later and narrower snapshots"
 	const ref = refs.add(a, URL_A);
 	assert.equal(ref, "abcd.e1");
 	assert.equal(refs.add(a, URL_A), ref);
-	// A second snapshot observes the same URL, a subtree snapshot only adds: neither retires `ref`.
 	refs.observe(URL_A);
 	const next = node();
 	const current = refs.add(next, URL_A);

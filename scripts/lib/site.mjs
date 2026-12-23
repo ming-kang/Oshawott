@@ -6,7 +6,6 @@ export const TEST_PAGE = `<!doctype html><title>Oshawott test page</title>
 <input id="q" placeholder="Search"><button id="go" onclick="out.textContent='searched: '+q.value">Go</button>
 <p id="out">nothing yet</p>`;
 
-/** Page-action fixture: every control logs what a user's action would have done to it. */
 export const ACTIONS_PAGE = `<!doctype html><title>Actions fixture</title>
 <label for="size">Size</label><select id="size" onchange="log('select:'+this.value)"><option value="s">Small</option><option value="m">Medium</option><option value="l" disabled>Large</option></select>
 <form onsubmit="event.preventDefault();log('submit:'+this.q.value)"><input name="q" aria-label="Query"><input type="submit" value="Search"></form>
@@ -22,7 +21,6 @@ export const ACTIONS_PAGE = `<!doctype html><title>Actions fixture</title>
 <input id="secret" type="password" aria-label="Secret" value="hunter2">
 <pre id="log"></pre><script>function log(t){document.getElementById('log').textContent+=t+' '}</script>`;
 
-/** Page-inspection fixture: bounded data, a scoped region, dynamic content and same-document navigation. */
 export const INSPECT_PAGE = `<!doctype html><title>Inspect fixture</title>
 <section id="scope"><h2>Inside region</h2><button id="inside">Inside</button>
 <table id="in-table"><tr><th>Key</th></tr><tr><td>scoped-cell</td></tr></table></section>
@@ -42,7 +40,6 @@ ${Array.from({ length: 30 }, (_, i) => `<i class="many">${i}</i>`).join("")}
 <button id="bounce" onclick="const back=location.pathname+location.search;history.pushState({},'','/inspect?away=1');history.pushState({},'',back)">Bounce</button>
 <button id="hash" onclick="location.hash='part'">Hash</button>`;
 
-/** Nested-DOM fixture: open and closed shadow roots and a same-origin frame, for deep page-tool reads. */
 export const NESTED_PAGE = `<!doctype html><title>Nested fixture</title>
 <div id="open-host"></div><div id="closed-host"></div><div id="hidden-host" hidden></div>
 <div id="boxless-host" style="display:contents"></div>
@@ -74,7 +71,6 @@ export const NESTED_FRAME = `<!doctype html><title>Inner frame</title>
 <button id="fb" onclick="document.getElementById('flog').textContent='frame-clicked'">Frame button</button>
 <p id="flog"></p>`;
 
-/** Extraction fixture: repeated cards, one hidden, one outside the scope, fields some cards lack. */
 export const EXTRACT_PAGE = `<!doctype html><title>Extract fixture</title>
 <ul id="results">
 <li class="card"><a href="/item/1"><h3>Otter plush</h3></a><span class="price">$12</span><img src="img/1.png" alt=""></li>
@@ -85,7 +81,6 @@ export const EXTRACT_PAGE = `<!doctype html><title>Extract fixture</title>
 <section><div class="card"><h3>Elsewhere</h3></div></section>
 <script>document.querySelector(".qty").value = "3"</script>`;
 
-/** Native-input fixture: each control logs whether the event the browser gave it was trusted. */
 export const NATIVE_PAGE = `<!doctype html><title>Native fixture</title>
 <style>body{margin:20px}.zone{width:160px;height:60px;border:2px dashed #888;margin:8px;display:inline-block}</style>
 <button id="trusted" onclick="log('click:'+event.isTrusted)">Trusted</button>
@@ -98,7 +93,6 @@ export const NATIVE_PAGE = `<!doctype html><title>Native fixture</title>
 <iframe title="Payment" src="FRAME_ORIGIN/native-frame" style="display:block;width:320px;height:40px;border:1px solid #888"></iframe>
 <pre id="log"></pre><script>function log(t){document.getElementById('log').textContent+=t+' '}</script>`;
 
-/** Scroll fixture: a list that scrolls inside the page (900 px in 120 px), above a long page. */
 export const SCROLL_PAGE = `<!doctype html><title>Scroll fixture</title>
 <style>body{margin:0}#pane{height:120px;overflow:auto;border:1px solid #888}#pane p{height:30px;margin:0}</style>
 <div id="pane" aria-label="Messages" onwheel="log('wheel:'+event.isTrusted)">${Array.from({ length: 30 }, (_, i) => `<p>Message ${i}</p>`).join("")}</div>
@@ -108,7 +102,6 @@ export const SCROLL_PAGE = `<!doctype html><title>Scroll fixture</title>
 export const TEST_DOWNLOAD = `${JSON.stringify({ items: [1, 2, 3], note: "Oshawott 文件" })}\n`;
 export const TEST_LARGE_DOWNLOAD = JSON.stringify({ padding: "x".repeat(1_100_000), ending: "complete" });
 
-/** A real OpenAI-compatible discovery and streaming endpoint for the browser model-management flow. */
 export function modelApi() {
 	const requests = [];
 	const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization,content-type", "access-control-allow-methods": "GET,POST,OPTIONS" };
@@ -165,7 +158,6 @@ export async function testSite({ page = TEST_PAGE, routes = {} } = {}) {
 		if (req.url === "/nested-frame") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NESTED_FRAME);
 		if (req.url === "/extract") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(EXTRACT_PAGE);
 		if (req.url === "/scroll") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(SCROLL_PAGE);
-		// The frame comes from another origin: the same server under another host name.
 		if (req.url === "/native") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NATIVE_PAGE.replace("FRAME_ORIGIN", `http://localhost:${req.socket.localPort}`));
 		if (req.url === "/native-frame") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end('<!doctype html><body style="margin:0"><input id="card" aria-label="Card number" value="old" style="width:100%;height:100%;box-sizing:border-box">');
 		if (req.method === "POST" && req.url === "/api/save") return res.writeHead(500, { "content-type": "application/json" }).end("{}");
@@ -185,7 +177,6 @@ export async function testSite({ page = TEST_PAGE, routes = {} } = {}) {
 			redirects.target++;
 			return res.writeHead(200, { "access-control-allow-origin": "*" }).end("must not be requested");
 		}
-		// The slash form of a redirecting address, which fetch tries before giving up, is not a page here.
 		if (req.url?.startsWith("/redirect-")) return res.writeHead(404, { "access-control-allow-origin": "*" }).end();
 		res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(page);
 	});

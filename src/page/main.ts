@@ -7,9 +7,8 @@ import { act, actionReceipts, field, upload, wait, watchErrors } from "./act.ts"
 import { describe, extract, inspect, snapshot, viewport } from "./read.ts";
 
 declare global {
-	// Set by the Broker's first injection step, read here: a content script cannot learn its tab id by itself.
+	// A content script cannot learn its tab id by itself.
 	var __oshawottTabId: number | undefined;
-	/** The event name the Broker's watcher in the page's own world reports uncaught errors under. */
 	var __oshawottErrors: string | undefined;
 	var __oshawottPage: { connect(): void } | undefined;
 }
@@ -57,8 +56,7 @@ async function start(tabId: number) {
 		host.accept(link, { principal: { kind: "engine" }, limits: PAGE_LINK_LIMITS }, context);
 	};
 	// A document entering the back-forward cache is frozen but, in Firefox, keeps its port: the Engine would keep calling
-	// it until the link times out. Closing it routes the next call to the tab's current document; if this one comes
-	// back, the Engine's next attach reconnects it.
+	// it until the link times out.
 	addEventListener("pagehide", (event) => {
 		if (event.persisted) link?.close();
 	});

@@ -86,10 +86,6 @@
 	box-shadow: 0 0 0 3px var(--accent-ring);
 }
 
-.chat-search input::-webkit-search-cancel-button {
-	display: none;
-}
-
 .chat-search input {
 	flex: 1;
 	min-width: 0;
@@ -229,11 +225,6 @@
 	animation: chat-pulse 1.4s ease-in-out infinite;
 }
 
-.chat-row .chat-approval {
-	flex: none;
-	color: var(--warn);
-}
-
 .chat-status-dot[data-status="retrying"],
 .chat-status-dot[data-status="approval"],
 .chat-status-dot[data-status="waiting"] {
@@ -249,29 +240,7 @@
 	50% { opacity: 0.35; }
 }
 
-/* The time and the row menu share one slot, so revealing the menu never moves the title. */
-.chat-trail {
-	position: relative;
-	display: flex;
-	align-items: center;
-	justify-content: flex-end;
-	flex: none;
-	min-width: 28px;
-	height: 28px;
-}
-
-.chat-trail time {
-	padding: 0 var(--space-1);
-	color: var(--text-3);
-	font: var(--font-ui-tertiary);
-	font-variant-numeric: tabular-nums;
-	white-space: nowrap;
-}
-
 .chat-more {
-	position: absolute;
-	top: 0;
-	right: 0;
 	color: var(--text-2);
 	opacity: 0;
 }
@@ -281,18 +250,9 @@
 	opacity: 1;
 }
 
-.chat-trail:has(.chat-more:focus-visible) time,
-.chat-item[data-expanded] time {
-	visibility: hidden;
-}
-
 @media (hover: hover) {
 	.chat-item:hover .chat-more {
 		opacity: 1;
-	}
-
-	.chat-item:hover time {
-		visibility: hidden;
 	}
 }
 

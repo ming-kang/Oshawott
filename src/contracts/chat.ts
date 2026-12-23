@@ -1,10 +1,8 @@
 import type { ConversationView, Cursor, EntryId, EntryRecord, ModelRef as DurableModelRef, Page } from "@earendil-works/pi-durable";
-import { arr, bool, bytes, int, method, nul, num, obj, oneOf, opt, remote, type Static, str, typed, union, unknown } from "../lib/chord.ts";
+import { arr, bool, bytes, int, method, nul, num, obj, oneOf, opt, remote, type Static, str, uncheckedAs, union, unknown } from "../lib/chord.ts";
 import { MAX_ATTACHMENTS, MAX_TEXT_ATTACHMENT_BYTES } from "../lib/attachments.ts";
 import { EngineHost } from "./hosts.ts";
 
-/** A whole conversation's images may appear base64-encoded in one conversation-view part. */
-/** Fallback limits for a model whose provider declares neither: applied at discovery and in the editor. */
 export const DEFAULT_CONTEXT_WINDOW = 128_000;
 export const DEFAULT_MAX_TOKENS = 16_384;
 export const PANEL_LINK_LIMITS = { part: 256 * 1024 * 1024, decoded: 512 * 1024 * 1024 } as const;
@@ -28,7 +26,7 @@ export const ModelConfig = obj({
 });
 export type ModelConfig = Static<typeof ModelConfig>;
 
-/** Non-secret custom provider configuration. API keys never belong to this document or the Panel state. */
+/** API keys never belong to this document or the Panel state. */
 export const ProviderProfile = obj({
 	id: str({ min: 1, max: 100 }),
 	name: str({ min: 1, max: 100 }),
@@ -59,7 +57,6 @@ export const ProviderSummary = obj({
 	auth: union([oneOf("api_key", "oauth"), nul()]),
 	/** Whether an API key can be entered for this provider. */
 	apiKey: bool(),
-	/** Account sign-in, when the provider has a flow a browser can complete. */
 	oauth: union([obj({ label: str() }), nul()]),
 	models: arr(ModelSummary),
 	refreshing: bool(),
@@ -69,7 +66,6 @@ export type ProviderSummary = Static<typeof ProviderSummary>;
 
 const LoginPrompt = obj({
 	id: str(),
-	/** `code` is an authorization code pasted from the provider's page. */
 	kind: oneOf("text", "secret", "code", "select"),
 	message: str(),
 	placeholder: str(),
@@ -80,7 +76,7 @@ type LoginPrompt = Static<typeof LoginPrompt>;
 export const LoginError = oneOf("timeout", "denied", "expired", "mismatch", "missing_code", "network", "http", "unknown");
 export type LoginError = Static<typeof LoginError>;
 
-/** What a Panel may know about an account sign-in the Engine is running: never a token, a verifier or a provider response. */
+/** Never carries a token, a verifier or a provider response. */
 export const LoginView = obj({
 	id: str(),
 	provider: str(),
@@ -96,15 +92,10 @@ export const LoginView = obj({
 });
 export type LoginView = Static<typeof LoginView>;
 
-/**
- * A switch of the Workspace; `confirmActions` asks before each action that changes a page, `nativeInput` acts with the
- * browser's own input (Chromium's debugger) where it can.
- */
 export const Preference = oneOf("autoTitle", "autoCompaction", "autoRetry", "confirmActions", "nativeInput");
 export type Preference = Static<typeof Preference>;
 export const Preferences = obj({ autoTitle: bool(), autoCompaction: bool(), autoRetry: bool(), confirmActions: bool(), nativeInput: bool() });
 export type Preferences = Static<typeof Preferences>;
-/** Each switch until the user sets it: automatic titles and confirmations are opt-in. */
 export const PREFERENCE_DEFAULTS: Readonly<Preferences> = {
 	autoTitle: false, autoCompaction: true, autoRetry: true, confirmActions: false, nativeInput: true,
 };
@@ -112,7 +103,6 @@ export const PREFERENCE_DEFAULTS: Readonly<Preferences> = {
 /** `allowSite`: allow eligible actions on this exact HTTP(S) origin until the user's next message. */
 export const ApprovalDecision = oneOf("allow", "deny", "allowSite");
 export type ApprovalDecision = Static<typeof ApprovalDecision>;
-/** An action waiting for the user's yes or no: the tool, what it acts on (an element, a URL) and the site. */
 export const ApprovalView = obj({ id: str(), tool: str(), target: str(), site: str(), origin: opt(str()) });
 export type ApprovalView = Static<typeof ApprovalView>;
 
@@ -142,7 +132,6 @@ export const AttachmentInput = obj({
 export type AttachmentInput = Static<typeof AttachmentInput>;
 const AttachmentInputs = arr(AttachmentInput, { max: MAX_ATTACHMENTS });
 
-/** `approval`: an action waits for the user's yes or no. */
 export const ChatStatus = oneOf("idle", "running", "retrying", "waiting", "failed", "approval");
 export type ChatStatus = Static<typeof ChatStatus>;
 /**
@@ -161,7 +150,6 @@ export const ChatSummary = obj({
 });
 export type ChatSummary = Static<typeof ChatSummary>;
 
-/** What still uses a provider: the default's model id and each chat's, with the chat's group title. */
 export const ProviderUsage = obj({
 	defaultModel: union([str(), nul()]),
 	chats: arr(obj({ id: int(), group: int(), title: str(), modelId: str() })),
@@ -206,8 +194,7 @@ export const Workspace = remote("oshawott.workspace", {
 		 * Starts a new version of `id` from its history before the user entry `entry` and resends that input (its text
 		 * replaced by `text` when given). The original version is unchanged; the new one is the group's shown version.
 		 */
-		forkChat: method(obj({ id: int(), entry: typed<EntryId>(int()), text: opt(str({ max: 1_000_000 })), requestId: str({ min: 1, max: 200 }) }), int()),
-		/** Makes `id` the version its group shows in the list. */
+		forkChat: method(obj({ id: int(), entry: uncheckedAs<EntryId>(int()), text: opt(str({ max: 1_000_000 })), requestId: str({ min: 1, max: 200 }) }), int()),
 		showVersion: method(obj({ id: int() })),
 		setPreference: method(obj({ key: Preference, enabled: bool() })),
 		/** Blank text restores the built-in instructions; both return the instructions now in effect. */
@@ -240,7 +227,7 @@ export const Workspace = remote("oshawott.workspace", {
 });
 
 const PanelEntryQuery = obj({
-	minEntryId: opt(typed<EntryId>(int())), maxEntryId: opt(typed<EntryId>(int())), order: opt(oneOf("ascending", "descending")),
+	minEntryId: opt(uncheckedAs<EntryId>(int())), maxEntryId: opt(uncheckedAs<EntryId>(int())), order: opt(oneOf("ascending", "descending")),
 });
 type PanelEntryQuery = Static<typeof PanelEntryQuery>;
 
@@ -250,7 +237,7 @@ export const Chat = remote("oshawott.chat", {
 	hostAddress: () => EngineHost(),
 	state: {
 		/** Null until Durable produces its first conversation view. */
-		view: typed<ConversationView | null>(unknown()),
+		view: uncheckedAs<ConversationView | null>(unknown()),
 		/** The tab the page tools act on; null before the first message and after that tab is closed. */
 		target: union([int(), nul()]),
 		approvals: arr(ApprovalView),
@@ -270,7 +257,7 @@ export const Chat = remote("oshawott.chat", {
 			}),
 			int(),
 		),
-		/** Edit content and/or delivery while queued. Removed attachment paths must belong to that queued message. */
+		/** Removed attachment paths must belong to that queued message. */
 		updateQueued: method(
 			obj({
 				id: int(), text: opt(str({ max: 1_000_000 })), whenBusy: opt(BusyMode),
@@ -288,12 +275,11 @@ export const Chat = remote("oshawott.chat", {
 		reset: method(),
 		/** Updates both in one transaction; an omitted thinking level is clamped from this chat's current level. */
 		configure: method(ChatConfiguration),
-		/** Raw immutable transcript pages; ConversationTranscript merges them with the watched window. */
 		entries: method(
-			obj({ query: PanelEntryQuery, limit: int({ min: 1, max: 200 }), cursor: opt(typed<Cursor>(unknown())) }),
-			typed<Page<EntryRecord, Cursor>>(unknown()),
+			obj({ query: PanelEntryQuery, limit: int({ min: 1, max: 200 }), cursor: opt(uncheckedAs<Cursor>(unknown())) }),
+			uncheckedAs<Page<EntryRecord, Cursor>>(unknown()),
 		),
-		/** The chat's files below `/workspace`, by path relative to it. */
+		/** Paths are relative to `/workspace`. */
 		files: method(undefined, arr(ChatFile)),
 		readFile: method(obj({ path: str() }), bytes({ max: MAX_FILE_BYTES })),
 		uploadFile: method(obj({ name: str({ min: 1, max: 500 }), data: bytes({ max: MAX_FILE_BYTES }) }), UploadResult),

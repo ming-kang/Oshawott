@@ -14,7 +14,6 @@ const copied = <T extends ComposerDraft>(draft: T): T => ({
 	...draft, attachments: draft.attachments.map((item) => ({ ...item, data: new Uint8Array(item.data) })),
 });
 
-/** Panel-local drafts. Bytes use structured clone, not a second copy in extension local storage. */
 export class DraftStore {
 	readonly #db: IDBDatabase | undefined;
 	readonly #memory = new Map<string, StoredDraft>();
@@ -28,7 +27,6 @@ export class DraftStore {
 		try {
 			return new DraftStore(await openDatabase(name, (db) => db.createObjectStore(STORE, { keyPath: "key" })));
 		} catch {
-			// Private browsing or a disabled database must not disable the composer.
 			return new DraftStore();
 		}
 	}

@@ -8,7 +8,6 @@ import { copyText, toast, toastError, useAction } from "./ui.ts";
 
 const context = BACKGROUND_CONTEXT;
 
-/** The Engine owns sign-in; this component only renders its public LoginView and answers prompts. */
 export const LoginCard = defineComponent({
 	props: {
 		controller: { type: Object as PropType<PanelController>, required: true },
@@ -25,21 +24,20 @@ export const LoginCard = defineComponent({
 			if (!current || current.status === "pending" || current.status === "failed" || seen.has(current.id)) return;
 			seen.add(current.id);
 			void props.controller.workspace?.dismissLogin({ id: current.id }, context).catch(() => undefined);
-			if (current.status === "done") {
-				toast(t("login.signedIn"));
-				props.onSignedIn();
-			}
+			if (current.status === "done") props.onSignedIn();
 		}, { immediate: true });
 		const start = (provider: ProviderSummary) => {
 			void run(async () => {
 				await props.controller.requireWorkspace().startLogin({ provider: provider.id }, context);
 			});
 		};
-		const pending = (current: LoginView) => (
-			<>
-				<p class="login-status" id="login-status" role="status"><span class="spinner" />{current.progress ?? (current.userCode ? t("login.codeHint") : current.url ? t("login.openHint") : t("login.starting"))}</p>
+		const pending = (current: LoginView) => {
+			const status = current.progress ?? (current.url || current.userCode || current.prompt ? "" : t("login.starting"));
+			const cancel = <button class="btn ghost" id="login-cancel" type="button" onClick={() => void props.controller.workspace?.cancelLogin({ id: current.id }, context).catch(toastError)}>{t("cancel")}</button>;
+			return <>
+				{status && <p class="login-status" id="login-status" role="status"><span class="spinner" />{status}</p>}
 				{current.userCode && <div class="login-row"><code class="login-code" id="login-code">{current.userCode}</code>
-					<button class="btn small" id="login-copy" type="button" onClick={async () => { if (await copyText(current.userCode!)) toast(t("copied")); else toast(t("login.copyFailed"), "error"); }}>
+					<button class="btn small" id="login-copy" type="button" onClick={async () => { if (await copyText(current.userCode!)) toast(t("copied")); else toast(t("copyFailed"), "error"); }}>
 						<Icon name="copy" size={14} />{t("copy")}</button></div>}
 				{current.url && <a class="btn" id="login-open" href={current.url} target="_blank" rel="noopener noreferrer"><Icon name="external" size={14} />{t("login.open")}</a>}
 				{current.prompt && (
@@ -59,12 +57,12 @@ export const LoginCard = defineComponent({
 								: <input class="input" id="login-answer" name="answer" type={current.prompt.kind === "secret" ? "password" : "text"}
 									placeholder={current.prompt.placeholder} autocomplete="off" spellcheck="false" disabled={answering.value} />}
 						</label>
-						<button class="btn primary" id="login-continue" type="submit" disabled={answering.value}>{t("login.continue")}</button>
+						<div class="login-row"><button class="btn primary" id="login-continue" type="submit" disabled={answering.value}>{t("login.continue")}</button>{cancel}</div>
 					</form>
 				)}
-				<button class="btn ghost" id="login-cancel" type="button" onClick={() => void props.controller.workspace?.cancelLogin({ id: current.id }, context).catch(toastError)}>{t("login.cancel")}</button>
-			</>
-		);
+				{!current.prompt && cancel}
+			</>;
+		};
 		return () => {
 			const provider = props.provider;
 			if (!provider?.oauth) return null;
@@ -75,10 +73,7 @@ export const LoginCard = defineComponent({
 						<>
 							{current?.status === "failed" && <p class="login-error" id="login-error" role="alert">{current.error === "http" ? t("login.error.http", current.httpStatus ?? "") : t(`login.error.${current.error ?? "unknown"}`)}</p>}
 							{provider.auth === "oauth" ? (
-								<div class="login-row">
-									<span class="pill" data-on="true">{t("login.signedIn")}</span>
-									<button class="btn" id="login-out" type="button" disabled={busy.value} aria-haspopup="dialog" onClick={props.onSignOut}>{t("login.signOut")}</button>
-								</div>
+								<button class="btn" id="login-out" type="button" disabled={busy.value} aria-haspopup="dialog" onClick={props.onSignOut}>{t("login.signOut")}</button>
 							) : (
 								<button class="btn" id="login-start" type="button" disabled={busy.value} onClick={() => start(provider)}>
 									<Icon name="key" size={14} />{t("login.start", provider.oauth.label.replace(/^Sign in with /, ""))}

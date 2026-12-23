@@ -13,7 +13,6 @@ export type FromWorker =
 	| { readonly type: "exchange"; readonly id: number; readonly messages: CodemodeRemoteMessage[] }
 	| { readonly type: "done" };
 
-/** Compiled once on this thread and cloned into every execution Worker: the copy shares the compiled code. */
 let compiled: Promise<WebAssembly.Module> | undefined;
 
 function compileWasm(url: URL): Promise<WebAssembly.Module> {
@@ -46,8 +45,6 @@ function workerRemote(url: URL): CodemodeRemote {
 						finish(error);
 					}
 				};
-				// The first execution pays the compile once; later ones hand the Worker an already-compiled
-				// module, so it skips its own fetch and compile of quickjs.wasm entirely.
 				void compileWasm(wasmUrl).then(
 					(wasm) => worker.postMessage({ type: "execute", request, wasm } satisfies ToWorker),
 					() => worker.postMessage({ type: "execute", request } satisfies ToWorker),

@@ -1,30 +1,24 @@
-// The XHR and fetch requests a tab makes during an action, as the debugger or webRequest sees them: each numbered in
-// arrival order, so an action's cursor lists those that started after it.
 import type { Request } from "../contracts/browser.ts";
 import { ext } from "../platform/webext.ts";
 
 type WebRequestApi = NonNullable<typeof ext.webRequest>;
 
 const KEEP_REQUESTS = 200;
-/** After an action: requests it started may finish within this long, and the network counts as idle after this quiet. */
 const SETTLE_MS = 3_000;
 const QUIET_MS = 150;
 const LISTED = 5;
 const MAX_URL = 200;
-/** webRequest watches a tab this long after its last action began; the debugger watches while attached. */
 const WATCH_MS = 60_000;
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
-/** `at`: when it began, or ended once `done`. */
-interface Tracked { seq: number; method: string; url: string; status?: number; error?: string; done: boolean; at: number }
+interface Tracked { seq: number; method: string; url: string; status?: number; error?: string; done: boolean; lastChangedAt: number }
 
 export interface Listed {
 	requests?: Request[];
 	requestsMore?: boolean;
 }
 
-/** One tab's requests, and waiters woken by any change to them (or to whatever else a subclass tracks). */
 export class RequestLog {
 	seq = 0;
 	readonly #requests = new Map<string, Tracked>();
@@ -34,7 +28,6 @@ export class RequestLog {
 		for (const waiter of [...this.#waiters]) waiter();
 	}
 
-	/** Resolves once `done()` holds — checked now and at each notify — or after `ms`, or when `signal` aborts. */
 	until(done: () => boolean, ms: number, signal?: AbortSignal): Promise<void> {
 		if (done() || signal?.aborted) return Promise.resolve();
 		return new Promise((resolve) => {
@@ -51,14 +44,13 @@ export class RequestLog {
 		});
 	}
 
-	/** A request began; one already known was redirected, and keeps its place. */
 	started(id: string, method: string, url: string) {
 		const known = this.#requests.get(id);
 		if (known) {
 			known.url = url;
 			return;
 		}
-		this.#requests.set(id, { seq: ++this.seq, method, url, done: false, at: Date.now() });
+		this.#requests.set(id, { seq: ++this.seq, method, url, done: false, lastChangedAt: Date.now() });
 		this.#trim();
 		this.notify();
 	}
@@ -72,15 +64,11 @@ export class RequestLog {
 		const known = this.#requests.get(id);
 		if (!known) return;
 		known.done = true;
-		known.at = Date.now();
+		known.lastChangedAt = Date.now();
 		if (error !== undefined) known.error = error;
 		this.notify();
 	}
 
-	/**
-	 * The requests started since `cursor`, once they are done — and the network stayed quiet a moment, counted from
-	 * `quietSince` at the earliest — or a few seconds passed, or `stopped()` holds.
-	 */
 	async settle(cursor: number, stopped: () => boolean, quietSince = Date.now()): Promise<Listed> {
 		const deadline = Date.now() + SETTLE_MS;
 		while (Date.now() < deadline && !stopped()) {
@@ -89,7 +77,7 @@ export class RequestLog {
 				continue;
 			}
 			let last = quietSince;
-			for (const request of this.#requests.values()) if (request.seq > cursor) last = Math.max(last, request.at);
+			for (const request of this.#requests.values()) if (request.seq > cursor) last = Math.max(last, request.lastChangedAt);
 			const quiet = last + QUIET_MS - Date.now();
 			if (quiet <= 0) break;
 			const seen = this.seq;
@@ -124,7 +112,6 @@ export class RequestLog {
 
 interface Watched { readonly log: RequestLog; expiry: ReturnType<typeof setTimeout> }
 
-/** Requests by webRequest, for tabs the debugger does not watch: listened to only while an action's tab is watched. */
 export class WebRequests {
 	readonly #api: WebRequestApi | undefined;
 	readonly #tabs = new Map<number, Watched>();
@@ -144,7 +131,6 @@ export class WebRequests {
 		this.#api = api;
 	}
 
-	/** Starts or extends watching the tab; the cursor its next `observe` lists requests after. */
 	watch(tabId: number): number | undefined {
 		const api = this.#api;
 		if (!api) return undefined;

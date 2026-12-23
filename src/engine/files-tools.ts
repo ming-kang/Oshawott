@@ -53,7 +53,6 @@ const writeTool = {
 	},
 };
 
-/** Programs need complete data, not `read`'s 50 KiB line preview. Keep each result bounded and out of model tools. */
 const readTextTool = defineTool({
 	name: "read_text",
 	description: "Read complete text for a code mode program, including large single lines, in bounded character chunks. " +
@@ -124,7 +123,6 @@ export async function readBody(
 	return body;
 }
 
-/** Where sites most often redirect a plain address: its https form, with or without `www.`, with or without a final slash. */
 export function redirectGuesses(url: URL): string[] {
 	const guesses = new Set<string>();
 	const named = /[a-z]/i.test(url.hostname) && url.hostname.includes(".");
@@ -134,7 +132,6 @@ export function redirectGuesses(url: URL): string[] {
 		for (const hostname of hosts) {
 			for (const pathname of paths) {
 				const guess = new URL(url.href);
-				// An upgraded address drops a port that only made sense for http.
 				if (protocol !== url.protocol) guess.port = "";
 				guess.protocol = protocol;
 				guess.hostname = hostname;
@@ -149,7 +146,6 @@ export function redirectGuesses(url: URL): string[] {
 
 interface FilesToolsOptions {
 	readonly fetch: typeof fetch;
-	/** The user's "ask before acting" preference, read at each call. */
 	readonly confirmActions?: () => boolean;
 }
 
@@ -179,7 +175,6 @@ function fetchTool({ fetch: request, confirmActions }: FilesToolsOptions) {
 			truncated: opt(bool()),
 			savedTo: opt(str()),
 		}),
-		// POST, PUT, DELETE and saving a body may have effects; never repeat a cut-off call automatically.
 		replay: "unsafe",
 		cancel: withdrawApproval,
 		execute: async (args, api, context) => {
@@ -202,8 +197,7 @@ function fetchTool({ fetch: request, confirmActions }: FilesToolsOptions) {
 				...(args.body !== undefined && method !== "GET" && method !== "HEAD" ? { body: args.body } : {}),
 				credentials: "omit",
 				cache: "no-store",
-				// A browser cannot inspect an opaque manual redirect before following it. Refuse redirects rather
-				// than follow an unchecked jump across origins.
+				// A browser cannot inspect an opaque manual redirect before following it.
 				redirect: "error",
 				referrerPolicy: "no-referrer",
 				signal,
@@ -214,7 +208,6 @@ function fetchTool({ fetch: request, confirmActions }: FilesToolsOptions) {
 			for (const href of [url.href, ...(method === "GET" || method === "HEAD" ? redirectGuesses(url).slice(0, 3) : [])]) {
 				try {
 					const answer = await attempt(href);
-					// A guess counts only when it finds the page; its own error would hide the redirect that was refused.
 					if (!refused(answer) && (href === url.href || answer.ok)) {
 						response = answer;
 						break;

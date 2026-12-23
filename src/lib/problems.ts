@@ -1,6 +1,5 @@
 import { ChordError } from "./chord.ts";
 
-/** Keep an English diagnostic for non-panel callers; only the code and arguments drive translation. */
 export const problems = {
 	"problem.invalidImage": "{0}: the image is not a valid PNG, JPEG, WebP or GIF.",
 	"problem.declaredType": "{0}: declared type {1} does not match {2}.",
@@ -22,7 +21,7 @@ export const problems = {
 	"problem.needVision": "This message contains an image. Choose a vision-capable model first.",
 	"problem.visionUnavailable": "The selected model {0} is unavailable. Choose a vision-capable model before sending.",
 	"problem.queuedVision": "A queued message contains an image. {0} cannot process images. Choose a vision-capable model or remove the image.",
-	"problem.vision": "{0} cannot process images. Choose a vision-capable model before sending.",
+	"problem.vision": "{0} cannot process images.",
 	"problem.key": "The API key cannot be empty.",
 	"problem.model": "The selected model {0} is unavailable. Choose another model.",
 	"problem.thinking": "{0} does not support the {1} thinking level.",

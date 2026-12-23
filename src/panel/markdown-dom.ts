@@ -13,7 +13,6 @@ import { parseMarkdown, safeImageUrl, safeUrl } from "./markdown.ts";
 import { h, icon } from "./ui.ts";
 
 // The upstream union includes arbitrary extension nodes with `type: string`.
-// Narrow once at dispatch; unsupported extensions always fall back to literal text.
 type BuiltinNode = TextNode | ParagraphNode | HeadingNode | InlineNode | CodeBlockNode | InlineCodeNode | ListNode | ListItemNode
 	| BlockquoteNode | TableNode | TableRowNode | TableCellNode | StrongNode | EmphasisNode | StrikethroughNode | HighlightNode
 	| InsertNode | SubscriptNode | SuperscriptNode | LinkNode | ImageNode | ThematicBreakNode | HardBreakNode | MathInlineNode | MathBlockNode
@@ -252,14 +251,8 @@ function render(data: ParsedNode, context: Context): View {
 const noteId = (context: Context, id: string) => `${context.prefix}-note-${encodeURIComponent(id)}`;
 let nextId = 0;
 
-/**
- * Reparsing is O(document) every streaming frame, so long documents trade update frequency for
- * frame time: past these sizes the parse runs at most every 60/120 ms instead of every frame.
- * Tokens arrive far faster than reading speed either way, and finalization always renders at once.
- */
 const throttleInterval = (length: number) => length < 6_000 ? 0 : length < 24_000 ? 60 : 120;
 
-/** A Markdown document owns its DOM for its entire streaming → committed lifetime. */
 export class MarkdownView {
 	readonly element = h("div", { class: "md" });
 	readonly #nodes = new NodeList(this.element, { root: this.element, prefix: `md-${++nextId}` });
@@ -288,7 +281,6 @@ export class MarkdownView {
 			this.#cancelTimer();
 			this.#render();
 		} else {
-			// Trailing edge: the newest source renders when the interval lapses, even if updates stop.
 			this.#timer ??= setTimeout(() => {
 				this.#timer = undefined;
 				if (!this.#disposed) this.#render();
@@ -325,7 +317,6 @@ function cursorTarget(root: HTMLElement): Element {
 	while (target.lastElementChild) {
 		const child = target.lastElementChild;
 		if (child.classList.contains("codeblock")) return child.querySelector(".codeblock-live")!;
-		// Never place a cursor inside interactive controls, KaTeX's DOM, or a void element.
 		if (child.matches("a, button, input, svg, sup, br, hr, .math, .md-image")) break;
 		target = child;
 	}

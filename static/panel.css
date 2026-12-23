@@ -1,11 +1,3 @@
-/*
- * Layer order only, never specificity, decides between layers. Inside a layer
- * the import order below still applies, which is why overlays keeps the sequence
- * popovers -> drawers -> settings -> provider editor -> files -> toasts: those
- * files refine each other's primitives (.input, .sheet-body) and rely on
- * specificity within the layer.
- */
-
 @layer foundation, controls, layout, content, dock, overlays, a11y;
 
 @import "./styles/fonts.css" layer(foundation);

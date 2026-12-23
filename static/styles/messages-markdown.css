@@ -1,4 +1,3 @@
-/* Vue owns the item list; imperative Markdown/tool islands do not add a flex box. */
 .native-view {
 	display: contents;
 }
@@ -38,7 +37,6 @@
 	gap: 10px;
 }
 
-/* An answer was on screen while it streamed: committing it must not replay an entrance. */
 .msg.assistant {
 	animation: none;
 }
@@ -109,11 +107,6 @@
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 4px;
-}
-
-.user-edit-note {
-	color: var(--text-3);
-	font: var(--font-ui-tertiary);
 }
 
 .user-edit-actions {
@@ -335,7 +328,6 @@
 	outline-offset: calc(-1 * var(--focus-ring-width));
 }
 
-/* Syntax colors inherit the panel palette, including system dark mode. */
 .hljs-keyword, .hljs-selector-tag, .hljs-built_in, .hljs-meta { color: var(--accent); }
 .hljs-string, .hljs-regexp, .hljs-addition { color: var(--success); }
 .hljs-number, .hljs-literal, .hljs-symbol { color: var(--warn); }

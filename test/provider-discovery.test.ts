@@ -65,7 +65,6 @@ test("Anthropic probing follows cursor pages, supports OpenAI-style fallback and
 	assert.match(requests[1]?.url ?? "", /after_id=c1/);
 	assert.deepEqual(paginated.models.map((model) => model.id), ["claude-haiku", "claude-sonnet"]);
 
-	// Anthropic-compatible gateway that rejects x-api-key on /anthropic/v1/models falls back to Bearer on root /v1/models.
 	const retryRequests: { url: string; headers: Record<string, string> }[] = [];
 	const fallback = await probeProviderModels({ baseUrl: "https://gateway.test/anthropic", api: "anthropic-messages", key: "secret-key" }, async (url, init) => {
 		const headers = init?.headers as Record<string, string>;

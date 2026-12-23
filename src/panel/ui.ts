@@ -28,64 +28,66 @@ export function append(parent: Node, children: (Child | Child[])[]) {
 
 const SVG = "http://www.w3.org/2000/svg";
 
-/** 24×24 stroke icons: path data, or a circle / rect as `c:cx,cy,r` / `r:x,y,w,h,rx`. */
-export const ICONS = {
+type IconShape = string
+	| { readonly circle: readonly [cx: number, cy: number, r: number] }
+	| { readonly rect: readonly [x: number, y: number, width: number, height: number, rx: number] };
+
+const ICONS = {
 	plus: ["M12 5v14", "M5 12h14"],
 	paperclip: ["m8 12 6.5-6.5a3 3 0 0 1 4.2 4.2l-8.4 8.4a5 5 0 0 1-7.1-7.1l8.5-8.5", "m6 14.5 8.5-8.5"],
 	compose: ["M12 20h8", "M15.5 4.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4Z"],
 	menu: ["M4 6.5h16", "M4 12h16", "M4 17.5h10"],
-	sliders: ["M4 7h9", "M19 7h1", "M4 17h3", "M13 17h7", "c:16,7,2.5", "c:10,17,2.5"],
+	sliders: ["M4 7h9", "M19 7h1", "M4 17h3", "M13 17h7", { circle: [16, 7, 2.5] }, { circle: [10, 17, 2.5] }],
 	send: ["M12 19V5.5", "M6 11l6-6 6 6"],
-	stop: ["r:7,7,10,10,2"],
+	stop: [{ rect: [7, 7, 10, 10, 2] }],
 	chevron: ["m7 10 5 5 5-5"],
 	back: ["m14.5 6-6 6 6 6"],
 	forward: ["m9.5 6 6 6-6 6"],
 	check: ["m5 12.5 4.5 4.5L19 7.5"],
 	x: ["M6.5 6.5l11 11", "M17.5 6.5l-11 11"],
-	copy: ["r:9,9,11,11,2", "M15 5V4.5A1.5 1.5 0 0 0 13.5 3h-9A1.5 1.5 0 0 0 3 4.5v9A1.5 1.5 0 0 0 4.5 15H5"],
-	eye: ["M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z", "c:12,12,3"],
-	camera: ["r:3,7,18,13,2", "M9.5 7 10.8 5h2.4L14.5 7", "c:12,13.5,3.5"],
+	copy: [{ rect: [9, 9, 11, 11, 2] }, "M15 5V4.5A1.5 1.5 0 0 0 13.5 3h-9A1.5 1.5 0 0 0 3 4.5v9A1.5 1.5 0 0 0 4.5 15H5"],
+	eye: ["M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z", { circle: [12, 12, 3] }],
+	camera: [{ rect: [3, 7, 18, 13, 2] }, "M9.5 7 10.8 5h2.4L14.5 7", { circle: [12, 13.5, 3.5] }],
 	pointer: ["M5.5 3.5 19 10l-6 1.8-2.2 6.2Z", "m13 12 5.5 5.5"],
-	keyboard: ["r:2.5,6,19,12,2.5", "M6.5 10h1", "M10.5 10h1", "M14.5 10h1", "M7 14h10"],
+	keyboard: [{ rect: [2.5, 6, 19, 12, 2.5] }, "M6.5 10h1", "M10.5 10h1", "M14.5 10h1", "M7 14h10"],
 	scroll: ["M12 3.5v17", "m8 7.5 4-4 4 4", "m8 16.5 4 4 4-4"],
 	move: ["M12 3v18", "M3 12h18", "m9 6 3-3 3 3", "m9 18 3 3 3-3", "m6 9-3 3 3 3", "m18 9 3 3-3 3"],
 	tabs: ["M3 8.5 12 4l9 4.5-9 4.5Z", "m3 13 9 4.5 9-4.5", "m3 17 9 4.5 9-4.5"],
 	external: ["M14 4h6v6", "M20 4l-8.5 8.5", "M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"],
 	code: ["m8 8-4 4 4 4", "m16 8 4 4-4 4", "m13.5 5-3 14"],
 	wrap: ["M4 7h16", "M4 12h12a4 4 0 0 1 0 8h-5", "m13 17-3 3 3 3"],
-	alert: ["c:12,12,9", "M12 7.5v5.5", "M12 16.5v.01"],
-	globe: ["c:12,12,9", "M3 12h18", "M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3Z"],
-	lock: ["r:5,11,14,10,2", "M8 11V8a4 4 0 0 1 8 0v3"],
-	key: ["c:8,15.5,4", "m11 12.5 8.5-8.5", "m16.5 7 2.5 2.5"],
+	alert: [{ circle: [12, 12, 9] }, "M12 7.5v5.5", "M12 16.5v.01"],
+	globe: [{ circle: [12, 12, 9] }, "M3 12h18", "M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3Z"],
+	lock: [{ rect: [5, 11, 14, 10, 2] }, "M8 11V8a4 4 0 0 1 8 0v3"],
+	key: [{ circle: [8, 15.5, 4] }, "m11 12.5 8.5-8.5", "m16.5 7 2.5 2.5"],
 	trash: ["M4 7h16", "M10 11v6", "M14 11v6", "M6 7l1 12.5A1.5 1.5 0 0 0 8.5 21h7a1.5 1.5 0 0 0 1.5-1.5L18 7", "M9 7V4.5h6V7"],
 	bulb: ["M9 18h6", "M10 21h4", "M12 3a6 6 0 0 0-3.8 10.6c.6.5.8 1.2.8 1.9V16h6v-.5c0-.7.2-1.4.8-1.9A6 6 0 0 0 12 3Z"],
 	down: ["M12 5v14", "m6 13 6 6 6-6"],
 	tool: ["M14.7 6.3a4 4 0 0 0-5.4 5.4L3.5 17.5l3 3 5.8-5.8a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4Z"],
 	list: ["M9 6.5h11", "M9 12h11", "M9 17.5h11", "M4.5 6.5h.01", "M4.5 12h.01", "M4.5 17.5h.01"],
-	form: ["r:4,4,16,16,2.5", "M8 9h8", "M8 13h8", "M8 17h4"],
+	form: [{ rect: [4, 4, 16, 16, 2.5] }, "M8 9h8", "M8 13h8", "M8 17h4"],
 	file: ["M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z", "M14 3v6h6", "M8 13h8", "M8 17h5"],
 	folder: ["M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"],
 	download: ["M12 3v12", "m7 10 5 5 5-5", "M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"],
 	refresh: ["M20 11a8 8 0 0 0-14-5", "M4 13a8 8 0 0 0 14 5", "M20 4v7h-7", "M4 20v-7h7"],
-	more: ["c:5.5,12,1", "c:12,12,1", "c:18.5,12,1"],
-	search: ["c:11,11,6.5", "m16 16 4.5 4.5"],
-	sun: ["c:12,12,4", "M12 2.5v2", "M12 19.5v2", "M2.5 12h2", "M19.5 12h2", "m5.3 5.3 1.4 1.4", "m17.3 17.3 1.4 1.4", "m5.3 18.7 1.4-1.4", "m17.3 6.7 1.4-1.4"],
+	more: [{ circle: [5.5, 12, 1] }, { circle: [12, 12, 1] }, { circle: [18.5, 12, 1] }],
+	search: [{ circle: [11, 11, 6.5] }, "m16 16 4.5 4.5"],
+	sun: [{ circle: [12, 12, 4] }, "M12 2.5v2", "M12 19.5v2", "M2.5 12h2", "M19.5 12h2", "m5.3 5.3 1.4 1.4", "m17.3 17.3 1.4 1.4", "m5.3 18.7 1.4-1.4", "m17.3 6.7 1.4-1.4"],
 	insert: ["M9 10l-5 5 5 5", "M20 4v5a4 4 0 0 1-4 4H4"],
-} as const;
+} as const satisfies Record<string, readonly IconShape[]>;
 
 export type IconName = keyof typeof ICONS;
 
 export function iconShapes(name: IconName) {
-	return ICONS[name].map((shape) => {
-		if (shape.startsWith("c:")) {
-			const [cx, cy, r] = shape.slice(2).split(",");
-			return { tag: "circle", attrs: { cx: cx!, cy: cy!, r: r! } } as const;
+	const shapes: readonly IconShape[] = ICONS[name];
+	return shapes.map((shape) => {
+		if (typeof shape === "string") return { tag: "path", attrs: { d: shape } } as const;
+		if ("circle" in shape) {
+			const [cx, cy, r] = shape.circle;
+			return { tag: "circle", attrs: { cx, cy, r } } as const;
 		}
-		if (shape.startsWith("r:")) {
-			const [x, y, width, height, rx] = shape.slice(2).split(",");
-			return { tag: "rect", attrs: { x: x!, y: y!, width: width!, height: height!, rx: rx! } } as const;
-		}
-		return { tag: "path", attrs: { d: shape } } as const;
+		const [x, y, width, height, rx] = shape.rect;
+		return { tag: "rect", attrs: { x, y, width, height, rx } } as const;
 	});
 }
 
@@ -98,7 +100,7 @@ export function icon(name: IconName, size = 16): SVGSVGElement {
 	svg.classList.add("icon");
 	for (const { tag, attrs } of iconShapes(name)) {
 		const node = document.createElementNS(SVG, tag);
-		for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+		for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
 		svg.appendChild(node);
 	}
 	return svg;
@@ -111,7 +113,6 @@ export function toast(text: string, tone: "info" | "error" = "info") {
 		toasts = h("div", { class: "toasts" });
 		document.body.appendChild(toasts);
 	}
-	// A repeated message restarts its own reading time instead of stacking a copy.
 	for (const shown of [...toasts.children]) if (shown.textContent === text) shown.remove();
 	const node = h("div", { class: "toast", "data-tone": tone, role: tone === "error" ? "alert" : "status" }, text);
 	toasts.appendChild(node);
@@ -120,7 +121,6 @@ export function toast(text: string, tone: "info" | "error" = "info") {
 		node.classList.add("leaving");
 		setTimeout(() => node.remove(), 300);
 	};
-	// Reading time grows with the message; an error is unexpected, so it stays longer.
 	const timer = setTimeout(leave, Math.min(10_000, (tone === "error" ? 4000 : 2000) + text.length * 60));
 	node.addEventListener("click", leave);
 }
@@ -141,7 +141,6 @@ export function toastError(error: unknown) {
 	toast(errorMessage(error), "error");
 }
 
-/** The search input keeps focus; the listbox exposes its active option through aria-activedescendant. */
 export function useCombobox<T>(options: ComputedRef<readonly T[]>, pick: (option: T) => void, selected?: (option: T) => boolean) {
 	const list = shallowRef<HTMLElement>();
 	const active = shallowRef(0);
@@ -169,7 +168,6 @@ export function useCombobox<T>(options: ComputedRef<readonly T[]>, pick: (option
 	return { list, active, navigate };
 }
 
-/** One action at a time: a call made while one is pending is ignored, and a failure is shown as an error toast. */
 export function useAction() {
 	const pending = shallowRef(false);
 	const run = async (work: () => Promise<unknown>) => {
@@ -186,7 +184,7 @@ export function download(bytes: Uint8Array, name: string, type = "application/oc
 	document.body.append(link);
 	link.click();
 	link.remove();
-	// Firefox may begin its download after the click returns. Keep the URL briefly, then release its bytes.
+	// Firefox may begin its download after the click returns.
 	setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 

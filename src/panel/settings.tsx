@@ -7,7 +7,7 @@ import type { PanelController } from "./controller.ts";
 import { saveLanguage, savedLanguagePreference, t, type LanguagePreference } from "./i18n/index.ts";
 import { availableModel, modelName } from "./models.ts";
 import { providerNotice, useFirstConnection } from "./provider-utils.ts";
-import { toast, useAction } from "./ui.ts";
+import { useAction } from "./ui.ts";
 
 type Theme = "system" | "light" | "dark";
 const context = BACKGROUND_CONTEXT;
@@ -34,13 +34,10 @@ export const SettingsSheet = defineComponent({
 			const model = controller.store.defaultModel.value;
 			if (!model) return t("settings.defaultUnset");
 			const providers = controller.store.providers.value;
-			const provider = providers.find((item) => item.id === model.provider);
-			const label = `${provider?.name ?? model.provider} / ${modelName(providers, model)}`;
+			const label = modelName(providers, model);
 			return availableModel(providers, model) ? label : t("settings.defaultUnavailable", label);
 		});
 		const providerRow = (provider: ProviderSummary) => {
-			const status = provider.configured ? t("settings.configured") : t("settings.notConfigured");
-			const count = t("settings.modelCount", provider.models.length);
 			const notice = providerNotice(provider);
 			const edit = () => controller.openProviderEditor(provider.id);
 			const retry = () => refresh.run(async () => {
@@ -49,9 +46,9 @@ export const SettingsSheet = defineComponent({
 			});
 			return (
 				<div class="provider" data-provider={provider.id} key={provider.id}>
-					<button class="setting-row provider-head" type="button" aria-haspopup="dialog" aria-label={`${provider.name}: ${status}, ${count}`} onClick={edit}>
+					<button class="setting-row provider-head" type="button" aria-haspopup="dialog" aria-label={provider.configured ? provider.name : `${provider.name}: ${t("settings.notConfigured")}`} onClick={edit}>
 						<span class="provider-name">{provider.name}</span>
-						{!provider.configured ? <span class="pill">{status}</span> : !notice && <span class="setting-value">{count}</span>}
+						{!provider.configured && <span class="pill">{t("settings.notConfigured")}</span>}
 						<Icon name="chevron" size={14} />
 					</button>
 					{notice && <div class="provider-notice">
@@ -98,7 +95,7 @@ export const SettingsSheet = defineComponent({
 		});
 		const preference = (key: Preference) => (
 			<label class="setting-row">
-				<span>{t(`settings.${key}`)}{key === "nativeInput" && <small>{t("settings.nativeInputHint")}</small>}</span>
+				<span>{t(`settings.${key}`)}</span>
 				<input type="checkbox" id={`settings-${key}`} checked={controller.store.preferences.value[key]}
 					disabled={preferencePending.value || !controller.workspace}
 					onChange={(event) => {
@@ -112,10 +109,9 @@ export const SettingsSheet = defineComponent({
 			const updated = instructions === undefined ? await source.resetInstructions(context) : await source.setInstructions({ instructions }, context);
 			instructionsDraft.value = instructionsBaseline.value = updated;
 			awaitingSync.value = updated;
-			toast(t(instructions === undefined ? "settings.instructionsRestored" : "settings.instructionsSaved"));
 		};
 		const restore = (event: MouseEvent) => controller.overlays.confirm(event, {
-			subject: t("settings.instructions"), message: t("settings.instructionsRestoreHint"), action: t("settings.instructionsRestore"),
+			subject: t("settings.instructionsRestoreTitle"), action: t("settings.instructionsRestore"),
 			run: () => mutateInstructions(),
 		});
 
@@ -124,7 +120,7 @@ export const SettingsSheet = defineComponent({
 			return (
 				<section class="sheet" id="settings" role="dialog" aria-modal="true" aria-label={t("settings.title")}>
 					<div class="panel-head">
-						<button class="icon-btn" id="settings-back" type="button" title={t("settings.back")} aria-label={t("settings.back")} onClick={() => controller.overlays.close()}><Icon name="back" size={18} /></button>
+						<button class="icon-btn" id="settings-back" type="button" title={t("back")} aria-label={t("back")} onClick={() => controller.overlays.close()}><Icon name="back" size={18} /></button>
 						<span class="panel-title">{t("settings.title")}</span>
 					</div>
 					<div class="sheet-body">
@@ -166,7 +162,6 @@ export const SettingsSheet = defineComponent({
 								}}>
 								<summary class="setting-row">
 									<span id="settings-instructions-label">{t("settings.instructions")}</span>
-									{instructionsDirty.value && <span class="unsaved">{t("settings.instructionsUnsaved")}</span>}
 									<Icon name="chevron" size={14} />
 								</summary>
 								<div class="fold-body">
@@ -178,8 +173,8 @@ export const SettingsSheet = defineComponent({
 											instructionsDraft.value = (event.target as HTMLTextAreaElement).value;
 										}} />
 									<div class="instructions-actions">
-										<button class="btn primary small" id="instructions-save" type="button" disabled={instructionsPending.value || !controller.workspace}
-											onClick={() => void runInstructions(() => mutateInstructions(instructionsDraft.value))}>{t("settings.save")}</button>
+										<button class="btn primary small" id="instructions-save" type="button" disabled={!instructionsDirty.value || instructionsPending.value || !controller.workspace}
+											onClick={() => void runInstructions(() => mutateInstructions(instructionsDraft.value))}>{t("save")}</button>
 										<button class="btn small" id="instructions-restore" type="button" aria-haspopup="dialog"
 											disabled={instructionsPending.value || !controller.workspace} onClick={restore}>
 											{t("settings.instructionsRestore")}

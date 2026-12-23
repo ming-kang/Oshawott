@@ -9,7 +9,7 @@ import { type Context, createHost, type Host, type HostError, type Link } from "
 import { type ActivitySnapshot, ConversationActivity } from "./activity.ts";
 import { ProvidersDoc, WorkspaceDoc, type WorkspaceState } from "./docs.ts";
 import { panelFacet } from "./facet.ts";
-import { writeInstructions } from "./instructions.ts";
+import { syncInstructions } from "./instructions.ts";
 import { LoginSessions, type OAuthSetups } from "./oauth.ts";
 import { ChatTitles, TITLE_TIMEOUT_MS } from "./titles.ts";
 import { Providers } from "./providers.ts";
@@ -27,13 +27,10 @@ export interface EngineOptions {
 	readonly tab: (tabId: number, context: Context) => Promise<Link>;
 	readonly files: FileBackend;
 	readonly fetch?: typeof fetch;
-	/** Browser sign-in setups by provider ID; a provider with OAuth but no entry asks every question of the user. */
 	readonly oauth?: OAuthSetups;
-	/** Test hook for the bounded sign-in; production uses 15 minutes. */
 	readonly loginTimeoutMs?: number;
 	readonly extensions?: readonly Extension[];
 	readonly now?: () => number;
-	/** Test hook for the bounded title request; production uses 15 seconds. */
 	readonly titleTimeoutMs?: number;
 	readonly onError?: (error: HostError | unknown) => void;
 }
@@ -49,7 +46,6 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 	const onError = options.onError ?? ((error: unknown) => console.error("[oshawott engine]", error));
 	const now = options.now ?? Date.now;
 	const logins = new LoginSessions({ models: options.models, setups: options.oauth, now, timeoutMs: options.loginTimeoutMs });
-	/** Observed before scheduling starts; until then the preferences' defaults only cover the open itself. */
 	let preferences = PREFERENCE_DEFAULTS;
 
 	const host = createHost<Principal>({ address: EngineHost(), principal: { kind: "engine" }, onError });
@@ -86,14 +82,13 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 	const loaded = Promise.withResolvers<void>();
 	const armWake = (wake: Wake) => {
 		if (closing) return;
-		// The alarm wakes the Engine after its document was stopped; while the document lives, a local timer resumes
-		// the harness instead, or sleeping tasks (retry backoffs) would wait for a wake that never comes.
+		// The alarm wakes only a stopped document; with `onWake`, Durable arms no timer of its own for sleeping tasks.
 		if (wakeTimer !== undefined) {
 			clearTimeout(wakeTimer);
 			wakeTimer = undefined;
 		}
 		// A timer can fire before `now()` reaches `at`. The harness would find nothing due and, with the wake unchanged,
-		// never offer it again, so the timer waits out the rest itself.
+		// never offer it again.
 		const resumeAt = (at: number) => {
 			wakeTimer = setTimeout(() => {
 				if (now() < at) return resumeAt(at);
@@ -119,8 +114,6 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 				compaction: { enabled: preferences.autoCompaction },
 				afterFailedRun: "keep",
 			}),
-			// Authorize against the current workspace, not a task's possibly older phase snapshot. Old tool handles
-			// check again at each filesystem operation; a removed chat cannot write after its files are cleared.
 			env: async ({ conversationId, cwd }, ctx) => {
 				const requireActive = async (ctx: Context) => {
 					const current = await harness.snapshot(WorkspaceDoc, ctx);
@@ -133,9 +126,7 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 				if (cwd !== undefined) files.cwd = resolvePath(WORKSPACE, cwd);
 				return files;
 			},
-			// No attribution headers: they would need a public page of this app to point at, and there is none.
 			identity: { attribution: null },
-			// One clock with the wake timer, which arms from the deadlines Durable stores on it.
 			now,
 			onWake: armWake,
 			onReport: (report) => onError(report),
@@ -146,19 +137,15 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 		await tx.doc(WorkspaceDoc);
 		await tx.doc(ProvidersDoc);
 	}, context);
-	// Older workspaces gain the built-in global instructions; later edits update every chat in the same transaction.
-	await harness.commit((tx) => writeInstructions(tx), context);
+	await harness.commit((tx) => syncInstructions(tx), context);
 	const providers = new Providers({
 		harness, models: options.models, credentials: options.credentials, modelsStore: options.modelsStore, logins, fetch: options.fetch, onError,
 	});
 	const storedProviders = await harness.snapshot(ProvidersDoc, context);
 	await providers.restore(storedProviders?.custom ?? []);
 
-	// The Engine owns the one Workspace observation: it sets the execution policy and feeds the status projection. It is
-	// attached before `harness.resume()`, so no recovered run is scheduled under the defaults instead of the stored policy.
 	const activity = new ConversationActivity({ harness, now, onError });
 	await activity.start(context);
-	// The toolbar button counts the chats waiting for the user's yes or no, so a question is seen with the panel closed.
 	let desired = "";
 	let written: string | undefined; // Unknown on startup: even an empty workspace must clear a stale badge.
 	let writing = false;
@@ -203,7 +190,6 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 	const acceptWorkspace = (value: WorkspaceState | undefined, ctx: Context) => {
 		const native = preferences.nativeInput;
 		preferences = value?.preferences ?? PREFERENCE_DEFAULTS;
-		// Switched off, native input lets go of every tab at once; switched on, it forgets that the user stopped it.
 		if (preferences.nativeInput !== native) {
 			const forget = preferences.nativeInput;
 			void loaded.promise.then(() => using(host, Browser, {}, context, (browser) => browser.releaseNative({ forget }, context))).catch(
@@ -229,7 +215,6 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 	if (workspaceRevision === 0) acceptWorkspace(workspaceObservation.value, context);
 	const titles = new ChatTitles({ harness, models: options.models, timeoutMs: options.titleTimeoutMs ?? TITLE_TIMEOUT_MS });
 	await resumeFileDeletes(harness, options.files, context, onError);
-	// A finished sign-in changes the provider's auth, and the account decides which models it may use.
 	const signedIn = new Set<string>();
 	const loginObservation = await logins.observe({
 		advance: (call) => {
@@ -264,7 +249,6 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 			host.accept(link, { principal: { kind: "panel", instance }, limits: PANEL_LINK_LIMITS }, context);
 		},
 		async close() {
-			// Links first: holders go `loading` and re-hold on the next Engine, instead of seeing their objects fail.
 			closing = true;
 			clearTimeout(retryBadge);
 			clearTimeout(wakeTimer);

@@ -112,7 +112,7 @@ try {
 	await panel.click("#new-chat");
 	await until("the pending chat count", () => panel.$eval('#chats-toggle [data-status="approval"]', (badge) => badge.textContent === "1" || undefined).catch(() => undefined));
 	await panel.click("#chats-toggle");
-	await panel.locator('.chat-item [data-action="approval"]').click();
+	await panel.locator('.chat-select:has([data-status="approval"])').click();
 	await approval();
 	const scope = await panel.$eval(".approval-site", (site) => site.textContent);
 	step("the drawer reopens a pending chat with its precise site and a separate one-time choice",
@@ -205,7 +205,6 @@ try {
 	await panel.click("#files-back");
 	await panel.click("#chats-toggle");
 	const chats = await until("the chat list", () => panel.$$eval(".chat-item", (items) => (items.length ? items.length : undefined)));
-	// The kept set: the first chat (both versions), the custom-provider chat and this new one.
 	step("after the offscreen document closed, the panel works on the next Engine", chats === 3, `${chats} chats kept`);
 	await panel.keyboard.press("Escape");
 
@@ -242,7 +241,6 @@ try {
 		const error = await until(`${method} redirect refused`, () => panel.evaluate(() => {
 			const card = document.body.dataset.busy === "false" && document.querySelector('.tool[data-tool="fetch"][data-status="error"]');
 			if (!card) return undefined;
-			// A closed card renders its body when it first opens.
 			card.open = true;
 			return card.querySelector(".tool-body")?.textContent || undefined;
 		}), 20_000);
@@ -308,7 +306,7 @@ try {
 	const focusInFrame = await aim({ action: "type" });
 	await call("input", { steps: [{ kind: "key", key: "a", commands: ["selectAll"] }, { kind: "text", text: "4242" }] });
 	const card = await nativeTab.frames().find((each) => each.url().includes("/native-frame")).$eval("#card", (input) => input.value);
-	step("a frame from another site: the snapshot lists it, a native click focuses it, typing without a ref replaces its field", framed.url.startsWith("http://localhost") && focusInFrame.frame === true && card === "4242", `${JSON.stringify(framed)}; field “${card}”`);
+	step("a frame from another site: the snapshot lists it, a native click focuses it, typing without a ref replaces its field", framed.url.startsWith("http://localhost") && focusInFrame.needsSelectAll === true && card === "4242", `${JSON.stringify(framed)}; field “${card}”`);
 
 	const confirmed = await click("Ask");
 	const blocked = await call("siteAccess").then(() => "allowed", (error) => error.message.split("\n")[0]);

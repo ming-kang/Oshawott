@@ -13,7 +13,6 @@ export type ChatRef = Reference<typeof Chat>;
 
 type ChatSessionStatus = "new" | "loading" | "open";
 
-/** The Engine objects the panel is showing (`id` undefined is the new-chat screen). Reads go through PanelStore. */
 export class ChatSession {
 	readonly #host: PanelHost;
 	readonly #viewChanged: () => void;
@@ -59,10 +58,6 @@ export class ChatSession {
 		this.#loaded.value = true;
 	}
 
-	/**
-	 * Opens one chat and owns its reference and watchers. `prepare` coordinates the draft/UI transition and calls
-	 * `commit` synchronously, so the old view is released before the new draft or remote reference is awaited.
-	 */
 	async open(id: number | undefined, prepare: (commit: () => void) => Promise<void>) {
 		const generation = ++this.#generation;
 		await prepare(() => {
@@ -127,14 +122,12 @@ export class ChatSession {
 		}
 	}
 
-	/** One change at a time; a second caller shares the running one. */
 	configure(configuration: ChatConfiguration): Promise<void> {
 		if (this.configuring) return this.configuring;
 		const source = this.workspace;
 		const id = this.id;
 		const task = (async () => {
 			try {
-				// A loading chat still has an id; never treat it as a new-chat default change.
 				if (id !== undefined) await this.with(id, (target) => target.configure(configuration, BACKGROUND_CONTEXT));
 				else await source?.setDefaultConfiguration(configuration, BACKGROUND_CONTEXT);
 			} catch (error) {

@@ -46,7 +46,6 @@ export async function withPage<T>(
 	fn: (page: Reference<typeof Page>) => Promise<T>,
 ): Promise<T> {
 	await using(host, Browser, {}, context, (browser) => browser.siteAccess({ tabId }, context));
-	// A page that has not taken the page script when the Engine's attach gives up will not take it on its own.
 	return using(host, Page, { tabId }, context, fn, { readyTimeout: ANSWER_MS });
 }
 
@@ -54,10 +53,8 @@ function text(value: unknown) {
 	return [{ type: "text" as const, text: typeof value === "string" ? value : JSON.stringify(value) }];
 }
 
-// HTTP origins and individual local documents both detect a user moving the target without the agent.
 const originOf = (url: string): string | undefined => isHttpUrl(url) ? new URL(url).origin : isFileUrl(url) ? pageUrl(url) : undefined;
 
-/** What an approval names as the site: a web page's host, or a local document's file name. */
 function siteOf(url: string): string {
 	if (!isFileUrl(url)) return hostOf(url);
 	const name = new URL(url).pathname.split("/").filter(Boolean).at(-1) ?? "";
@@ -68,9 +65,7 @@ function siteOf(url: string): string {
 	}
 }
 
-/** Schemes page tools run on: web pages, plus local files already open in a tab. */
 const isPageUrl = (url: string) => isHttpUrl(url) || isFileUrl(url);
-/** Between page_wait slices after one failed: a reloading page takes this long, at least, to take a script again. */
 const WAIT_RETRY_MS = 500;
 
 function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
@@ -86,7 +81,6 @@ function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
 }
 
 function inspectDetails({ url, matched, truncated, elements }: Static<typeof InspectResult>): Extract<ToolDetails, { kind: "page_inspect" }> {
-	// Share the preview budget across rows and across HTML, attributes and styles. The raw tool text has its own limit.
 	const sectionLimit = Math.floor(TOOL_PREVIEW_CHARS / (3 * Math.max(1, elements.length)));
 	let previewTruncated = false;
 	const previewMap = (fields: Record<string, string> | undefined) => {
@@ -131,18 +125,12 @@ type PageActionName = PageToolName | "page_upload";
 type Results = { [N in PageToolName]: Static<(typeof pageTools)[N]["result"]> } & { page_upload: Static<typeof Done> };
 type Target = { ref?: string; x?: number; y?: number };
 
-/** What sets one tool apart in `runPageAction`; a tool states only where it differs from the defaults. */
 interface PageActionRow<R> {
-	/** The element to name before the action, which may remove it; by `ref` unless stated. */
 	readonly describe?: (args: Target) => Target | undefined;
-	/** The result reports what the page did next: a navigation, a new dialog, the value a field took. */
 	readonly receipt?: true;
-	/** The output text; the result as JSON unless this returns nothing. */
 	readonly render?: (result: R, receiptLines: string[]) => string | undefined;
 	readonly details?: (result: R, element: Static<typeof Described> | undefined) => ToolDetails | undefined;
-	/** What an approval quotes of the input after the element it acts on. */
 	readonly quote?: (args: Record<string, unknown>) => string;
-	/** The `Page.act` action the tool is. */
 	readonly act?: ActArgs["action"];
 }
 
@@ -158,7 +146,6 @@ const refOrPoint = ({ ref, x, y }: Target) => ref !== undefined ? { ref } : x !=
 const pageActions: { [N in keyof Results]: PageActionRow<Results[N]> } = {
 	page_snapshot: { describe: noElement, render: renderSnapshot, details: snapshotDetails },
 	page_inspect: { describe: noElement, render: renderInspect, details: inspectDetails },
-	// Scripts take the structured records; the text only says what came back.
 	page_extract: {
 		describe: noElement,
 		render: ({ items, matched, truncated, url }) => `Extracted ${items.length} of ${matched} items from ${url}${truncated ? " (truncated)" : ""}.`,
@@ -175,31 +162,19 @@ const pageActions: { [N in keyof Results]: PageActionRow<Results[N]> } = {
 	page_upload: receipts,
 };
 
-/** A read tool's own Page method, named like the tool. */
 const callPageTool = <N extends PageToolName>(page: Reference<typeof Page>, name: N, args: object, context: Context) =>
 	((page as unknown as Record<string, (args: object, context: Context) => Promise<Results[N]>>)[name]!).call(page, args, context);
 
-/**
- * How long a page has to take the page script, and to answer a call that reads it: a page frozen on a dialog, or busy
- * in its own scripts, does neither.
- */
 const ANSWER_MS = 15_000;
 const UNANSWERED = `The page did not answer within ${ANSWER_MS / 1000} s: most likely it shows a dialog (an alert, confirm ` +
 	"or prompt) waiting on an answer, or its own scripts are busy. page_dialog answers a dialog or says it cannot; " +
 	"otherwise ask the user to look at the tab.";
-/**
- * How long an action's page half has before the page counts as frozen after it: most likely on a dialog — its alert,
- * confirm or prompt blocks the page's scripts, the page tools' included, until the user answers.
- */
 const STALL_MS = 10_000;
 const STALLED = "The page stopped answering after the action: most likely it shows a dialog (an alert, confirm or prompt) " +
 	"waiting on the user. Ask the user to answer it in the tab; until then the page may not respond to page tools.";
-/** An upload's page half carries its files too. */
 const TRANSFER_MS = 60_000;
-/** A drag moves in steps, so drag libraries see a pointer travel rather than jump. */
 const DRAG_STEPS = 8;
 
-/** The browser's own input for an action the page readied: where to press, and how. */
 function inputSteps(action: ActArgs["action"], args: Record<string, unknown>, aimed: Aimed): InputStep[] {
 	const modifiers = args.modifiers as InputStep["modifiers"];
 	const at = { x: aimed.x ?? 0, y: aimed.y ?? 0 };
@@ -219,9 +194,7 @@ function inputSteps(action: ActArgs["action"], args: Record<string, unknown>, ai
 			return [{ kind: "key", key: String(args.key), modifiers }];
 		case "type": {
 			const text = String(args.text ?? "");
-			// The page selected the field's content — or, in a frame out of its reach, a select-all key does — so text
-			// replaces it, and an empty text deletes it.
-			const select: InputStep[] = aimed.frame ? [{ kind: "key", key: "a", commands: ["selectAll"] }] : [];
+			const select: InputStep[] = aimed.needsSelectAll ? [{ kind: "key", key: "a", commands: ["selectAll"] }] : [];
 			return [...select, text ? { kind: "text", text } : { kind: "key", key: "Delete" }];
 		}
 		case "drag": {
@@ -252,11 +225,8 @@ function requirePage(tab: Tab, tools = "Page tools") {
 
 interface BrowserToolsOptions {
 	readonly host: EngineHost;
-	/** The user's "ask before acting" preference, read at each call. */
 	readonly confirmActions: () => boolean;
-	/** The user's "native input" preference, read at each call: the browser's own input acts where it can. */
 	readonly nativeInput: () => boolean;
-	/** The model catalog, for the vision check page_screenshot needs. */
 	readonly models: MutableModels;
 }
 
@@ -267,13 +237,8 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 		edit(await tx.doc(TargetDoc, api.conversationId));
 	}, context);
 
-	/** Serializes same-conversation tab opens, so a parallel second open reads the first's committed groupId and joins its group. */
 	const openings = new KeyedSerial<number>();
 
-	/**
-	 * The tab a call acts on, with a one-time note when the target the user is on moved origins without the agent.
-	 * `target` says the call acted on the chat's bound tab: only those calls read or write its origin binding.
-	 */
 	const tabOf = async (named: number | undefined, api: ToolExecutionApi, context: Context): Promise<{ tab: Tab; note?: string; target: boolean }> => {
 		const bound = await api.snapshot(TargetDoc, api.conversationId, context);
 		const id = named ?? bound?.tabId ?? undefined;
@@ -296,15 +261,10 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 		return { tab: active, target: false };
 	};
 
-	/** `approval`, keeping a note `tabOf` made before the call parked for the rerun, which no longer sees it. */
 	const approve = (api: ToolExecutionApi, ask: boolean, tool: string, target: string, url: string, context: Context, note?: string) =>
 		approval(api, ask, { tool, target, site: siteOf(url), url }, context, note);
 	const parkedNote = (api: ToolExecutionApi) => (api.checkpoint as { note?: string } | undefined)?.note;
 
-	/**
-	 * A page call raced against what freezes a page: a JavaScript dialog, which the debugger reports where it watches the
-	 * tab (`watchDialog`), and `ms` of silence — the only sign without it. The call is cancelled when it loses.
-	 */
 	const pageCall = async <R>(tabId: number, context: Context, ms: number, watchDialog: boolean, call: (context: Context) => Promise<R>):
 		Promise<{ value: R } | { dialog: Dialog } | { silent: true }> => {
 		const lost = new AbortController();
@@ -324,23 +284,12 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 		}
 	};
 
-	/**
-	 * A page call that only reads, given ANSWER_MS past the `busyMs` it takes by design: unbounded, a page frozen on a
-	 * dialog the debugger has not seen would hold the turn until the user stops it.
-	 */
 	const read = async <T>(tabId: number, context: Context, call: (page: Reference<typeof Page>, context: Context) => Promise<T>, busyMs = 0): Promise<T> => {
 		const answer = await withPage(host, tabId, context, (page) => pageCall(tabId, context, ANSWER_MS + busyMs, false, (context) => call(page, context)));
 		if ("value" in answer) return answer.value;
 		throw new Error(UNANSWERED);
 	};
 
-	/**
-	 * What the page did after an action: a navigation (refs are then stale and the origin re-binds silently), or its
-	 * title, newly opened dialogs, elements that appeared, the target's new state and errors its scripts threw; tabs the
-	 * action opened; with a `cursor` from `watch`, the requests it started; with native input, alerts it showed and a
-	 * JavaScript dialog it waits on. A failure here must never fail an action that succeeded, so this reports nothing
-	 * when the tab or the page cannot be read — except a dialog native input already saw.
-	 */
 	const receiptOf = async (
 		tab: Tab, target: boolean, api: ToolExecutionApi, context: Context, receiptId: string,
 		{ ref, tabsBefore, cursor, dialog, stalled }: { ref?: string; tabsBefore?: Tab[]; cursor?: number; dialog?: Dialog; stalled?: boolean } = {},
@@ -353,15 +302,12 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 			const tabs = tabsBefore === undefined ? [] : await browser(context, (browser) => browser.listTabs(context));
 			const spawned = tabs.filter((each) => !tabsBefore!.some((seen) => seen.tabId === each.tabId));
 			if (spawned.length) {
-				// A tab the action opened is this chat's to close, as one it opened itself.
 				const session = await browser(context, (browser) => browser.session(context));
 				await editTarget(api, context, (doc) => recordOpened(doc, spawned.map((each) => ({ tabId: each.tabId, session }))));
 			}
 			const navigated = pageUrl(after.url) !== pageUrl(tab.url);
 			if (navigated && target) await editTarget(api, context, (doc) => bindOrigin(doc, originOf(after.url)));
 			const frozen = settled.dialog ?? dialog;
-			// A page frozen on a dialog cannot say what changed until the dialog is answered; one that froze after the
-			// action returned gets a line saying so: the action itself is done.
 			const answer = navigated || frozen || stalled ? undefined : await withPage(host, tab.tabId, context, (page) =>
 				pageCall(tab.tabId, context, ANSWER_MS, false, (context) => page.settled({ receiptId, ref }, context)));
 			silent = answer !== undefined && "silent" in answer;
@@ -386,20 +332,12 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 	};
 
 	interface PageActionOptions {
-		/** replay "unsafe" waits for approval under confirmActions. */
 		readonly unsafe: boolean;
-		/** The page half, in place of `Page.act` (page_upload sends files, not tool args). */
 		readonly call?: (page: Reference<typeof Page>, receiptId: string, context: Context) => Promise<Static<typeof Done>>;
-		/** How long the page half takes by design, past STALL_MS. */
 		readonly busyMs?: number;
-		/** What an approval quotes after the described target, in place of the tool's own. */
 		readonly quote?: string;
 	}
 
-	/**
-	 * Performs a readied native action. page_type reads back what the field kept before its Enter, as page events do.
-	 * Never retried with page events once input went out: a click that already landed must not land twice.
-	 */
 	const actNatively = async (
 		page: Reference<typeof Page>, tabId: number, action: ActArgs["action"], args: Record<string, unknown>, aimed: Aimed, context: Context,
 	): Promise<{ result: Static<typeof Done>; dialog?: Dialog }> => {
@@ -414,16 +352,11 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 		};
 	};
 
-	/**
-	 * Performs an action — with the browser's own input where the user has it on and the page readied a point — and
-	 * reports what the page did next. A dialog, or a page gone silent, ends the wait on the page's half.
-	 */
 	const perform = async (name: PageActionName, rest: Target & Record<string, unknown>, tab: Tab, onTarget: boolean, options: PageActionOptions, api: ToolExecutionApi, context: Context) => {
 		const tabId = tab.tabId;
 		const receiptId = crypto.randomUUID();
 		const wanted = nativeInput();
-		// Tabs the action opens are found by comparing the list before it to the one after it settles. Native input
-		// attaches before the page measures anything: the debugging bar that attaching opens moves the page.
+		// Attach before the page measures anything: the debugging bar that attaching opens moves the page.
 		const [tabsBefore, { cursor, reason }] = await Promise.all([
 			browser(context, (browser) => browser.listTabs(context)).catch(() => undefined),
 			browser(context, (browser) => browser.watch({ tabId, native: wanted }, context)),
@@ -455,7 +388,6 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 		return { result, receipt, unavailable: reason === undefined ? undefined : UNAVAILABLE_NOTES[reason] };
 	};
 
-	/** The flow on-page work shares: resolve the tab, describe the target, maybe approve, act or read, report what changed. */
 	const runPageAction = async <N extends PageActionName>(
 		name: N,
 		args: { tabId?: number } & Target & Record<string, unknown>,
@@ -468,7 +400,6 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 		const { tab, note: seen, target: onTarget } = await tabOf(named, api, context);
 		const note = seen ?? parkedNote(api);
 		requirePage(tab);
-		// Described before the action, which may remove the element; the tool card names it instead of its ref.
 		const pointed = (row.describe ?? byRef)(rest);
 		const element = pointed && await read(tab.tabId, context, (page, context) => page.describe(pointed, context));
 		if (options.unsafe) {
@@ -501,12 +432,6 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 		});
 	};
 
-	/**
-	 * page_wait's watch of the page, in page calls of at most a slice each, so a long wait — an export, a report —
-	 * outlives a reload or a navigation between them. A first slice that fails ends the wait (a bad selector fails at
-	 * once); after that, a failing slice is the page going away, and the next one waits on the page that comes. `now` is
-	 * the Harness clock a later run compares the wait's deadline against.
-	 */
 	const waitInSlices = async (
 		tabId: number, condition: { selector?: string; text?: string; gone?: boolean }, timeoutMs: number, now: () => number, context: Context,
 	) => {
@@ -514,7 +439,7 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 		for (let slice = 0; ; slice++) {
 			let result: Static<typeof Done>;
 			try {
-				const timeoutMs = Math.min(Math.max(0, deadline - now()), WAIT.slice);
+				const timeoutMs = Math.min(Math.max(0, deadline - now()), WAIT.pageCallMs);
 				result = await read(tabId, context, (page, context) => page.page_wait({ ...condition, timeoutMs }, context), timeoutMs);
 			} catch (error) {
 				const gone = await browser(context, (browser) => browser.getTab({ tabId }, context)).then((each) => each === null, () => true);
@@ -526,7 +451,6 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 		}
 	};
 
-	/** What a parked page_wait keeps for its later runs: when it ends, and the tab it watches. */
 	type WaitCheckpoint = { deadline: number; tabId: number };
 
 	const waitTool = defineTool({
@@ -546,20 +470,18 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 			let result: Static<typeof Done>;
 			if (condition.selector === undefined && condition.text === undefined) {
 				const left = deadline - now();
-				if (left > WAIT.live) return park(deadline);
+				if (left > WAIT.parkAfterMs) return park(deadline);
 				await sleep(Math.max(0, left), context.abortSignal);
 				result = { ok: true, detail: `Waited ${timeoutMs} ms.` };
 			} else {
-				// The call's first run watches the page; a run after a park looks once, and parks again until the deadline.
 				try {
-					result = await waitInSlices(tab.tabId, condition, saved ? 0 : Math.min(timeoutMs, WAIT.live), now, context);
+					result = await waitInSlices(tab.tabId, condition, saved ? 0 : Math.min(timeoutMs, WAIT.parkAfterMs), now, context);
 				} catch (error) {
-					// A later look may find the page reloading, or frozen on a dialog the user has yet to answer.
 					if (!saved || context.abortSignal?.aborted || now() >= deadline) throw error;
-					return park(Math.min(now() + WAIT.poll, deadline));
+					return park(Math.min(now() + WAIT.parkedPollMs, deadline));
 				}
-				if (!result.ok && now() < deadline) return park(Math.min(now() + WAIT.poll, deadline));
-				if (!result.ok && timeoutMs > WAIT.slice) {
+				if (!result.ok && now() < deadline) return park(Math.min(now() + WAIT.parkedPollMs, deadline));
+				if (!result.ok && timeoutMs > WAIT.pageCallMs) {
 					const what = condition.selector ?? `"${condition.text}"`;
 					result = { ok: false, detail: `${what} ${condition.gone ? "was still there" : "did not appear"} within ${Math.round(timeoutMs / 1000)} s.` };
 				}
@@ -581,7 +503,6 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 		replay: "unsafe",
 		cancel: withdrawApproval,
 		execute: async (args, api, context) => {
-			// Read everything before touching the page: a bad path or size fails the call, not the upload.
 			const env = envOf(api);
 			const files: { name: string; type: string; data: Uint8Array }[] = [];
 			let total = 0;
@@ -614,14 +535,13 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 	});
 
 	const openableUrl = (raw: string) => {
-		// A bare host (example.com, localhost:3000) opens as https; `localhost:3000` alone parses with
-		// protocol "localhost:", which is why the "://" test — not URL parsing — decides.
+		// `localhost:3000` alone parses with protocol "localhost:".
 		const bare = !raw.includes("://");
 		let url: URL | undefined;
 		try {
 			const parsed = new URL(bare ? `https://${raw}` : raw);
 			if (isHttpUrl(parsed.href) && (!bare || parsed.hostname.includes(".") || parsed.hostname === "localhost")) url = parsed;
-		} catch { /* unparseable input gets the same error as a non-http(s) scheme */ }
+		} catch {}
 		if (url === undefined) throw new Error(`Only http and https URLs can be opened: ${raw}`);
 		return url.href;
 	};
@@ -667,7 +587,6 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 			const { tab, note: seen, target: onTarget } = await tabOf(args.tabId, api, context);
 			const note = seen ?? parkedNote(api);
 			const url = args.url === undefined ? undefined : openableUrl(args.url);
-			// History back/forward has no known destination. The current site is only a label.
 			const park = await approval(api, confirmActions(), {
 				tool: "tab_navigate", target: url ?? HISTORY_LABEL[args.history!]!, site: siteOf(url ?? tab.url),
 				url: args.history === "reload" ? tab.url : url,
@@ -765,7 +684,6 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 					crop = { x: left, y: top, width: right - left, height: bottom - top };
 					caption = `Zoom of [${args.region.join(",")}]`;
 				}
-				// A saved picture keeps the captured pixels; one shown to the model is scaled to what it reads well.
 				const zoom = args.saveTo !== undefined ? 1 : Math.min(SHOT_MAX_ZOOM, SHOT_LONG_SIDE / Math.max(crop.width, crop.height));
 				const canvas = new OffscreenCanvas(Math.max(1, Math.round(crop.width * zoom)), Math.max(1, Math.round(crop.height * zoom)));
 				const drawing = canvas.getContext("2d");
@@ -889,7 +807,6 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 							lines.push(tab === null ? "No target tab yet" : `Target tab: ${tab.title} — ${tab.url} (title and URL as the page reports them)`);
 						}
 					} catch {
-						// Context only: a broker or storage problem must never fail the request.
 					}
 					return lines.join("\n");
 				},
@@ -901,7 +818,6 @@ export function browserExtension({ host, confirmActions, nativeInput, models }: 
 			waitTool, screenshot, upload, dialogTool,
 			tabsList, tabOpen, tabNavigate, tabActivate, tabClose,
 		],
-		// What a request carries: superseded page reads shrink to stubs, old screenshots to notes. History is untouched.
 		hooks: [hook(GenerationTask, {
 			beforeRequest: ({ messages }) => {
 				const trimmed = trimPageReads(messages);

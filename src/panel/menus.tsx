@@ -2,7 +2,7 @@ import { computed, defineComponent, onMounted, shallowRef, type PropType } from 
 import type { ChatSummary, ModelRef, ThinkingLevel } from "../contracts/chat.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { t } from "./i18n/index.ts";
-import { compactTokens, sameModel } from "./models.ts";
+import { sameModel } from "./models.ts";
 import type { PanelController } from "./controller.ts";
 import { providerNotice } from "./provider-utils.ts";
 import { Icon } from "./components.tsx";
@@ -63,11 +63,9 @@ export const ModelMenu = defineComponent({
 								const chosen = sameModel(selected.value, ref);
 								return (
 									<button class={{ "menu-item": true, active: active.value === index }} id={`model-option-${index}`} type="button" role="option"
-										tabindex={-1} aria-selected={chosen} data-provider={provider.id} data-model={model.id}
+										title={model.id} tabindex={-1} aria-selected={chosen} data-provider={provider.id} data-model={model.id}
 										onPointermove={() => { active.value = index; }} onClick={() => void pick(ref).catch(toastError)}>
-										<span class="menu-item-name">{model.name}<span class="menu-item-details">{[
-											model.name !== model.id ? model.id : "", compactTokens(model.contextWindow), model.vision ? t("settings.vision") : "",
-										].filter(Boolean).join(" · ")}</span></span>
+										<span class="menu-item-name">{model.name}</span>
 										{chosen && <Icon name="check" size={14} />}
 									</button>
 								);
@@ -102,8 +100,7 @@ export const ThinkingMenu = defineComponent({
 		};
 		return () => (
 			<div class="popover thinking-menu" id="thinking-menu">
-				<div class="menu-group" id="thinking-menu-title">{t("thinking.menuTitle")}</div>
-				<div class="menu-list" role="listbox" aria-labelledby="thinking-menu-title" ref={list}>
+				<div class="menu-list" role="listbox" aria-label={t("thinking.menuTitle")} ref={list}>
 					{props.levels.map((level) => (
 						<button class="menu-item" type="button" role="option" aria-selected={level === props.controller.store.thinking.value}
 							data-level={level} onClick={() => void pick(level).catch(toastError)}>
@@ -117,13 +114,11 @@ export const ThinkingMenu = defineComponent({
 	},
 });
 
-/** Row actions for a chat in the drawer; opens stacked above it, anchored to the row's "more" button. */
 export const ChatActionsMenu = defineComponent({
 	props: {
 		controller: { type: Object as PropType<PanelController>, required: true },
 		summary: { type: Object as PropType<ChatSummary>, required: true },
 		onRename: { type: Function as PropType<() => void>, required: true },
-		/** `data-action` to focus on open; used by the Delete key so it lands on remove without running it. */
 		focus: { type: String, default: "" },
 	},
 	setup(props) {
@@ -135,9 +130,9 @@ export const ChatActionsMenu = defineComponent({
 			const reset = action === "reset";
 			const { controller, summary } = props;
 			controller.overlays.confirm(event, {
-				subject: summary.title || t("chat.untitled"),
+				subject: t(reset ? "chat.resetTitle" : "deleteTitle", summary.title || t("chat.untitled")),
 				message: t(reset ? "chat.resetHint" : "chat.deleteHint"),
-				action: t(reset ? "chat.reset" : "chat.deleteAll"),
+				action: t(reset ? "chat.reset" : "delete"),
 				run: async () => {
 					if (reset) {
 						await controller.session.with(summary.id, (target) => target.reset(context));
@@ -166,7 +161,7 @@ export const ChatActionsMenu = defineComponent({
 					<Icon name="refresh" size={14} /><span class="menu-item-name">{t("chat.reset")}</span>
 				</button>
 				<button class="menu-item danger" type="button" role="menuitem" data-action="remove" aria-haspopup="dialog" onClick={(event) => ask(event, "remove")}>
-					<Icon name="trash" size={14} /><span class="menu-item-name">{t("chat.delete")}</span>
+					<Icon name="trash" size={14} /><span class="menu-item-name">{t("delete")}</span>
 				</button>
 			</div>
 		);

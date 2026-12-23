@@ -73,10 +73,6 @@
 	font: var(--font-ui);
 }
 
-.menu-search::-webkit-search-cancel-button {
-	display: none;
-}
-
 .menu-search::placeholder,
 .input::placeholder {
 	color: var(--text-3);
@@ -132,18 +128,6 @@
 	white-space: nowrap;
 }
 
-.menu-item-details {
-	display: block;
-	overflow: hidden;
-	color: var(--text-3);
-	font: var(--font-ui-tertiary);
-	font-weight: 400;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-/* The level labels are short: the menu fits its content instead of taking the model menu's
-   width, with a floor so longer translated titles never collapse it. */
 .thinking-menu {
 	width: max-content;
 	min-inline-size: 128px;
@@ -153,10 +137,6 @@
 #manage-providers {
 	flex: none;
 	margin: 0 6px 6px;
-}
-
-.thinking-menu .menu-group {
-	padding: var(--space-2) var(--space-3) 0;
 }
 
 .menu-item[aria-selected="true"] {

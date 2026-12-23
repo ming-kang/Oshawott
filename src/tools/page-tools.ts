@@ -9,7 +9,7 @@ interface PageToolSpec<A extends Properties = Properties, R extends Schema = Sch
 	readonly args: A;
 	readonly result: R;
 	readonly replay: "safe" | "unsafe";
-	/** Who may call the tool, as Durable's tool `callers`: by default the model and code mode scripts. */
+	/** Durable's tool `callers`: by default the model and code mode scripts. */
 	readonly callers?: readonly ("model" | "tools")[];
 }
 
@@ -21,13 +21,11 @@ export const Element = obj({
 	ref: str(),
 	role: str(),
 	name: str(),
-	/** State, present only when it applies: a field's text (never a password), a checkbox's tick, a link's target. */
 	value: opt(str()),
 	checked: opt(bool()),
 	disabled: opt(bool()),
 	expanded: opt(bool()),
 	href: opt(str()),
-	/** A visible element entirely outside the viewport: scroll to it before acting on it. */
 	offscreen: opt(bool()),
 });
 
@@ -55,16 +53,12 @@ export const SnapshotResult = obj({
 	title: str(),
 	text: str(),
 	truncated: bool(),
-	/** Where `text` starts in the page text, and its full length, so a cut text can be continued. */
 	textOffset: int(),
 	totalChars: int(),
 	elements: arr(Element),
-	/** True when `elements` reached the cap and more interactive elements exist. */
 	elementsTruncated: bool(),
 	structure: opt(Structure),
-	/** Frames from another site, which no snapshot reads into, with their boxes in viewport CSS pixels. */
 	frames: opt(arr(obj({ url: str(), x: num(), y: num(), width: num(), height: num() }))),
-	/** The top viewport's height and scroll position, the `offscreen` marks' frame of reference. */
 	viewport: opt(obj({ height: int(), scrollY: int(), scrollHeight: int() })),
 });
 
@@ -90,48 +84,33 @@ export const InspectResult = obj({
 
 export const ExtractResult = obj({
 	url: str(),
-	/** The visible items the selector matched; `truncated` when `items` stops short of them or a value was cut. */
 	matched: int(),
 	truncated: bool(),
 	items: arr(obj({ ref: str(), text: opt(str()), fields: opt(map(str())) })),
 });
 
-/**
- * page_wait's bounds. The Engine watches in `slice`-long page calls, so a reload in between does not end a long wait;
- * past `live` the call parks between checks `poll` apart, holding no Engine.
- */
-export const WAIT = { default: 5_000, max: 86_400_000, slice: 30_000, live: 600_000, poll: 60_000 } as const;
+export const WAIT = { default: 5_000, max: 86_400_000, pageCallMs: 30_000, parkAfterMs: 600_000, parkedPollMs: 60_000 } as const;
 
 export const Done = obj({
 	ok: bool(),
 	detail: opt(str()),
-	/** The field's actual value after page_type or page_select, which may differ from what was given. */
 	value: opt(str()),
-	/** The page state the action's receipt observed, when the Engine could read it. */
 	page: opt(obj({
 		url: str(),
 		title: str(),
 		navigated: bool(),
 		opened: arr(str()),
-		/** Interactive elements that appeared during the action, and whether more than `appeared` exist. */
 		appeared: opt(arr(Element)),
 		appearedMore: opt(bool()),
-		/** The acted element's current line, or `targetGone` when it left the page. */
 		target: opt(Element),
 		targetGone: opt(bool()),
-		/** Tabs the action opened. */
 		newTabs: opt(arr(obj({ tabId: int(), url: str(), title: str() }))),
-		/** The XHR and fetch requests the action started, where the browser lets them be watched, and whether more than these exist. */
 		requests: opt(arr(RequestSchema)),
 		requestsMore: opt(bool()),
-		/** With native input: what alerts said (each accepted at once), and a dialog the page waits on. */
 		alerts: opt(arr(str())),
 		dialog: opt(DialogSchema),
-		/** With native input: the page asked for files, which only page_upload can give. */
 		fileChooser: opt(bool()),
-		/** Uncaught errors the page's scripts threw after the action began. */
 		errors: opt(arr(str())),
-		/** page_scroll with the browser's own wheel: what it moved, and where that stopped. */
 		scrolled: opt(str()),
 	})),
 });

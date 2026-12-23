@@ -19,7 +19,6 @@ export type ToolDetails =
 	| { kind: "write"; bytes: number }
 	| { kind: "fetch"; http: { status: number; bytes: number }; headline: string; preview: string };
 
-/** Older or third-party results do not have our discriminator. */
 export function readToolDetails<K extends ToolDetails["kind"]>(value: unknown, kind: K): Extract<ToolDetails, { kind: K }> | undefined {
 	return value !== null && typeof value === "object" && "kind" in value && value.kind === kind
 		? value as Extract<ToolDetails, { kind: K }> : undefined;

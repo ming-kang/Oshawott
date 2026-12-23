@@ -5,7 +5,7 @@ import {
 import type { ChatStatus } from "../contracts/chat.ts";
 import { BACKGROUND_CONTEXT, type Context } from "../lib/chord.ts";
 import { ApprovalsDoc } from "./approvals.ts";
-import { WorkspaceDoc, type WorkspaceChat } from "./docs.ts";
+import { groupOf, WorkspaceDoc, type WorkspaceChat } from "./docs.ts";
 import { Published } from "./published.ts";
 
 type ChatActivity = { id: number; group: number; status: ChatStatus };
@@ -14,13 +14,10 @@ type Approvals = { items: readonly unknown[] };
 type Docs = { live?: LiveState; inbox?: InboxState; approvals?: Approvals };
 type Attached = { live?: Observation<Readonly<LiveState>>; inbox?: Observation<Readonly<InboxState>>; approvals?: Observation<Readonly<Approvals>> };
 
-/** A conversation whose observation keeps failing is shown idle instead of reattaching forever. */
 const MAX_REATTACH = 3;
 
-/** A Workspace chat id is its conversation id: the Workspace creates both from one counter. */
 const asConversation = (id: number): ConversationId => id as ConversationId;
 
-/** Derive presentation state on every read; no persisted busy flag can go stale after an Engine restart. */
 export function chatStatus(docs: Docs | undefined, tasks: readonly TaskGraphNode[]): ChatStatus {
 	if (docs?.approvals?.items.length) return "approval";
 	const live = docs?.live;
@@ -40,11 +37,6 @@ interface ActivityOptions {
 	readonly onError: (error: unknown) => void;
 }
 
-/**
- * One Engine-wide status projection, shared by every Panel. It observes only each chat's small `pi.live` and `pi.inbox`
- * documents and the task graph, so conversation entries stay subject to Durable's normal document retention.
- * The Engine owns the Workspace observation and feeds the chat list in through `setChats`.
- */
 export class ConversationActivity {
 	readonly #options: ActivityOptions;
 	readonly #published = new Published<ActivitySnapshot>({ items: [] });
@@ -85,7 +77,6 @@ export class ConversationActivity {
 		this.#queueSync();
 	}
 
-	/** A Chord-followable snapshot. Following it never owns or stops the Engine-wide observations. */
 	readonly observe = this.#published.observe.bind(this.#published);
 
 	close() {
@@ -135,8 +126,6 @@ export class ConversationActivity {
 			try {
 				await this.#attach(id);
 			} catch (error) {
-				// The attempt released everything it created, so this chat is retried within the bound, as an ended
-				// observation is; one chat's failure leaves the others to attach.
 				if (!this.#closed) this.#options.onError(error);
 				this.#retry(id);
 			}
@@ -144,18 +133,11 @@ export class ConversationActivity {
 		this.#publish(BACKGROUND_CONTEXT);
 	}
 
-	/**
-	 * Attach all of a chat's documents, or none. The typed record is in `#attached` and `#docs` for the whole
-	 * attempt, so a serial Sync cannot attach the same chat twice; every exit releases it, so a failed or superseded
-	 * attempt leaves no half-attached chat behind for a later bounded retry.
-	 */
 	async #attach(id: number) {
 		const attached: Attached = {};
 		const docs: Docs = {};
 		this.#attached.set(id, attached);
 		this.#docs.set(id, docs);
-		// The initial observations are independent, so their waits run together. `allSettled` keeps the ones that
-		// succeeded when another failed, so the attempt can release them instead of leaking them.
 		const pending = [
 			this.#observe(id, LiveDoc, (value, ctx) => { docs.live = value; this.#publish(ctx); }),
 			this.#observe(id, InboxDoc, (value, ctx) => { docs.inbox = value; this.#publish(ctx); }),
@@ -168,25 +150,18 @@ export class ConversationActivity {
 		const failed = [live, inbox, approvals].filter((result): result is PromiseRejectedResult => result.status === "rejected");
 		if (failed.length > 0) {
 			this.#release(id, attached);
-			// A value delivered before the other attach failed may have published a status nothing backs any more.
 			this.#publish(BACKGROUND_CONTEXT);
 			if (failed.length === 1) throw failed[0]!.reason;
 			throw new AggregateError(failed.map((result) => result.reason), `Could not observe chat ${id}`);
 		}
-		// The chat left the Workspace, the activity closed, or an ended observation released this attempt meanwhile.
 		if (this.#closed || !this.#chats.some((chat) => chat.id === id) || this.#attached.get(id) !== attached) {
 			this.#release(id, attached);
 			return;
 		}
-		// The retry budget limits consecutive failures, not independent failures over the Engine's whole lifetime.
 		this.#failures.delete(id);
 		this.#publish(BACKGROUND_CONTEXT);
 	}
 
-	/**
-	 * Attach one of a chat's documents, handing each value to `accept` as it arrives: the first `advance`, or the
-	 * observation's value when none did. `undefined` when the conversation has no such document yet.
-	 */
 	async #observe<T extends JsonObject>(
 		id: number, token: ConversationDocToken<T>, accept: (value: Readonly<T>, context: Context) => void,
 	): Promise<Observation<Readonly<T>> | undefined> {
@@ -203,7 +178,6 @@ export class ConversationActivity {
 		return observation;
 	}
 
-	/** A question is the first write to a chat's approvals: create the document so it can be followed from the start. */
 	async #observeApprovals(id: number, accept: (value: Readonly<Approvals>, context: Context) => void) {
 		const existing = await this.#observe(id, ApprovalsDoc, accept);
 		if (existing) return existing;
@@ -216,7 +190,6 @@ export class ConversationActivity {
 		this.#queueSync();
 	}
 
-	/** An ended observation never freezes a status: drop it, show what is still known, and reattach a bounded number of times. */
 	#ended(id: number, end: WatchEnd) {
 		if (this.#closed) return;
 		this.#report(end);
@@ -228,7 +201,6 @@ export class ConversationActivity {
 
 	#publish(context: Context) {
 		if (this.#closed) return;
-		// One pass over the graph, not one scan per chat: publishing is O(C + T), not O(C × T).
 		const tasksByChat = new Map<number, TaskGraphNode[]>();
 		for (const task of Object.values(this.#graph.tasks)) {
 			const list = tasksByChat.get(task.conversationId as number) ?? [];
@@ -236,7 +208,7 @@ export class ConversationActivity {
 			tasksByChat.set(task.conversationId as number, list);
 		}
 		const items = this.#chats.map((chat) => ({
-			id: chat.id, group: chat.group ?? chat.id,
+			id: chat.id, group: groupOf(chat),
 			status: chatStatus(this.#docs.get(chat.id), tasksByChat.get(chat.id) ?? []),
 		}));
 		for (const { id, status } of items) {
@@ -249,7 +221,6 @@ export class ConversationActivity {
 		this.#published.set({ items }, context);
 	}
 
-	/** A finished run is activity; streaming entries are not, so the Workspace is written once per run. */
 	#recordActivity(id: number) {
 		const at = this.#options.now();
 		this.#activityTail = this.#activityTail.then(async () => {

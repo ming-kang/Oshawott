@@ -7,10 +7,10 @@ import { USER_ENTRY, userInput } from "../lib/attachments.ts";
 import { ChordError, type Context, type FacetHost } from "../lib/chord.ts";
 import { admitInput } from "./admission.ts";
 import { inputForUpdate, requireContentVision } from "./attachments.ts";
-import { WorkspaceDoc, type WorkspaceChat } from "./docs.ts";
+import { groupOf, WorkspaceDoc, type WorkspaceChat } from "./docs.ts";
 import { type FacetServices, forbidden, gone, withVersionLock } from "./facet-services.ts";
 import { copyChatFiles, deleteChatFiles } from "./files-lifecycle.ts";
-import { currentInstructions, writeInstructions } from "./instructions.ts";
+import { currentInstructions, setInstructions, syncInstructions } from "./instructions.ts";
 import { titleOf } from "./titles.ts";
 
 async function firstFallbackTitle(harness: Harness, id: number, ctx: Context): Promise<string> {
@@ -28,9 +28,7 @@ async function firstFallbackTitle(harness: Harness, id: number, ctx: Context): P
 }
 
 const isUserEntry = (entry: EntryRecord) => entry.kind === "pi.user" || entry.kind === USER_ENTRY;
-const groupOf = (chat: WorkspaceChat) => chat.group ?? chat.id;
 
-/** Each chat as the list shows it: under its group's title, with the version the group shows marked. */
 function summaries(chats: readonly WorkspaceChat[], statusOf: (id: number) => ChatStatus): ChatSummary[] {
 	const byId = new Map(chats.map((chat) => [chat.id, chat]));
 	const shown = new Map<number, WorkspaceChat>();
@@ -53,7 +51,6 @@ function summaries(chats: readonly WorkspaceChat[], statusOf: (id: number) => Ch
 	});
 }
 
-/** The first user input in `conversation`'s history after entry `at` (from the start when null). */
 async function firstUserAfter(conversation: Conversation, at: number | null, ctx: Context): Promise<number | undefined> {
 	let cursor: Cursor | undefined;
 	do {
@@ -65,11 +62,7 @@ async function firstUserAfter(conversation: Conversation, at: number | null, ctx
 	return undefined;
 }
 
-/**
- * The original input a new version of user entry `entry` of `parent` replaces: an input a version resent is a version
- * of what that version replaced, and an entry a version inherited belongs to the chat it came from. Every ancestor's
- * entries up to the fork point are in `conversation`'s own history, under the same ids.
- */
+/** Every ancestor's entries up to the fork point are in `conversation`'s own history, under the same ids. */
 async function versionSlot(conversation: Conversation, chats: readonly WorkspaceChat[], parent: number, entry: number, ctx: Context): Promise<ChatFork["slot"]> {
 	let chat = chats.find((item) => item.id === parent);
 	while (chat?.fork) {
@@ -103,8 +96,6 @@ export function serveWorkspace(host: FacetHost<Principal>, services: FacetServic
 			const doc = await tx.doc(WorkspaceDoc);
 			const current = doc.chats.find((chat) => chat.id === id);
 			if (!current) throw gone(id);
-			// An empty manual title shows the fallback; before the first message there is none yet, and the first
-			// send fills it in while the title stays manual, so no title is ever generated for it.
 			current.title = next || (current.fallbackTitle ?? fallback);
 			current.titleSource = "manual";
 		}, ctx);
@@ -133,7 +124,6 @@ export function serveWorkspace(host: FacetHost<Principal>, services: FacetServic
 				const createdAt = services.now();
 				const conversation = await harness.createConversation({
 					ownership: { kind: "ownerless" },
-					// Registered in the creating commit: no conversation exists without its Workspace entry.
 					init: async (tx, conversationId) => {
 						const doc = await tx.doc(WorkspaceDoc);
 						await configure(tx, conversationId, { model: doc.defaultModel, thinkingLevel: doc.defaultThinkingLevel });
@@ -141,8 +131,7 @@ export function serveWorkspace(host: FacetHost<Principal>, services: FacetServic
 							id: conversationId, title: initialTitle, createdAt, updatedAt: createdAt,
 							titleSource: initialTitle ? "manual" : "fallback",
 						});
-						// Read on the creation line: a concurrent global edit cannot leave this new chat with stale instructions.
-						await writeInstructions(tx, undefined, conversationId);
+						await syncInstructions(tx, conversationId);
 					},
 				}, ctx);
 				return conversation.id;
@@ -169,8 +158,6 @@ export function serveWorkspace(host: FacetHost<Principal>, services: FacetServic
 				const record = found.items[0];
 				if (!record || (record.kind !== "pi.user" && record.kind !== USER_ENTRY)) return invalid("Not a user message.");
 				const message = record.model?.find((item) => item.role === "user");
-				// Rebuild the input from the entry; image blocks come along with the model content, attachment bytes stay
-				// at their paths. An invalid result (empty, no attachments) fails before any chat exists.
 				const input = inputForUpdate(
 					{
 						content: message?.role === "user" ? message.content : "",
@@ -178,8 +165,6 @@ export function serveWorkspace(host: FacetHost<Principal>, services: FacetServic
 					},
 					text, [], new Set(),
 				);
-				// The creating commit records `requestId` on the summary, so a retried call converges on the same chat:
-				// the files copy and the resend below are both idempotent.
 				let target: Conversation | undefined;
 				const parentAgent = await harness.snapshot(AgentDoc, parent.id, ctx);
 				requireContentVision(services.models, parentAgent?.model, input.content);
@@ -203,14 +188,13 @@ export function serveWorkspace(host: FacetHost<Principal>, services: FacetServic
 							forkRequestId: requestId, group, fork: { parent: id, at: at ?? null, slot },
 						});
 						if (root) root.shown = conversationId;
-						await writeInstructions(tx, undefined, conversationId);
+						await syncInstructions(tx, conversationId);
 					};
 					target = at === undefined
 						? await harness.createConversation({ ownership: { kind: "ownerless" }, init }, ctx)
 						: await parent.fork(at, { ownership: { kind: "ownerless" }, init }, ctx);
 				}
 				const newId = target.id;
-				// A placed input means an earlier call completed; the copy always precedes it.
 				const placed = await harness.commit((tx) => tx.submissionByRequest(target.id, requestId), ctx);
 				if (placed) return newId;
 				try {
@@ -219,7 +203,6 @@ export function serveWorkspace(host: FacetHost<Principal>, services: FacetServic
 					await deleteChatFiles(harness, services.files, [newId], ctx);
 					throw error;
 				}
-				// Recheck inside the commit: a resume may find the same request already admitted.
 				await target.commit(async (tx) => {
 					await admitInput(services, tx, target, newId, {
 						type: "input", content: input.content, ...(input.entry ? { entry: input.entry } : {}), requestId,
@@ -241,8 +224,8 @@ export function serveWorkspace(host: FacetHost<Principal>, services: FacetServic
 				await harness.commit(async (tx) => { (await tx.doc(WorkspaceDoc)).preferences[key] = enabled; }, ctx);
 				return null;
 			},
-			setInstructions: ({ instructions }, ctx) => harness.commit((tx) => writeInstructions(tx, { text: instructions }), ctx),
-			resetInstructions: (ctx) => harness.commit((tx) => writeInstructions(tx, { text: undefined }), ctx),
+			setInstructions: ({ instructions }, ctx) => harness.commit((tx) => setInstructions(tx, instructions), ctx),
+			resetInstructions: (ctx) => harness.commit((tx) => setInstructions(tx, undefined), ctx),
 			setApiKey: async ({ provider, key }) => {
 				await providers.setApiKey(provider, key);
 				return null;

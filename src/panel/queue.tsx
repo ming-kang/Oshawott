@@ -10,13 +10,12 @@ import type { QueueItem } from "./store.ts";
 import { toast, useAction } from "./ui.ts";
 
 type Editing = {
-	item: QueueItem; text: string; mode: BusyMode; requestId: string; originalText: string;
+	item: QueueItem; text: string; requestId: string; originalText: string;
 	existing: AttachmentRef[]; removed: Set<string>; picker: AttachmentPicker;
 };
 const inputOf = (item: QueueItem) => userInput(item.entry, item.content);
 const modeLabel = (mode: BusyMode) => t(mode === "steer" ? "queue.steer" : "queue.followUp");
 
-/** The inbox projection is durable; only the editor draft is local. */
 export const MessageQueue = defineComponent({
 	props: { controller: { type: Object as PropType<PanelController>, required: true } },
 	setup(props) {
@@ -28,7 +27,7 @@ export const MessageQueue = defineComponent({
 		const failed = computed(() => Boolean(!controller.store.live.value?.run && controller.store.live.value?.runFailure));
 		const dirty = () => {
 			const draft = editing.value;
-			return !!draft && (draft.text !== draft.originalText || draft.mode !== draft.item.mode || draft.removed.size > 0 || draft.picker.items.length > 0);
+			return !!draft && (draft.text !== draft.originalText || draft.removed.size > 0 || draft.picker.items.length > 0);
 		};
 		controller.overlays.protectEdit(dirty);
 		const closeEditor = () => {
@@ -41,7 +40,6 @@ export const MessageQueue = defineComponent({
 			void nextTick(() => row?.querySelector<HTMLButtonElement>(".queue-edit")?.focus());
 		});
 		watch(controller.store.id, closeEditor);
-		// Delivery can win the race with editing. Keep a changed row available for copying, not resubmission.
 		const missing = computed(() => {
 			const draft = editing.value;
 			return draft && !controller.store.queue.value.some((item) => item.id === draft.item.id) ? draft.item : undefined;
@@ -61,7 +59,7 @@ export const MessageQueue = defineComponent({
 				closeEditor();
 				const { text, attachments } = inputOf(item);
 				editing.value = {
-					item, text, originalText: text, mode: item.mode, requestId: crypto.randomUUID(),
+					item, text, originalText: text, requestId: crypto.randomUUID(),
 					existing: attachments, removed: new Set(), picker: new AttachmentPicker(),
 				};
 				void nextTick(() => area.value?.focus());
@@ -74,7 +72,7 @@ export const MessageQueue = defineComponent({
 			if (!draft.text.trim() && !kept && !draft.picker.items.length) return;
 			void perform(async () => {
 				const result = await controller.session.opened.updateQueued({
-					id: item.id, text: draft.text.trim(), whenBusy: draft.mode, requestId: draft.requestId,
+					id: item.id, text: draft.text.trim(), requestId: draft.requestId,
 					attachments: draft.picker.items.map(pendingInput), removeAttachments: [...draft.removed],
 				}, controllerContext);
 				if (editing.value !== draft) return;
@@ -110,16 +108,9 @@ export const MessageQueue = defineComponent({
 				<AttachmentTray picker={draft.picker} id={`queue-attachment-tray-${item.id}`} />
 				<div class="queue-edit-bar">
 					<AttachmentButton picker={draft.picker} id={`queue-attach-${item.id}`} inputId={`queue-attachment-input-${item.id}`} disabled={pending.value} />
-					<span class="queue-edit-delivery">
-						<select class="queue-edit-mode" aria-label={t("queue.delivery")} value={draft.mode} disabled={pending.value}
-							onChange={(event) => { draft.mode = (event.target as HTMLSelectElement).value as BusyMode; }}>
-							<option value="followUp">{t("queue.followUp")}</option><option value="steer">{t("queue.steer")}</option>
-						</select>
-						<Icon name="chevron" size={12} />
-					</span>
 					<div class="queue-edit-actions">
-						<button class="btn ghost small queue-edit-cancel" type="button" disabled={pending.value} onClick={cancel}>{t("queue.cancelEdit")}</button>
-						<button class="btn primary small queue-save" type="button" disabled={pending.value || !!missing.value} onClick={() => save(item)}>{t("queue.save")}</button>
+						<button class="btn ghost small queue-edit-cancel" type="button" disabled={pending.value} onClick={cancel}>{t("cancel")}</button>
+						<button class="btn primary small queue-save" type="button" disabled={pending.value || !!missing.value} onClick={() => save(item)}>{t("save")}</button>
 					</div>
 				</div>
 			</div>

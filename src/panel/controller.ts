@@ -25,7 +25,6 @@ import { toastError } from "./ui.ts";
 const context = BACKGROUND_CONTEXT;
 type Origin = { id: number | undefined; revision: number; load: number };
 
-/** Coordinates durable operations and local UI lifecycles; components only render and issue intents. */
 export class PanelController {
 	readonly host: PanelHost;
 	readonly session: ChatSession;
@@ -152,7 +151,6 @@ export class PanelController {
 		this.store.sending.value = true;
 		const origin: Origin = { id: this.session.id, revision: this.composer.revision, load: this.drafts.generation };
 		try {
-			// Before the first send creates a chat, its shown configuration becomes the Workspace default.
 			if (origin.id === undefined && !this.store.matchesDefault(configuration)) {
 				await this.session.workspace.setDefaultConfiguration(configuration, context);
 			}
@@ -183,7 +181,6 @@ export class PanelController {
 		await this.session.chat?.continueQueued(context);
 	}
 
-	/** Edits or resends the input at `entry` as a new version of the current chat. */
 	async fork(entry: EntryId, text?: string, submitted?: () => boolean): Promise<number | undefined> {
 		const workspace = this.session.workspace;
 		const parent = this.session.id;

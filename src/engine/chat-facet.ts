@@ -19,11 +19,6 @@ import { completeAttachmentDeletes, intendAttachmentDeletes } from "./files-life
 import { retarget } from "./target.ts";
 import { noteFirstInput, titleOf } from "./titles.ts";
 
-/**
- * Withdraws the queued inputs (only the input `only`, when given) as `abortSubmission` does, recording their files for
- * deletion in the same commit; whether any was. An input still in the inbox is queued: the commit that places one
- * removes it there.
- */
 async function withdrawInputs(target: Conversation, chatId: number, ctx: Context, only?: number): Promise<boolean> {
 	return target.commit(async (tx) => {
 		const inbox = await tx.doc(InboxDoc, target.id);
@@ -44,7 +39,6 @@ async function withdrawInputs(target: Conversation, chatId: number, ctx: Context
 
 export function serveChat(host: FacetHost<Principal>, services: FacetServices) {
 	const { harness, providers } = services;
-	/** Deletion completes after the commit that recorded it; a failure leaves the intent for the next Engine. */
 	host.serve(Chat, ({ id }, principal, self) => {
 		if (principal.kind !== "panel") forbidden();
 		const completeDeletes = (context: Context) =>
@@ -58,7 +52,7 @@ export function serveChat(host: FacetHost<Principal>, services: FacetServices) {
 			return found;
 		};
 		const view = self.follow((observer, ctx) => harness.observeConversation(conversationId, observer, ctx));
-		/** A chat's own documents exist once first written, and only an existing document can be followed. */
+		/** Durable follows only an existing document. */
 		const followDoc = <T extends JsonObject>(token: ConversationDocToken<T>) => self.follow(async (observer, ctx) => {
 			await harness.commit(async (tx) => { await tx.doc(token, conversationId); }, ctx);
 			return harness.observeDoc(token, conversationId, observer, ctx);
@@ -80,12 +74,11 @@ export function serveChat(host: FacetHost<Principal>, services: FacetServices) {
 			send: locked(async ({ text, requestId, tabId, whenBusy, attachments = [] }, ctx) => {
 				if (!text.trim() && !attachments.length) throw problem("problem.empty");
 				const target = await conversation(ctx);
-				// Durable's request index makes a retried send land once; a known request stores nothing again.
 				const known = await harness.commit((tx) => tx.submissionByRequest(target.id, requestId), ctx);
 				if (known) return known.id;
 				const prepared = await storeAttachments(services.files, id, attachments, services.now, requestId);
 				let admitted = false;
-				let titleFallback: string | undefined;
+				let replaceableTitle: string | undefined;
 				try {
 					const input = inputForSend(text, prepared);
 					const submissionId = await target.commit(async (tx) => {
@@ -95,19 +88,16 @@ export function serveChat(host: FacetHost<Principal>, services: FacetServices) {
 						if (!admission.admitted) return admission.submissionId;
 						admitted = true;
 						if (tabId !== undefined) {
-							// A new user message re-binds the tab: the next tool call binds its current origin.
 							retarget(await tx.doc(TargetDoc, target.id), tabId, undefined);
 						}
-						titleFallback = noteFirstInput(
+						({ replaceableTitle } = noteFirstInput(
 							admission.summary, titleOf(text || prepared.map((item) => item.name).join(", ")), admission.workspace.preferences.autoTitle,
-						);
+						));
 						return admission.submissionId;
 					}, ctx);
-					if (titleFallback !== undefined) services.titles.schedule(id, submissionId, titleFallback);
+					if (replaceableTitle !== undefined) services.titles.schedule(id, submissionId, replaceableTitle);
 					return submissionId;
 				} finally {
-					// Files this attempt created belong to no input unless it was admitted: an earlier admission of the
-					// same request already had its own files, which this attempt found in place (`created: false`).
 					if (!admitted) await rollbackAttachments(services.files, id, prepared);
 				}
 			}),
@@ -150,7 +140,6 @@ export function serveChat(host: FacetHost<Principal>, services: FacetServices) {
 			}),
 			cancelQueued: locked(async ({ id: submissionId }, ctx) => {
 				const target = await conversation(ctx);
-				// Not queued (any more): the input is placed or settled, which `abortSubmission` tells apart.
 				if (!await withdrawInputs(target, id, ctx, submissionId)) {
 					return await harness.abortSubmission(submissionId as SubmissionId, ctx, conversationId);
 				}
@@ -174,7 +163,6 @@ export function serveChat(host: FacetHost<Principal>, services: FacetServices) {
 			},
 			abort: lockedCall(async (ctx) => {
 				const target = await conversation(ctx);
-				// An input placed before withdrawal is in the transcript and keeps its files.
 				await withdrawInputs(target, id, ctx);
 				await target.abort(ctx);
 				await completeDeletes(ctx);
@@ -182,7 +170,6 @@ export function serveChat(host: FacetHost<Principal>, services: FacetServices) {
 			}),
 			reset: lockedCall(async (ctx) => {
 				const target = await conversation(ctx);
-				// Do not let inputs admitted for the old context trigger model calls after the reset.
 				await withdrawInputs(target, id, ctx);
 				await target.abort(ctx);
 				await target.reset(undefined, ctx);

@@ -1,4 +1,3 @@
-/* The search field owns the focus whenever its menu is open: an accent rule marks it without boxing the menu's top. */
 .menu-search:focus-visible {
 	outline: 0;
 	border-bottom-color: var(--accent);
@@ -9,13 +8,8 @@
 		opacity: 1;
 	}
 
-	/* Touch has no hover to reveal the row menu, so it replaces the time for good. */
 	.chat-more {
 		opacity: 1;
-	}
-
-	.chat-trail time {
-		display: none;
 	}
 }
 
@@ -37,15 +31,6 @@
 	.chat-row,
 	.rename-form {
 		min-height: 44px;
-	}
-
-	.chat-trail {
-		min-width: 34px;
-		height: 34px;
-	}
-
-	.chat-action {
-		height: 34px;
 	}
 
 	.send-btn {
@@ -95,7 +80,6 @@
 	}
 }
 
-/* Forced colors can remove gradients without restoring the transparent text used by shimmer effects. */
 @media (forced-colors: active) {
 	.setting-row input[type="checkbox"] {
 		appearance: auto;
@@ -119,7 +103,6 @@
 		outline-offset: calc(-1 * var(--focus-ring-offset));
 	}
 
-	/* Fills that carry state disappear with the background, so the state moves to an outline. */
 	.btn,
 	.input,
 	.instructions-input,
@@ -127,7 +110,6 @@
 		border-color: ButtonBorder;
 	}
 
-	/* Surfaces floating over content take the text color, as Elanor's popups do. */
 	.popover,
 	.toast {
 		border-color: CanvasText;

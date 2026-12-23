@@ -18,8 +18,7 @@ export const PanelApp = defineComponent({
 		const dock = composer.dock;
 		const jump = shallowRef(false);
 		let followBottom = true;
-		// A smooth toBottom() crosses far gaps on the way down; they must not look like a reader leaving.
-		let programmatic = false;
+		let smoothScrollingToBottom = false;
 		let pointerDown = false;
 		let snapFrame = 0;
 		let dockObserver: ResizeObserver | undefined;
@@ -33,7 +32,7 @@ export const PanelApp = defineComponent({
 			const selection = getSelection();
 			return Boolean(selection && !selection.isCollapsed && selection.anchorNode && scroller.value?.contains(selection.anchorNode));
 		};
-		const interrupt = () => { followBottom = false; programmatic = false; };
+		const interrupt = () => { followBottom = false; smoothScrollingToBottom = false; };
 		const snap = () => {
 			if (snapFrame) return;
 			snapFrame = requestAnimationFrame(() => {
@@ -46,7 +45,7 @@ export const PanelApp = defineComponent({
 		};
 		const toBottom = (smooth = false) => {
 			followBottom = true;
-			programmatic = smooth;
+			smoothScrollingToBottom = smooth;
 			scroller.value?.scrollTo({ top: scroller.value.scrollHeight, behavior: smooth ? "smooth" : "auto" });
 			jump.value = false;
 		};
@@ -71,7 +70,6 @@ export const PanelApp = defineComponent({
 			});
 			threadObserver.observe(element);
 		};
-		// Typing with nothing focused goes to the prompt, as it would in a chat window.
 		const typeToFocus = (event: KeyboardEvent) => {
 			if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || controller.overlays.current.value) return;
 			const printable = (event.key.length === 1 && event.key !== " ") || event.key === "Process";
@@ -139,8 +137,8 @@ export const PanelApp = defineComponent({
 						const element = scroller.value;
 						if (element) {
 							const gap = element.scrollHeight - element.scrollTop - element.clientHeight;
-							if (gap <= 24) { followBottom = true; programmatic = false; jump.value = false; }
-							else if (gap > 72 && !programmatic) followBottom = false;
+							if (gap <= 24) { followBottom = true; smoothScrollingToBottom = false; jump.value = false; }
+							else if (gap > 72 && !smoothScrollingToBottom) followBottom = false;
 						}
 						document.body.toggleAttribute("data-scrolled", (scroller.value?.scrollTop ?? 0) > 2);
 					}}>

@@ -2,7 +2,6 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-/** A real local document for browser smoke tests; Tabs APIs cannot open file:// URLs in Firefox. */
 export async function writeLocalFile(directory) {
 	const path = join(directory, "local-page.html");
 	await writeFile(path, `<!doctype html>

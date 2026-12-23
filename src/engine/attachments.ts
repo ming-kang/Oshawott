@@ -2,7 +2,7 @@ import type { InputEntry, UserInput } from "@earendil-works/pi-durable";
 import type { ImageContent, MutableModels } from "@earendil-works/pi-ai";
 import type { AttachmentInput, ModelRef } from "../contracts/chat.ts";
 import {
-	ATTACHMENTS_DIR, cleanFileName, composeUserContent, isImageAttachment, MAX_ATTACHMENTS, MAX_CHAT_FILE_BYTES,
+	type AttachmentRef, ATTACHMENTS_DIR, cleanFileName, composeUserContent, isImageAttachment, MAX_ATTACHMENTS, MAX_CHAT_FILE_BYTES,
 	MAX_MESSAGE_ATTACHMENT_BYTES, type StoredAttachment, userEntry, userInput, validateAttachmentBatch,
 } from "../lib/attachments.ts";
 import { toBase64 } from "../lib/base64.ts";
@@ -87,16 +87,22 @@ export async function discardAttachments(files: FileBackend, chat: number, paths
 export const rollbackAttachments = (files: FileBackend, chat: number, prepared: readonly PreparedAttachment[]) =>
 	discardAttachments(files, chat, prepared.filter((item) => item.created).map((item) => item.path)).catch(() => undefined);
 
-
-
 const imageOf = (item: StoredAttachment): ImageContent => ({ type: "image", data: toBase64(item.data), mimeType: item.mimeType });
 
 export type QueuedInput = { content: UserInput; entry?: InputEntry };
 
-/** The model content and entry of a new input: the entry carries the attachments, the content projects them. */
 export function inputForSend(text: string, attachments: readonly StoredAttachment[]): QueuedInput {
 	const entry = userEntry(text, attachments);
 	return { content: composeUserContent(text, attachments, attachments.filter(isImageAttachment).map(imageOf)), ...(entry ? { entry } : {}) };
+}
+
+function matchImagesByIndex(content: UserInput, attachments: readonly AttachmentRef[]) {
+	const images = typeof content === "string" ? [] : content.filter((block): block is ImageContent => block.type === "image");
+	const imageAttachments = attachments.filter(isImageAttachment);
+	return {
+		byPath: new Map(imageAttachments.map((item, index) => [item.path, images[index]] as const)),
+		unattached: images.slice(imageAttachments.length),
+	};
 }
 
 export function inputForUpdate(
@@ -116,17 +122,14 @@ export function inputForUpdate(
 	if (refs.reduce((sum, item) => sum + item.size, 0) > MAX_MESSAGE_ATTACHMENT_BYTES) {
 		throw problem("problem.messageSize");
 	}
-	// Image blocks follow the entry's image attachments in order; any beyond them (image-only input without an entry) stay.
-	const oldImages = typeof input.content === "string" ? [] : input.content.filter((block): block is ImageContent => block.type === "image");
-	const currentImages = current.attachments.filter(isImageAttachment);
-	const byPath = new Map(currentImages.map((item, index) => [item.path, oldImages[index]] as const));
+	const currentImages = matchImagesByIndex(input.content, current.attachments);
 	const addedByPath = new Map(added.map((item) => [item.path, imageOf(item)] as const));
 	const images = refs.filter(isImageAttachment).map((item) => {
-		const image = addedByPath.get(item.path) ?? byPath.get(item.path);
+		const image = addedByPath.get(item.path) ?? currentImages.byPath.get(item.path);
 		if (!image) throw problem("problem.queueImage", item.path);
 		return image;
 	});
-	images.push(...oldImages.slice(currentImages.length));
+	images.push(...currentImages.unattached);
 	const nextText = text ?? current.text;
 	if (!nextText.trim() && !refs.length && !images.length) throw problem("problem.empty");
 	return { content: composeUserContent(nextText, refs, images), entry: userEntry(nextText, refs) };

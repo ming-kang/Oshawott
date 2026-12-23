@@ -1,6 +1,5 @@
 import type { Workspace } from "../../contracts/chat.ts";
 import { BACKGROUND_CONTEXT, type Reference } from "../../lib/chord.ts";
-import { t } from "../i18n/index.ts";
 import { click, control, input, until } from "./dom.ts";
 import { pickBuiltin } from "./models.ts";
 
@@ -8,7 +7,6 @@ type Step = { name: string; ok: boolean; detail?: string };
 type Source = Pick<Reference<typeof Workspace>, "providers" | "logins" | "removeCredential" | "setDefaultConfiguration" | "defaultModel" | "createChat" | "deleteChat" | "providerUsage">;
 const PROVIDER = "demo-account";
 
-/** The account sign-in UI against the dev build's `demo-account` provider: no real account, the real Engine path. */
 export async function testAccountLogin(source: Source): Promise<Step[]> {
 	const steps: Step[] = [];
 	const step = (name: string, ok: boolean, detail = "") => steps.push({ name, ok, ...(detail ? { detail } : {}) });
@@ -49,8 +47,8 @@ export async function testAccountLogin(source: Source): Promise<Step[]> {
 		const demo = select.querySelector<HTMLOptionElement>('[data-provider="demo"]')!;
 		select.value = demo.value;
 		select.dispatchEvent(new Event("change", { bubbles: true }));
-		await until(() => control(".confirm-dialog")?.textContent.includes(t("settings.migrateChats", demo.text)));
-		step("sign-out previews the history being switched", !!control(".provider-usage li")?.textContent.includes("Account history"));
+		const affected = [...document.querySelectorAll(".provider-usage li")].map((item) => item.textContent);
+		step("sign-out lists the default and the history being switched", affected.length === 2 && affected[1]!.includes("Account history"), affected.join(" | "));
 		click(".confirm-action");
 		await until(() => account()?.auth === null && control("#login-start"));
 		const migrated = await source.providerUsage({ provider: "demo" }, BACKGROUND_CONTEXT);

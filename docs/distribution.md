@@ -51,9 +51,7 @@ npm version patch   # 或 minor、major
 git push --follow-tags
 ```
 
-`npm version` 提高版本号、提交并创建 `v<版本>` tag
-
-tag 触发 Release 工作流：先运行完整 CI，再核对 tag 和版本号、提交 AMO 签名，最后发布 Chromium zip、签名后的 Firefox xpi 和 `updates.json`
+推送 tag 后，Release 工作流完成签名和发布
 
 需要本地签名或排错时运行 `npm run sign:firefox`，产物在 `dist/signed/`
 

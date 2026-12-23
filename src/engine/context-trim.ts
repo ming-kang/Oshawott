@@ -1,21 +1,15 @@
-// Request-shaping only, wired from the browser extension's beforeRequest hook: durable history is untouched.
-// Superseded page reads shrink to a stub and old screenshots leave a note, so each request carries the reads
-// that still matter — the model no longer sees a snapshot the same-scope later read replaced.
-
 import type { Message, ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
 import { readToolDetails } from "../tools/details.ts";
 
 const KEEP_SCREENSHOTS = 3;
 const SCREENSHOT_CHUNK = 3;
 
-/** Sorted-key JSON: scope arguments compare by content, not by the order the model wrote them. */
 const canonical = (value: unknown): string =>
 	JSON.stringify(value, (_key, each) =>
 		each !== null && typeof each === "object" && !Array.isArray(each)
 			? Object.fromEntries(Object.keys(each as Record<string, unknown>).sort().map((key) => [key, (each as Record<string, unknown>)[key]]))
 			: each);
 
-/** Pre-discriminator results persisted the URL only in the tool's header. Never scan the page body. */
 function legacyReadHeader(message: ToolResultMessage, snapshot: boolean) {
 	const lines = message.content.find((part) => part.type === "text")?.text.split("\n", 3) ?? [];
 	const start = lines[0]?.startsWith("Note: the target tab is now on ") ? 1 : 0;
@@ -26,11 +20,7 @@ function legacyReadHeader(message: ToolResultMessage, snapshot: boolean) {
 	return { url: url.slice(5), title: title?.slice(7) };
 }
 
-/**
- * A copy of `messages` — never a mutation of it — where every page read a later same-scope read replaced is
- * stubbed to its Title/URL lines plus a note, and all but the newest three screenshots are removed in chunks
- * of three for prompt-cache stability. Returns the same array when nothing applies.
- */
+/** Screenshots are removed in chunks for prompt-cache stability. */
 export function trimPageReads(messages: readonly Message[]): readonly Message[] {
 	const calls = new Map<string, ToolCall>();
 	for (const message of messages) {

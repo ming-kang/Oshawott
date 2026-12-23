@@ -38,7 +38,7 @@ jobs:
           node-version: 26
           cache: npm
       - run: npm ci
-      # Firefox comes with the runner; Chromium is Playwright's, as on a developer machine.
+      # Firefox comes with the runner.
       - if: matrix.browser == 'chromium'
         run: npx --yes playwright@1 install --with-deps chromium
       - run: npm run smoke:${{ matrix.browser }}
