@@ -7,6 +7,8 @@ import { modelApi, TEST_DOWNLOAD, TEST_LARGE_DOWNLOAD, testSite } from "./lib/si
 import { checklist, until } from "./lib/smoke.mjs";
 
 const { step, finish } = checklist();
+// A `tab` target reports the same URL but cannot evaluate.
+const isEngine = (target) => target.type() === "background_page" && target.url().endsWith("/engine.html");
 const artifacts = await freshDir("test", "chromium");
 const downloads = join(artifacts, "downloads");
 await mkdir(downloads);
@@ -35,7 +37,7 @@ try {
 		panel.$$eval(".provider[data-provider]", (rows) => (rows.length ? rows.map((r) => r.dataset.provider) : undefined)),
 	);
 	await panel.click("#settings-back");
-	const offscreen = await browser.waitForTarget((t) => t.url().endsWith("/engine.html"), { timeout: 5_000 });
+	const offscreen = await browser.waitForTarget(isEngine, { timeout: 5_000 });
 	step("panel ↔ Engine (offscreen) over a Port", providers.includes("demo") && !providers.includes("anthropic"), providers.join(", "));
 
 	const chip = await until("the tab chip", () => panel.$eval("#tab-chip .name", (n) => n.textContent || undefined));
@@ -145,8 +147,8 @@ try {
 	await panel.click("#files-back");
 
 	await evaluateIn(worker, "chrome.offscreen.closeDocument()");
-	await until("the old Engine gone", async () => !(await browser.targets()).some((t) => t.url().endsWith("/engine.html")) || undefined, 5_000);
-	await until("a new Engine", async () => (await browser.targets()).some((t) => t.url().endsWith("/engine.html")) || undefined);
+	await until("the old Engine gone", async () => !(await browser.targets()).some(isEngine) || undefined, 5_000);
+	await until("a new Engine", async () => (await browser.targets()).some(isEngine) || undefined);
 	await panel.click("#files-toggle");
 	await until("files on the new Engine", () => panel.$$eval(".file-row", (rows) => rows.length === 2 || undefined));
 	await panel.click('.file-row[data-path="items.json.stats.json"] .file-download');
@@ -284,7 +286,7 @@ try {
 
 	const nativeTab = await browser.newPage();
 	await nativeTab.goto(`${site.url}native`);
-	const engine = await browser.waitForTarget((t) => t.url().endsWith("/engine.html"), { timeout: 5_000 });
+	const engine = await browser.waitForTarget(isEngine, { timeout: 5_000 });
 	const nativeId = await panel.evaluate(async (url) => (await chrome.tabs.query({ url }))[0]?.id, `${site.url}native`);
 	const call = (method, args = {}) => evaluateIn(engine, `oshawott.browser(${JSON.stringify(method)}, ${JSON.stringify({ tabId: nativeId, ...args })})`);
 	const page = (method, args) => callPage(engine, nativeId, method, args);
