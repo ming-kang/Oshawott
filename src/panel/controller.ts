@@ -149,7 +149,6 @@ export class PanelController {
 		}
 	}
 
-	/** Every way to put a message to the model names the tab the user is on. */
 	#targetTab() {
 		const tab = this.tabs.current.value;
 		return tab?.available ? { tabId: tab.id } : {};
@@ -215,7 +214,6 @@ export class PanelController {
 		download(bytes, path.split("/").at(-1) || "download");
 	}
 
-	/** Handles a click on a [data-file-action] button in rendered Markdown or a tool card. */
 	followFileLink(event: MouseEvent) {
 		const button = (event.target as Element).closest<HTMLElement>("[data-file-action]");
 		const path = button?.closest<HTMLElement>("[data-file]")?.dataset.file;

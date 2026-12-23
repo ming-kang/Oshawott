@@ -4,7 +4,6 @@ const AT_END = 24;
 const NEAR_END = 72;
 const LEAVING_KEYS = new Set(["PageUp", "ArrowUp", "Home"]);
 
-/** Where the reader is in the thread: held at its end until they move away from it. */
 export class ThreadScroll {
 	readonly scroller = shallowRef<HTMLElement>();
 	readonly thread = shallowRef<HTMLElement>();
@@ -21,13 +20,12 @@ export class ThreadScroll {
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: smooth ? "smooth" : "auto" });
 	}
 
-	/** Runs `load`, which adds entries above the reader, without moving what they are looking at. */
-	async hold(load: () => Promise<unknown>) {
+	async keepPositionWhile(prepend: () => Promise<unknown>) {
 		const scroller = this.scroller.value;
 		const thread = this.thread.value;
 		const height = scroller?.scrollHeight ?? 0;
 		const top = scroller?.scrollTop ?? 0;
-		await load();
+		await prepend();
 		await nextTick();
 		if (scroller && this.thread.value === thread) scroller.scrollTop = top + scroller.scrollHeight - height;
 	}
@@ -42,8 +40,7 @@ export class ThreadScroll {
 		document.body.toggleAttribute("data-scrolled", (this.scroller.value?.scrollTop ?? 0) > 2);
 	};
 
-	/** Call during setup of the component that renders the scroller. */
-	connect() {
+	useInSetup() {
 		const listeners = new AbortController();
 		onMounted(() => this.#listen(this.scroller.value!, listeners.signal));
 		onBeforeUnmount(() => listeners.abort());

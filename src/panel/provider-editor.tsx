@@ -8,10 +8,10 @@ import { LoginCard } from "./login-card.tsx";
 import { Field, ModelEditor } from "./provider-models.tsx";
 import { changedModels, editImpact, removalOptions } from "./provider-usage.tsx";
 import { baseUrlPlaceholder, defaultModel, endpointUrl, providerNotice, providerRank, useFirstConnection } from "./provider-utils.ts";
-import { errorMessage, toast, toastError, useAction, useCombobox } from "./ui.ts";
+import { errorMessage, toast, useAction, useCombobox } from "./ui.ts";
 
 type ProviderKind = "builtin" | "custom";
-type FetchState = { kind: "idle" } | { kind: "loading" } | { kind: "error"; message: string } | { kind: "results"; models: ModelConfig[]; truncated: boolean };
+type FetchState = { kind: "idle" } | { kind: "error"; message: string } | { kind: "results"; models: ModelConfig[]; truncated: boolean };
 const context = BACKGROUND_CONTEXT;
 
 export const ProviderEditorSheet = defineComponent({
@@ -140,14 +140,12 @@ export const ProviderEditorSheet = defineComponent({
 			closeFetch();
 		};
 		const probeCustomModels = async () => {
-			if (busy.value || fetchState.value.kind === "loading") return;
+			if (busy.value) return;
 			const baseUrl = endpointUrl(draft.api, draft.baseUrl);
 			if (!baseUrl) return refuse("fetch", draft.baseUrl.trim() ? t("settings.endpointInvalid") : undefined);
 			checked.value = undefined;
 			await fetching.run(async () => {
-				fetchState.value = { kind: "loading" };
-				fetchChecked.value = new Set();
-				fetchSearch.value = "";
+				closeFetch();
 				try {
 					const result = await controller.engine.providers.probeModels({
 						...(summary() ? { provider: id } : {}), baseUrl, api: draft.api, ...(key.value.trim() ? { key: key.value.trim() } : {}),
@@ -157,8 +155,7 @@ export const ProviderEditorSheet = defineComponent({
 					sheet.value?.querySelector("#provider-fetch-panel")?.scrollIntoView({ block: "nearest" });
 					sheet.value?.querySelector<HTMLInputElement>("#provider-fetch-search")?.focus({ preventScroll: true });
 				} catch (error) {
-					if (fetchState.value.kind === "loading") fetchState.value = { kind: "error", message: errorMessage(error) };
-					else toastError(error);
+					fetchState.value = { kind: "error", message: errorMessage(error) };
 				}
 			});
 		};
@@ -249,7 +246,7 @@ export const ProviderEditorSheet = defineComponent({
 			<section class="sheet" id="provider-editor" role="dialog" aria-modal="true" aria-labelledby="provider-editor-title" data-busy={String(busy.value)} ref={sheet}>
 				<div class="panel-head">
 					<button class="icon-btn" id="provider-back" type="button" title={t("back")} aria-label={t("back")} onClick={() => controller.openSettings()}><Icon name="back" size={18} /></button>
-					<span class="panel-title" id="provider-editor-title">{t(kindLocked.value ? "settings.editProvider" : "settings.addProvider")}</span>
+					<span class="panel-title" id="provider-editor-title">{kindLocked.value ? currentSummary.value?.name : t("settings.addProvider")}</span>
 					{!keyFieldHidden.value && <button class="btn primary small" id="provider-save" type="button" disabled={busy.value} onClick={save}>
 						{saving.pending.value && <span class="spinner" />}{t("save")}
 					</button>}
@@ -260,9 +257,9 @@ export const ProviderEditorSheet = defineComponent({
 						onChoose={changeKind} />}
 					<div class="provider-editor-form">
 						{kind.value === "builtin" ? (
-							chosen.value ? <div class="provider-chosen" id="builtin-provider-chosen" data-provider={chosen.value.id}>
-								<span class="provider-chosen-name">{chosen.value.name}</span>
-								{!kindLocked.value && (loginSession.value === undefined || loginSession.value.status === "failed") && <button class="btn small" id="builtin-provider-change" type="button" disabled={busy.value}
+							chosen.value ? !kindLocked.value && <div class="provider-chosen" id="builtin-provider-chosen" data-provider={chosen.value.id}>
+								<span class="provider-name">{chosen.value.name}</span>
+								{(loginSession.value === undefined || loginSession.value.status === "failed") && <button class="btn small" id="builtin-provider-change" type="button" disabled={busy.value}
 									onClick={() => void controller.overlays.leave(dirty(), () => {
 										builtinId.value = key.value = "";
 										void nextTick(() => searchInput.value?.focus({ preventScroll: true }));
@@ -308,7 +305,7 @@ export const ProviderEditorSheet = defineComponent({
 						{kind.value === "builtin" && <LoginCard controller={controller} provider={currentSummary.value} onSignOut={remove} onSignedIn={signedIn} />}
 					</div>
 					{kind.value === "builtin" && currentSummary.value?.configured && <section id="provider-discovery">
-						<div class="section-heading"><h3>{t("settings.discoveredModels")}</h3><button class="btn small" id="builtin-provider-refresh" type="button"
+						<div class="section-heading"><h3>{t("settings.models")}</h3><button class="btn small" id="builtin-provider-refresh" type="button"
 							disabled={busy.value || currentSummary.value.refreshing} onClick={() => void discover()}>
 							{refreshing.pending.value && <span class="spinner" />}{t(currentSummary.value.refreshing ? "settings.discovering" : "settings.getModels")}</button></div>
 						{currentSummary.value.models.length > 0 && <div class="card provider-models" id="provider-discovered-models">
@@ -319,7 +316,7 @@ export const ProviderEditorSheet = defineComponent({
 					</section>}
 					{kind.value === "custom" && <section id="provider-custom-models">
 						<div class="section-heading"><h3>{t("settings.models")}</h3><div class="section-heading-actions">
-							<button class="btn small" id="provider-refresh" type="button" disabled={busy.value} onClick={() => void probeCustomModels()}>{t(fetchState.value.kind === "loading" ? "settings.discovering" : "settings.getModels")}</button>
+							<button class="btn small" id="provider-refresh" type="button" disabled={busy.value} onClick={() => void probeCustomModels()}>{t(fetching.pending.value ? "settings.discovering" : "settings.getModels")}</button>
 							<button class="btn small" id="provider-add-model" type="button" onClick={() => {
 								draft.models.push(defaultModel());
 								void nextTick(() => document.querySelector<HTMLInputElement>("#provider-manual-models details:last-child input")?.focus());
@@ -329,7 +326,7 @@ export const ProviderEditorSheet = defineComponent({
 							<div class="provider-fetch-head">
 								{fetchState.value.kind === "results" ? <input class="input" id="provider-fetch-search" type="search" autocomplete="off" spellcheck="false" placeholder={t("model.search")}
 									aria-label={t("model.search")} value={fetchSearch.value} onInput={(event) => { fetchSearch.value = (event.target as HTMLInputElement).value; }} />
-									: <p class="provider-status" id="provider-fetch-status" role="status" data-error={String(fetchState.value.kind === "error")}>{fetchState.value.kind === "error" ? fetchState.value.message : t("settings.discovering")}</p>}
+									: <p class="provider-status" id="provider-fetch-status" role="alert" data-error="true">{fetchState.value.message}</p>}
 								<button class="icon-btn small" id="provider-fetch-close" type="button" title={t("cancel")} aria-label={t("cancel")} onClick={closeFetch}><Icon name="x" size={14} /></button>
 							</div>
 							{fetchState.value.kind === "results" && <>

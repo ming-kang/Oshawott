@@ -133,9 +133,12 @@ export const ChatActionsMenu = defineComponent({
 		const ask = (event: MouseEvent, action: "reset" | "remove") => {
 			const reset = action === "reset";
 			const { controller, chat } = props;
+			const title = chat.title || t("chat.untitled");
+			const status = controller.store.chats.value.flatMap(({ versions }) => versions).find(({ id }) => id === chat.current)?.status;
+			const queued = controller.session.id === chat.current && controller.store.queue.value.length > 0;
+			const working = queued || (status !== undefined && status !== "idle" && status !== "failed");
 			controller.overlays.confirm(event, {
-				subject: t(reset ? "chat.resetTitle" : "deleteTitle", chat.title || t("chat.untitled")),
-				message: t(reset ? "chat.resetHint" : "chat.deleteHint"),
+				subject: t(!reset ? "deleteTitle" : working ? "chat.resetWorkingTitle" : "chat.resetTitle", title),
 				action: t(reset ? "chat.reset" : "delete"),
 				run: async () => {
 					if (reset) {

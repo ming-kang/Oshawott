@@ -75,7 +75,7 @@ export const MessageQueue = defineComponent({
 				const result = await controller.session.opened.updateQueued({
 					id: item.id, text: draft.text.trim(), requestId: draft.requestId,
 					attachments: draft.picker.items.map(pendingInput), removeAttachments: [...draft.removed],
-				}, controllerContext);
+				}, BACKGROUND_CONTEXT);
 				if (editing.value !== draft) return;
 				if (result === "not_found") return toast(t("queue.unavailable"), "error");
 				closeEditor();
@@ -128,7 +128,7 @@ export const MessageQueue = defineComponent({
 							<button class="queue-mode" type="button" data-action="mode" aria-disabled={pending.value}
 								title={action} aria-label={`${modeLabel(item.mode)} · ${action}`}
 								onClick={() => void perform(async () => {
-									const result = await controller.session.opened.updateQueued({ id: item.id, whenBusy: other }, controllerContext);
+									const result = await controller.session.opened.updateQueued({ id: item.id, whenBusy: other }, BACKGROUND_CONTEXT);
 									if (result !== "updated") toast(t("queue.unavailable"), "error");
 								})}>{modeLabel(item.mode)}</button>
 							<div class="queue-copy"><div class="queue-text">{inputOf(item).text}</div>
@@ -139,7 +139,7 @@ export const MessageQueue = defineComponent({
 								onClick={() => edit(item.id)}><Icon name="compose" size={14} /></button>
 							<button class="icon-btn small queue-cancel" type="button" title={t("queue.cancel")} aria-label={t("queue.cancel")} disabled={pending.value}
 								onClick={() => void perform(async () => {
-									const result = await controller.session.opened.cancelQueued({ id: item.id }, controllerContext);
+									const result = await controller.session.opened.cancelQueued({ id: item.id }, BACKGROUND_CONTEXT);
 									if (result !== "aborted") toast(t("queue.unavailable"), "error");
 								})}><Icon name="x" size={14} /></button>
 						</>
@@ -150,14 +150,12 @@ export const MessageQueue = defineComponent({
 
 		return () => (
 			<section class="queue" id="queue" aria-label={t("queue.title")} hidden={!controller.store.queue.value.length && !missing.value}>
-				{controller.store.queue.value.length > 0 && <div class="queue-head"><strong>{t("queue.count", controller.store.queue.value.length)}</strong>
-					{failed.value && <button class="btn small queue-continue" type="button" disabled={pending.value || !controller.store.ready.value}
+				{failed.value && controller.store.queue.value.length > 0 && <div class="queue-head">
+					<button class="btn small queue-continue" type="button" disabled={pending.value || !controller.store.ready.value}
 						onClick={() => void perform(() => controller.retry())}>
-						<Icon name="refresh" size={13} />{t("queue.continue")}</button>}</div>}
+						<Icon name="refresh" size={13} />{t("queue.continue")}</button></div>}
 				<div class="queue-list">{(missing.value ? [missing.value, ...controller.store.queue.value] : controller.store.queue.value).map(row)}</div>
 			</section>
 		);
 	},
 });
-
-const controllerContext = BACKGROUND_CONTEXT;

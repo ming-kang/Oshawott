@@ -18,7 +18,7 @@ const HistoryButton = defineComponent({
 	},
 	setup(props) {
 		const { pending, run } = useAction();
-		const load = () => run(() => props.controller.scroll.hold(() =>
+		const load = () => run(() => props.controller.scroll.keepPositionWhile(() =>
 			props.item.kind === "gap" ? props.controller.store.fillGap(props.item.gap) : props.controller.store.loadEarlier()));
 		return () => <button class="btn small transcript-history" type="button" disabled={pending.value} onClick={() => void load()}>
 			{pending.value && <span class="spinner" />}{t("transcript.loadEarlier")}</button>;
@@ -88,7 +88,8 @@ export const Transcript = defineComponent({
 			const busy = store.busy.value;
 			const retry = live?.generation?.retry;
 			const failure = !busy ? live?.runFailure : undefined;
-			const empty = !hasVisibleAnswer(items.value) && !busy;
+			const fresh = session.loaded && session.status === "new";
+			const empty = view ? !hasVisibleAnswer(items.value) && !busy : fresh;
 			const running = (live?.tools ?? []).some((slot) => slot.status === "running");
 			const partial = items.value.some((item) => item.kind === "live");
 			const { rows, lastError } = model.value;
@@ -105,9 +106,8 @@ export const Transcript = defineComponent({
 							</summary>
 							<div class="run-fold-body">{entry.items.map(({ item, notice, forkFrom }) => row(item, notice, forkFrom))}</div>
 						</details>
-					) : row(entry.row.item, entry.row.notice, entry.row.forkFrom)) : session.loaded && session.status === "new" ? null : <div class="connecting"><span class="spinner" />{t("connecting")}</div>}
-					{view && empty && <EmptyState controller={props.controller} />}
-					{!view && session.loaded && session.status === "new" && <EmptyState controller={props.controller} />}
+					) : row(entry.row.item, entry.row.notice, entry.row.forkFrom)) : !fresh && <div class="connecting"><span class="spinner" />{t("connecting")}</div>}
+					{empty && <EmptyState controller={props.controller} />}
 					{busy && !partial && !running && !retry && <div class="typing" role="status"><span /><span>{t("thinking.live")}</span></div>}
 					{retry && lastError === undefined && <ErrorNotice controller={props.controller} tone="warn" raw={retry.error} retryAt={retry.at} />}
 					{live?.compactions?.length ? <div class="divider" data-live="true"><span>{t("live.compacting")}</span></div> : null}

@@ -29,23 +29,21 @@ export const SettingsSheet = defineComponent({
 		});
 		const providerRow = (provider: ProviderSummary) => {
 			const notice = providerNotice(provider);
-			const edit = () => controller.openProviderEditor(provider.id);
 			const retry = () => refresh.run(async () => {
 				await controller.engine.providers.refreshProvider({ provider: provider.id }, context);
 				connection.refreshed(provider);
 			});
 			return (
 				<div class="provider" data-provider={provider.id} key={provider.id}>
-					<button class="setting-row provider-head" type="button" aria-haspopup="dialog" aria-label={provider.configured ? provider.name : `${provider.name}: ${t("settings.notConfigured")}`} onClick={edit}>
+					<button class="setting-row provider-head" type="button" aria-haspopup="dialog" onClick={() => controller.openProviderEditor(provider.id)}>
 						<span class="provider-name">{provider.name}</span>
 						{!provider.configured && <span class="pill">{t("settings.notConfigured")}</span>}
 						<Icon name="chevron" size={14} />
 					</button>
 					{notice && <div class="provider-notice">
 						<span role="status" class="provider-status" data-error={String(!provider.refreshing && provider.discoveryFailed)}>{notice}</span>
-						{!provider.refreshing && (provider.kind === "builtin" ? (
-							<button type="button" class="btn small" disabled={refresh.pending.value} onClick={retry}>{t("failure.retry")}</button>
-						) : <button type="button" class="btn small" onClick={edit}>{t("settings.editProvider")}</button>)}
+						{!provider.refreshing && provider.kind === "builtin" &&
+							<button type="button" class="btn small" disabled={refresh.pending.value} onClick={retry}>{t("failure.retry")}</button>}
 					</div>}
 				</div>
 			);
@@ -85,8 +83,8 @@ export const SettingsSheet = defineComponent({
 		});
 		const preference = (key: Preference) => (
 			<label class="setting-row">
-				<span class="setting-label" aria-hidden="true">{t(`settings.${key}`)}<small id={`settings-${key}-hint`}>{t(`settings.${key}.hint`)}</small></span>
-				<input type="checkbox" id={`settings-${key}`} aria-label={t(`settings.${key}`)} aria-describedby={`settings-${key}-hint`} checked={controller.store.preferences.value[key]}
+				<span>{t(`settings.${key}`)}</span>
+				<input type="checkbox" id={`settings-${key}`} checked={controller.store.preferences.value[key]}
 					disabled={preferencePending.value || !controller.session.engine}
 					onChange={(event) => {
 						const enabled = (event.target as HTMLInputElement).checked;
@@ -177,7 +175,7 @@ export const SettingsSheet = defineComponent({
 										if (instructionsForcedOpen.value && !details.open) details.open = true;
 									}}>
 									<summary class="setting-row">
-										<span class="setting-label"><span id="settings-instructions-label">{t("settings.instructions")}</span><small>{t("settings.instructions.hint")}</small></span>
+										<span id="settings-instructions-label">{t("settings.instructions")}</span>
 										<Icon name="chevron" size={14} />
 									</summary>
 									<div class="fold-body">
@@ -226,7 +224,7 @@ export const SettingsSheet = defineComponent({
 										onChoose={chooseLanguage} />
 								</div>
 								<div class="setting-row" id="settings-tool-errors">
-									<span class="setting-label">{toolErrors ? t("settings.toolErrorsCount", toolErrors) : t("settings.toolErrors")}<small>{t("settings.toolErrors.hint")}</small></span>
+									<span class="setting-label">{t("settings.toolErrors", toolErrors)}</span>
 									<button class="btn small ghost" id="tool-errors-clear" type="button" aria-haspopup="dialog"
 										disabled={!toolErrors || !controller.session.engine} onClick={clearToolErrors}>{t("settings.toolErrorsClear")}</button>
 									<button class="btn small" id="tool-errors-export" type="button"

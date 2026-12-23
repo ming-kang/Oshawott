@@ -4,7 +4,7 @@ import { t } from "../i18n/index.ts";
 import { prettyJson } from "../json.ts";
 import { codeBlock } from "../tool-highlight.ts";
 import { h } from "../ui.ts";
-import { clampedText, count, detailsOf, hostPathOf, joined, kvRows, record, type ToolArgs, type ToolBodyView, type ToolResult, type ToolView, withError } from "./view.ts";
+import { clampedText, count, detailsOf, hostPathOf, joined, kvRows, record, stacked, type ToolArgs, type ToolBodyView, type ToolResult, type ToolView, withError } from "./view.ts";
 
 const pathMeta = (args: ToolArgs): string => String(args.path ?? "");
 const fetchStatusMeta = (details: unknown): string | undefined => {
@@ -17,14 +17,10 @@ const fetchBody = (args: ToolArgs, result?: ToolResult): ToolBodyView | undefine
 	const url = typeof args.url === "string" ? args.url : "";
 	const method = typeof args.method === "string" ? args.method : "GET";
 	const saveTo = typeof args.saveTo === "string" ? args.saveTo : undefined;
-	if (!result) {
-		const kv = kvRows([[method, url || undefined, true], ["saveTo", saveTo, true]]);
-		return kv ? { label: hostPathOf(url) || undefined, content: h("div", { class: "tool-view" }, kv), copyText: url } : undefined;
-	}
-	if (result.isError) {
-		const kv = kvRows([[method, url || undefined, true], ["saveTo", saveTo, true]]);
-		const content = withError(kv ? h("div", { class: "tool-view" }, kv) : undefined, result);
-		return content ? { label: hostPathOf(url) || undefined, content, copyText: result.text } : undefined;
+	if (!result || result.isError) {
+		const kv = kvRows([[method, url, true], ["saveTo", saveTo, true]]);
+		const content = withError(kv && h("div", { class: "tool-view" }, kv), result);
+		return content && { content, copyText: result?.text ?? url };
 	}
 	const details = detailsOf(result, "fetch");
 	if (!details) return undefined;
@@ -35,10 +31,10 @@ const fetchBody = (args: ToolArgs, result?: ToolResult): ToolBodyView | undefine
 		h("div", { class: "tv-status" }, details.headline),
 		rest ? (pretty !== undefined ? codeBlock(clampedText(pretty), "json", "tool-code") : h("pre", { class: "tv-preview" }, clampedText(rest))) : null,
 	);
-	return { label: fetchStatusMeta(result.details) ?? (hostPathOf(url) || undefined), content, copyText: result.text };
+	return { content, copyText: result.text };
 };
 
-const lsBody = (args: ToolArgs, result?: ToolResult): ToolBodyView | undefined => {
+const lsBody = (_args: ToolArgs, result?: ToolResult): ToolBodyView | undefined => {
 	const listing = detailsOf(result, "ls");
 	if (!listing) return undefined;
 	const content = h("div", { class: "tool-view" },
@@ -48,10 +44,10 @@ const lsBody = (args: ToolArgs, result?: ToolResult): ToolBodyView | undefined =
 					h("span", { class: entry.kind === "directory" ? "tv-name mono dir" : "tv-name mono" }, entry.kind === "directory" ? `${entry.path}/` : entry.path),
 					entry.kind === "file" ? h("span", { class: "tv-size" }, formatBytes(entry.size)) : null,
 				)),
-				listing.limit ? h("div", { class: "tv-note" }, `[Stopped at ${listing.limit} entries.]`) : null,
+				listing.limit ? h("div", { class: "tv-note" }, t("truncated")) : null,
 			),
 	);
-	return { label: String(args.path ?? "/workspace"), content, copyText: result?.text };
+	return { content, copyText: result?.text };
 };
 
 const readBody = (args: ToolArgs, result?: ToolResult): ToolBodyView | undefined => {
@@ -64,8 +60,7 @@ const readBody = (args: ToolArgs, result?: ToolResult): ToolBodyView | undefined
 		: h("div", { class: "tool-view" }, h("div", { class: "tv-note" }, notes[0] ?? t("tool.emptyFile")));
 	const extraNotes = result.text && notes.length ? h("div", { class: "tv-footer-note" }, notes.join(" · ")) : null;
 	return {
-		label: path || undefined,
-		content: extraNotes ? h("div", { class: "tv-stack" }, body, extraNotes) : body,
+		content: extraNotes ? stacked(body, extraNotes) : body,
 		copyText: result.text,
 	};
 };
@@ -74,17 +69,12 @@ const writeBody = (args: ToolArgs, result?: ToolResult): ToolBodyView | undefine
 	if (typeof args.content !== "string") return undefined;
 	const path = String(args.path ?? "");
 	const language = path ? languageForPath(path) : undefined;
-	const bytes = new TextEncoder().encode(args.content).length;
 	const body = args.content
 		? codeBlock(clampedText(args.content), language, "tool-code")
 		: h("div", { class: "tool-view" }, h("div", { class: "tv-note" }, t("tool.emptyFile")));
 	const content = withError(body, result);
 	if (!content) return undefined;
-	return {
-		label: joined(path, formatBytes(bytes)),
-		content,
-		copyText: args.content,
-	};
+	return { content, copyText: args.content };
 };
 
 function renderDiffLines(diff: string): HTMLElement {
@@ -122,14 +112,12 @@ function editsToDiff(edits: unknown): string | undefined {
 }
 
 const editBody = (args: ToolArgs, result?: ToolResult): ToolBodyView | undefined => {
-	const path = String(args.path ?? "");
 	const details = record(result?.details);
 	const diff = typeof details?.diff === "string" ? details.diff : editsToDiff(args.edits);
 	const diffNode = diff ? renderDiffLines(clampedText(diff)) : undefined;
 	const content = withError(diffNode, result);
 	if (!content) return undefined;
 	return {
-		label: path || undefined,
 		content,
 		copyText: typeof details?.patch === "string" ? details.patch : (diff ?? result?.text ?? ""),
 	};

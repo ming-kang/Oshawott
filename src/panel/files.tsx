@@ -248,7 +248,7 @@ export const FilesSheet = defineComponent({
 									expanded={previewPath.value === file.path}
 									onToggle={() => { previewPath.value = previewPath.value === file.path ? undefined : file.path; }} />
 							))
-								: !loading.value && <div class="files-empty" role="status"><Icon name="folder" size={30} /><strong>{t("files.empty")}</strong></div>}
+								: !loading.value && <div class="files-empty" role="status"><Icon name="folder" size={30} /><span>{t("files.empty")}</span></div>}
 					</div>
 				</div>
 			</section>

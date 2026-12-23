@@ -1,7 +1,7 @@
 import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, shallowRef, watch, type PropType } from "vue";
 import type { ChatStatus, ChatSummary } from "../contracts/chat.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
-import { approvalVersion, ATTENTION, groupChats } from "./chat-groups.ts";
+import { nextApprovalVersion, ATTENTION, groupChats } from "./chat-groups.ts";
 import { Icon } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { t } from "./i18n/index.ts";
@@ -20,7 +20,6 @@ function armMidnightTick() {
 		armMidnightTick();
 	}, next.getTime() - now.getTime());
 }
-
 
 const context = BACKGROUND_CONTEXT;
 const SEARCH_THRESHOLD = 6;
@@ -265,7 +264,7 @@ export const ChatDrawer = defineComponent({
 				<div class="chat-list">
 					{entries.value.length ? <div role="list">{entries.value.map(({ chat, status, heading }) => (
 						<ChatRow controller={props.controller} chat={chat} status={status} current={chat.id === store.chat.value?.id}
-							approval={approvalVersion(chat, session.id)} heading={heading} query={query.value} key={chat.id} />
+							approval={nextApprovalVersion(chat, session.id)} heading={heading} query={query.value} key={chat.id} />
 					))}</div> : <div class="list-empty" role="status">{t(query.value.trim() ? "chat.noMatch" : "chat.none")}</div>}
 				</div>
 			</aside>

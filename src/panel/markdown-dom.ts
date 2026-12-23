@@ -115,7 +115,6 @@ class ImageView {
 	}
 }
 
-/** The panel handles clicks on [data-file-action]; see PanelController.followFileLink. */
 function fileLink(): { element: HTMLElement; label: HTMLElement; point(path: string): void } {
 	const label = h("span", { class: "md-file-label" });
 	const open = h("button", { class: "md-file-open", type: "button", "data-file-action": "open" }, icon("file", 14), label);

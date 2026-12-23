@@ -2,7 +2,7 @@ import { computed, shallowRef, type ComputedRef, type ShallowRef } from "vue";
 import type { AgentState, InboxItem, InboxState, LiveState } from "@earendil-works/pi-durable";
 import type { Watchable } from "@earendil-works/chord/watch";
 import { ConversationTranscript, type TranscriptItem as DurableTranscriptItem, type TranscriptView } from "@earendil-works/pi-durable";
-import type { ApprovalView, ChatSummary } from "../contracts/chat.ts";
+import type { ChatSummary } from "../contracts/chat.ts";
 import type { ChatConfiguration, LoginView, ModelRef, ProviderSummary, ThinkingLevel } from "../contracts/providers.ts";
 import { DEFAULT_BUSY_MODE, PREFERENCE_DEFAULTS, type BusyMode, type Preferences } from "../contracts/settings.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
@@ -36,7 +36,6 @@ export class PanelStore {
 	readonly thinkingFor: (model: ModelRef | undefined) => ThinkingLevel;
 	readonly busyMode = shallowRef<BusyMode>(DEFAULT_BUSY_MODE);
 	readonly ready: ComputedRef<boolean>;
-	/** The chat whose version is open. */
 	readonly chat: ComputedRef<ChatSummary | undefined>;
 	readonly live: ComputedRef<LiveState | undefined>;
 	readonly busy: ComputedRef<boolean>;

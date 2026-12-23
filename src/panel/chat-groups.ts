@@ -7,8 +7,7 @@ export const updatedAt = (chat: ChatSummary) => Math.max(...chat.versions.map((v
 const statusOf = (chat: ChatSummary): ChatStatus =>
 	ATTENTION.find((status) => chat.versions.some((version) => version.status === status)) ?? "idle";
 
-/** The next version after the open one that waits for an approval. */
-export function approvalVersion({ versions }: ChatSummary, open: number | undefined): number | undefined {
+export function nextApprovalVersion({ versions }: ChatSummary, open: number | undefined): number | undefined {
 	const start = versions.findIndex((version) => version.id === open) + 1;
 	return [...versions.slice(start), ...versions.slice(0, start)].find((version) => version.status === "approval" && version.id !== open)?.id;
 }

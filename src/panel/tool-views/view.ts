@@ -12,7 +12,6 @@ export interface ToolResult {
 }
 
 export interface ToolBodyView {
-	readonly label?: string;
 	readonly content: Node;
 	readonly copyText?: string;
 }
@@ -23,14 +22,11 @@ export interface ToolView {
 	readonly icon: IconName | ((args: ToolArgs) => IconName);
 	readonly label: string | ((args: ToolArgs) => string);
 	readonly argsMeta?: (args: ToolArgs) => string | undefined;
-	/** Asked only for a result that is not an error. */
 	readonly resultMeta?: (result: ToolResult, argsMeta: string) => string | undefined;
-	/** The path of the file a successful call saved. */
 	readonly savedFile?: (args: ToolArgs) => unknown;
 	readonly body?: (args: ToolArgs, result?: ToolResult) => ToolBodyView | undefined;
 }
 
-/** A tool's path argument relative to `/workspace`, as the panel's file calls take it. */
 export function chatFilePath(path: unknown): string | undefined {
 	if (typeof path !== "string") return undefined;
 	const relative = path.replace(/^\/workspace\//, "").replace(/^\.\//, "");
@@ -61,10 +57,10 @@ export function record(value: unknown): Record<string, unknown> | undefined {
 
 export const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
-export type KvRow = readonly [string, Node | string | undefined, boolean?];
+export type KvRow = readonly [string, string | undefined, boolean?];
 
 export function kvRows(rows: readonly KvRow[]): HTMLElement | undefined {
-	const present = rows.filter((row): row is readonly [string, Node | string, boolean?] => row[1] !== undefined && row[1] !== "");
+	const present = rows.filter((row): row is readonly [string, string, boolean?] => row[1] !== undefined && row[1] !== "");
 	if (!present.length) return undefined;
 	return h("div", { class: "tv-kv" }, ...present.map(([key, value, mono]) =>
 		h("div", { class: "tv-kv-row" },
@@ -74,23 +70,20 @@ export function kvRows(rows: readonly KvRow[]): HTMLElement | undefined {
 	));
 }
 
+export const stacked = (...blocks: Node[]) => h("div", { class: "tv-stack" }, ...blocks);
+
 export function withError(content: Node | undefined, result: ToolResult | undefined): Node | undefined {
 	if (!result?.isError) return content;
 	const errorPre = h("pre", { class: "tool-raw-pre error" }, clampedText(result.text));
-	if (!content) return errorPre;
-	return h("div", { class: "tv-stack" }, content, h("div", { class: "tool-divider" }), errorPre);
+	return content ? stacked(content, errorPre) : errorPre;
 }
 
-export const kvBody = (
-	buildRows: (args: ToolArgs, result?: ToolResult) => readonly KvRow[],
-	labelOf?: (args: ToolArgs, result?: ToolResult) => string | undefined,
-) => (args: ToolArgs, result?: ToolResult): ToolBodyView | undefined => {
+export const kvBody = (buildRows: (args: ToolArgs, result?: ToolResult) => readonly KvRow[]) => (args: ToolArgs, result?: ToolResult): ToolBodyView | undefined => {
 	const kv = kvRows(buildRows(args, result));
 	const view = kv ? h("div", { class: "tool-view" }, kv) : undefined;
 	const content = withError(view, result);
 	if (!content) return undefined;
 	return {
-		label: labelOf?.(args, result),
 		content,
 		copyText: result?.text || JSON.stringify(args, null, 2),
 	};

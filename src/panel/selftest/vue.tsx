@@ -112,7 +112,7 @@ export async function testVueComponents(fixture: HTMLElement, step: Step, escape
 		let attempts = 0;
 		const trigger = host.querySelector<HTMLButtonElement>(".sheet-overlay button")!;
 		trigger.onclick = (event) => overlays.confirm(event, {
-			subject: "Retry", message: "Retry after failure", action: "Apply",
+			subject: "Retry", action: "Apply",
 			run: async () => { if (++attempts === 1) throw new Error("Temporarily unavailable"); },
 		});
 		trigger.click();

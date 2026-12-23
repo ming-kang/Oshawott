@@ -60,8 +60,8 @@ export const ErrorNotice = defineComponent({
 			<div class="notice" data-tone={tone} data-reason={props.reason} role={role}>
 				<span class="notice-icon"><Icon name="alert" size={16} /></span>
 				<div class="notice-body">
-					<div class="notice-headline">{headline()}
-						{props.retryAt !== undefined && <span class="notice-retry">{t("live.retryIn", Math.max(0, Math.round((props.retryAt - now.value) / 1000)))}</span>}</div>
+					{!props.recovered && <div class="notice-headline">{headline()}
+						{props.retryAt !== undefined && <span class="notice-retry">{t("live.retryIn", Math.max(0, Math.round((props.retryAt - now.value) / 1000)))}</span>}</div>}
 					{description().summary && <div class="notice-summary">{description().summary}</div>}
 					<details class="notice-raw">
 						<summary><Icon name="chevron" size={13} />{t("error.showRaw")}</summary>

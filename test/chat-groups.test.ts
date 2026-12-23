@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChatStatus, ChatSummary } from "../src/contracts/chat.ts";
-import { approvalVersion, groupChats } from "../src/panel/chat-groups.ts";
+import { nextApprovalVersion, groupChats } from "../src/panel/chat-groups.ts";
 
 const at = (...parts: [number, number, number, number?, number?]) => new Date(...parts).getTime();
 const version = (id: number, updatedAt: number, status: ChatStatus = "idle") => ({ id, createdAt: updatedAt, updatedAt, status, fork: null });
@@ -37,5 +37,5 @@ test("a chat is listed by its versions' latest activity and most urgent status",
 	assert.deepEqual(groups.map((group) => [group.key, group.items.map(({ chat, status }) => [chat.id, status])]), [
 		["approval", [[1, "approval"]]], ["today", [[2, "running"]]], ["yesterday", [[3, "idle"]]],
 	]);
-	assert.deepEqual([approvalVersion(tides, undefined), approvalVersion(tides, 1), approvalVersion(tides, 4)], [1, undefined, 1]);
+	assert.deepEqual([nextApprovalVersion(tides, undefined), nextApprovalVersion(tides, 1), nextApprovalVersion(tides, 4)], [1, undefined, 1]);
 });

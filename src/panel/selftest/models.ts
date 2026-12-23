@@ -64,9 +64,9 @@ export async function testModelManagement(engine: EngineRefs, origin: string): P
 
 		phase = "testing Use built-in data on a custom model";
 		click("#provider-add-model");
-		await until(() => control("#provider-manual-models details:last-child input[placeholder='model-id']"));
+		await until(() => control("#provider-manual-models details:last-child input"));
 		const newModelEditor = control<HTMLDetailsElement>("#provider-manual-models details:last-child")!;
-		const newIdInput = newModelEditor.querySelector<HTMLInputElement>('input[placeholder="model-id"]')!;
+		const newIdInput = newModelEditor.querySelector<HTMLInputElement>("input")!;
 		newIdInput.value = "custom-sonnet";
 		newIdInput.dispatchEvent(new Event("input", { bubbles: true }));
 		newModelEditor.querySelector<HTMLButtonElement>(".model-use-builtin")!.click();

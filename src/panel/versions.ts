@@ -6,16 +6,15 @@ export type VersionSwitch = { slot: Slot; index: number; targets: readonly numbe
 
 const sameSlot = (a: Slot, b: Slot) => a.version === b.version && a.entry === b.entry;
 
-/** Which versions each user entry of `current` can switch to; `from` is the first loaded entry when earlier ones are missing. */
 export function versionSwitches(
-	versions: readonly ChatVersion[], current: number | undefined, users: readonly number[], from?: number,
+	versions: readonly ChatVersion[], current: number | undefined, users: readonly number[], firstLoaded?: number,
 ): Map<number, VersionSwitch> {
 	const switches = new Map<number, VersionSwitch>();
 	const byId = new Map(versions.map((version) => [version.id, version]));
 	const self = current === undefined ? undefined : byId.get(current);
 	if (!self || versions.length < 2) return switches;
 	const resent = (at: number | null) => {
-		if (from !== undefined && (at === null || from > at)) return undefined;
+		if (firstLoaded !== undefined && (at === null || firstLoaded > at)) return undefined;
 		return users.find((id) => at === null || id > at);
 	};
 	const slotOf = (entry: number): Slot => {

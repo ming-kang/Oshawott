@@ -211,11 +211,6 @@
 	font-weight: var(--weight-emphasis);
 }
 
-#confirm-message {
-	margin: 0;
-	color: var(--text-2);
-}
-
 .confirm-error {
 	color: var(--danger);
 }

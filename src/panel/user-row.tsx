@@ -49,7 +49,6 @@ const UserAttachment = defineComponent({
 					: failed.value ? <Icon name="alert" size={17} /> : isImageAttachment(props.attachment) ? <span class="attachment-loading"><span class="spinner" /></span> : <Icon name="file" size={18} />}
 				<span class="attachment-name">{props.attachment.name}</span>
 				<Icon name="download" size={14} />
-				{failed.value && <span class="sr-only">{t("files.download")}</span>}
 			</button>
 		);
 	},

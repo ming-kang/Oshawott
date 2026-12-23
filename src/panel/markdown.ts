@@ -16,7 +16,6 @@ export function safeImageUrl(value: string): string | undefined {
 	return url && /^https?:/i.test(url) ? url : undefined;
 }
 
-/** The chat file a link such as `sandbox:/workspace/report.md` names, relative to `/workspace`. */
 export function workspacePath(value: string): string | undefined {
 	const encoded = /^(?:sandbox:(?:\/\/)?|file:\/\/)?\/workspace\/(.+)$/i.exec(value.trim())?.[1];
 	if (!encoded) return;
@@ -63,7 +62,6 @@ function finalText(tokens: MarkdownToken[]): MarkdownToken[] {
 	});
 }
 
-/** Later reference/footnote definitions can change earlier nodes. */
 export function parseMarkdown(source: string, streaming = false): ParsedNode[] {
 	try {
 		return parseMarkdownToStructure(source, streaming ? streamingParser : finalParser, {

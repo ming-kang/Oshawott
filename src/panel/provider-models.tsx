@@ -96,13 +96,13 @@ export const ModelEditor = defineComponent({
 					<strong class="model-editor-title">{title.value}</strong>
 				</summary>
 				<div class="model-editor-grid">
-					<Field label={t("settings.modelId")}><input class="input" value={props.model.id} placeholder="model-id" aria-label={t("settings.modelId")} aria-invalid={props.invalid}
+					<Field label={t("settings.modelId")}><input class="input" value={props.model.id} aria-invalid={props.invalid}
 						onInput={(event) => { props.model.id = (event.target as HTMLInputElement).value; }} /></Field>
-					<Field label={t("settings.modelName")}><input class="input" value={props.model.name} placeholder={props.model.id || "Model"} aria-label={t("settings.modelName")}
+					<Field label={t("settings.modelName")}><input class="input" value={props.model.name} placeholder={props.model.id}
 						onInput={(event) => { props.model.name = (event.target as HTMLInputElement).value; }} /></Field>
-					<Field label={t("settings.contextWindow")}><input class="input" type="number" min={1} step={1} value={props.model.contextWindow} aria-label={t("settings.contextWindow")}
+					<Field label={t("settings.contextWindow")}><input class="input" type="number" min={1} step={1} value={props.model.contextWindow}
 						onInput={(event) => { props.model.contextWindow = Number((event.target as HTMLInputElement).value); }} /></Field>
-					<Field label={t("settings.maxTokens")}><input class="input" type="number" min={1} step={1} value={props.model.maxTokens} aria-label={t("settings.maxTokens")}
+					<Field label={t("settings.maxTokens")}><input class="input" type="number" min={1} step={1} value={props.model.maxTokens}
 						onInput={(event) => { props.model.maxTokens = Number((event.target as HTMLInputElement).value); }} /></Field>
 					<label class="vision-check"><input type="checkbox" checked={props.model.vision} onChange={(event) => { props.model.vision = (event.target as HTMLInputElement).checked; }} />{t("settings.visionCapable")}</label>
 					<div class="model-thinking"><span>{t("settings.supportedThinking")}</span><div class="thinking-checks">

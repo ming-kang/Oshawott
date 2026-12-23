@@ -18,7 +18,6 @@ export type ActiveOverlay = OverlayPlacement & { key: number; resumed?: boolean;
 
 export type Confirmation = {
 	subject: string;
-	message?: string;
 	action: string;
 	content?: (pending: boolean) => VNodeChild;
 	disabled?: () => boolean;
@@ -78,7 +77,7 @@ export class Overlays {
 
 	confirm(event: Event, request: Confirmation) {
 		if (this.confirmation.value) return;
-		// Give the native dialog a focus return target even for pointer activation.
+		// Firefox and Safari on macOS do not focus a clicked button, and the closing dialog restores the previous focus.
 		if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus({ preventScroll: true });
 		this.confirmation.value = request;
 	}

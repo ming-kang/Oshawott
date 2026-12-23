@@ -54,7 +54,7 @@ export async function testPanel(engine: EngineRefs, origin?: string) {
 	await until(() => options().length > 1);
 	step("Escape clears the provider filter before leaving the editor", !providerSearch.value && providerSearch.isConnected);
 	await pickBuiltin("groq");
-	step("the built-in provider list reveals additional Pi-AI providers", document.querySelector("#builtin-provider-chosen .provider-chosen-name")?.textContent === "Groq"
+	step("the built-in provider list reveals additional Pi-AI providers", document.querySelector("#builtin-provider-chosen .provider-name")?.textContent === "Groq"
 		&& !document.querySelector(".provider-picker") && !document.querySelector('.provider[data-provider="groq"]'));
 	click("#provider-kind-custom");
 	await until(() => document.querySelector("#provider-name"));

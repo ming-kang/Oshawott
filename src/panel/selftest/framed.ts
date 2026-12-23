@@ -16,7 +16,6 @@ async function outputOf(tool: string): Promise<string> {
 	return until(() => [...card.querySelectorAll(".tool-raw-pre")].at(-1)?.textContent);
 }
 
-/** The demo model clicks the first button of the page's snapshot, here in a frame from another site, below the fold of both. */
 export async function testFramedPage(origin: string) {
 	const { id, url } = (await ext.tabs.query({})).find((tab) => tab.url?.startsWith(origin))!;
 	try {

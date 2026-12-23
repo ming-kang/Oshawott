@@ -47,19 +47,11 @@ export async function testToolCards() {
 		&& Boolean(edit.element.querySelector('.tv-diff-line[data-kind="add"]'))
 		&& !edit.element.querySelector(".tool-panel-content")?.textContent?.includes('"edits"');
 	edit.element.querySelector<HTMLButtonElement>(".tool-toggle")?.click();
-	const rawToggleWorks = Boolean(edit.element.querySelector(".tool-raw-label"))
-		&& Boolean(edit.element.querySelector(".tool-panel-content")?.textContent?.includes('"edits"'));
+	const rawToggleWorks = Boolean(edit.element.querySelector(".tool-panel-content")?.textContent?.includes('"edits"'));
 
 	const write = new ToolCard("write", { path: "notes.md", content: "# Hello\nWorld" });
 	await open(write);
 	const writeOmitsJson = !write.element.querySelector(".tool-panel-content")?.textContent?.includes('"content"');
-
-	const press = new ToolCard("page_press", { modifiers: ["Shift"], key: "Escape" });
-	press.setResult(JSON.stringify({ ok: true }), false);
-	await open(press);
-	const pressHeadlessKeycaps = press.element.querySelectorAll(".tv-kbd").length === 2
-		&& !press.element.querySelector(".tool-panel-head")
-		&& press.element.querySelector<HTMLElement>(".tool-panel")?.dataset.headless === "true";
 
 	const dragged = new ToolCard("page_drag", { from: "b1", to: [4, 5] });
 	const draggedBefore = new ToolCard("page_drag", { ref: "b1", toX: 4, toY: 5 });
@@ -67,11 +59,6 @@ export async function testToolCards() {
 	const errorCard = new ToolCard("fetch", { url: "https://denied.example/" });
 	errorCard.setResult("<harness>\n[error] Connection refused\n</harness>", true);
 	const errorLine = errorCard.element.querySelector(".tool-error")?.textContent;
-
-	const rawOnlyResult = new ToolCard("tabs_list", {});
-	rawOnlyResult.setResult("Error: failed", true);
-	await open(rawOnlyResult);
-	const noDuplicateResultLabel = !rawOnlyResult.element.querySelector(".tool-raw-label");
 
 	const codeError = new ToolCard("codemode", { code: "return 1;" });
 	codeError.setResult("Script failed\nWall time 0.1 seconds\nOutput:\nScript error:\nError: boom", true);
@@ -150,10 +137,10 @@ export async function testToolCards() {
 		{ name: "inspect cards keep the target and how many elements were shown", ok: inspectArgs === ".item" && inspectMeta === `.item · ${t("tool.inspected", 1, 3)}`, detail: inspectMeta },
 		{ name: "shortened inspect cards say the preview is truncated and can switch to the original tool output", ok: Boolean(inspectPreview && inspectRaw) },
 		{ name: "snapshot metadata uses details, not model-facing JSON", ok: snapshotMeta === `UI title · ${t("tool.elements", 3)}` && untypedSnapshotIgnored, detail: snapshotMeta },
-		{ name: "edit and write cards render diff and file content cleanly with raw fallback toggle", ok: hasDiff && rawToggleWorks && writeOmitsJson && pressHeadlessKeycaps },
+		{ name: "edit and write cards render diff and file content cleanly with raw fallback toggle", ok: hasDiff && rawToggleWorks && writeOmitsJson },
 		{ name: "action cards show their places, also in chats from before `at`", ok: metaOf(dragged) === "b1 → 4, 5" && metaOf(draggedBefore) === metaOf(dragged), detail: metaOf(draggedBefore) },
 		{ name: "Transcript forwards result details to running and orphaned cards", ok: forwarded },
-		{ name: "failed cards surface the first error line under the summary", ok: errorLine === "Connection refused" && codeErrorLine === "Error: boom" && noDuplicateResultLabel, detail: `${errorLine} / ${codeErrorLine}` },
+		{ name: "failed cards surface the first error line under the summary", ok: errorLine === "Connection refused" && codeErrorLine === "Error: boom", detail: `${errorLine} / ${codeErrorLine}` },
 		{ name: "long tool runs fold into one counted group, still delivering results", ok: foldOk },
 	];
 }

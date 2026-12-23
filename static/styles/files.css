@@ -123,11 +123,6 @@
 	text-align: center;
 }
 
-.files-empty strong {
-	color: var(--text-2);
-	font: var(--font-ui);
-}
-
 .files-error {
 	display: flex;
 	align-items: flex-start;

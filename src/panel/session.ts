@@ -30,7 +30,6 @@ export class ChatSession {
 		this.#viewChanged = viewChanged;
 	}
 
-	/** Undefined until the panel first reaches the engine. */
 	get engine() {
 		return this.#engine.value;
 	}

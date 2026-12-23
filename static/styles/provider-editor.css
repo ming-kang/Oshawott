@@ -65,15 +65,6 @@
 	font-size: var(--text-lead);
 }
 
-.provider-chosen-name {
-	flex: 1;
-	min-width: 0;
-	overflow: hidden;
-	font-weight: 500;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
 .provider-status {
 	margin: var(--space-2) var(--space-1) 0;
 	color: var(--text-3);

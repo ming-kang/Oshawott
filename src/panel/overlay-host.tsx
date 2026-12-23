@@ -33,12 +33,11 @@ const ConfirmDialog = defineComponent<{ request: Confirmation; dismiss: () => vo
 		props.request.onSuccess?.();
 	};
 	return () => (
-		<dialog class="confirm-dialog" ref={dialog} aria-labelledby="confirm-subject" aria-describedby={props.request.message ? "confirm-message" : undefined}
+		<dialog class="confirm-dialog" ref={dialog} aria-labelledby="confirm-subject"
 			onCancel={(event) => { event.preventDefault(); cancel(); }}
 			onClick={(event) => { if (event.target === event.currentTarget) cancel(); }}>
 			<div class="confirm-body">
 				<strong id="confirm-subject">{props.request.subject}</strong>
-				{props.request.message && <p id="confirm-message">{props.request.message}</p>}
 				{props.request.content?.(pending.value)}
 				{error.value && <div class="confirm-error" role="alert">{error.value}</div>}
 				<div class="confirm-actions">

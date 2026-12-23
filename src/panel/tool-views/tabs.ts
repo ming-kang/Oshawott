@@ -16,7 +16,6 @@ const tabsListBody = (_args: ToolArgs, result?: ToolResult): ToolBodyView | unde
 			h("span", { class: "tv-meta mono" }, hostPathOf(tab.url)),
 		));
 	return {
-		label: t("tool.tabCount", list.length),
 		content: h("div", { class: "tool-view" }, h("div", { class: "tv-rows" }, ...rows)),
 		copyText: result?.text,
 	};
@@ -32,7 +31,6 @@ const openedTabResultMeta = (result: ToolResult): string | undefined => {
 const openedTabBody = kvBody((args, result) => {
 	const tab = tabOf(result);
 	return [
-		[t("tool.kv.title"), tab?.title],
 		[t("tool.kv.url"), tab?.url ?? (typeof args.url === "string" ? args.url : undefined), true],
 		[t("tool.kv.tab"), tab && `#${tab.tabId}`, true],
 	];
@@ -66,17 +64,10 @@ export const tabViews: Record<string, ToolView> = {
 		body: kvBody((args, result) => {
 			const tab = tabOf(result);
 			return [
-				[t("tool.kv.tab"), tabIdMeta(args), true],
-				[t("tool.kv.title"), tab?.title],
 				[t("tool.kv.url"), tab?.url, true],
+				[t("tool.kv.tab"), tab && tabIdMeta(args), true],
 			];
 		}),
 	},
-	tab_close: {
-		icon: "x", label: () => t("tool.close"), argsMeta: tabIdMeta,
-		body: kvBody((args, result) => [
-			[t("tool.kv.tab"), tabIdMeta(args), true],
-			[t("tool.kv.status"), result && !result.isError ? result.text : undefined],
-		]),
-	},
+	tab_close: { icon: "x", label: () => t("tool.close"), argsMeta: tabIdMeta },
 };

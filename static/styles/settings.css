@@ -99,12 +99,6 @@ div.setting-row {
 	min-width: 0;
 }
 
-.setting-label small {
-	display: block;
-	color: var(--text-3);
-	font: var(--font-ui-secondary);
-}
-
 .setting-value {
 	color: var(--text-2);
 	font: var(--font-ui-secondary);

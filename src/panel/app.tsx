@@ -15,7 +15,7 @@ export const PanelApp = defineComponent({
 		const { controller } = props;
 		const { store, session, composer, scroll } = controller;
 		const { dock } = composer;
-		scroll.connect();
+		scroll.useInSetup();
 		const typeToFocus = (event: KeyboardEvent) => {
 			if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || controller.overlays.current.value) return;
 			const printable = (event.key.length === 1 && event.key !== " ") || event.key === "Process";

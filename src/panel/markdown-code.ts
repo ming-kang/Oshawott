@@ -43,7 +43,7 @@ export class CodeBlockView {
 		// The tokenizer includes the line terminator separating the code from its closing fence.
 		const text = node.loading ? node.code : node.code.replace(/\n$/, "");
 		const wasLoading = this.element.hasAttribute("data-loading");
-		if (this.#label.textContent !== (language || "text")) this.#label.textContent = language || "text";
+		if (this.#label.textContent !== language) this.#label.textContent = language;
 		this.element.toggleAttribute("data-loading", Boolean(node.loading));
 		this.#status.title = node.loading ? t("markdown.streaming") : "";
 		if (text === this.#text && language === this.#language) {
