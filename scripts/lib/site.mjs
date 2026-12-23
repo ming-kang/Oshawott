@@ -88,6 +88,7 @@ export const NATIVE_PAGE = `<!doctype html><title>Native fixture</title>
 <button id="ask" onclick="log('confirm:'+confirm('Delete it?'))">Ask</button>
 <button id="guard" onclick="onbeforeunload=(e)=>{e.preventDefault();e.returnValue=''}">Guard</button>
 <button id="save" onclick="fetch('/api/save',{method:'POST'}).then(r=>log('saved:'+r.status))">Save</button>
+<a href="/items.json" download="exported.json">Export</a>
 <div id="card" class="zone" draggable="true" tabindex="0" aria-label="Card" ondragstart="event.dataTransfer.setData('text/plain','card')">Card</div>
 <div id="drop" class="zone" tabindex="0" aria-label="Drop zone" ondragover="event.preventDefault()" ondrop="event.preventDefault();log('drop:'+event.dataTransfer.getData('text/plain'))">Drop here</div>
 <iframe title="Payment" src="FRAME_ORIGIN/native-frame" style="display:block;width:320px;height:40px;border:1px solid #888"></iframe>

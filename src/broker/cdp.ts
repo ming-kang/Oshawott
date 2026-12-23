@@ -60,6 +60,7 @@ class TabState extends RequestLog {
 	dialog: Dialog | undefined;
 	alerts: string[] = [];
 	fileChooser = false;
+	downloads: NonNullable<TabEvents["downloads"]> = [];
 	buttons = 0;
 	button: MouseButton | "none" = "none";
 	at = { x: 0, y: 0 };
@@ -163,11 +164,13 @@ export class Debuggers {
 		const alerts = state.alerts.splice(0);
 		const fileChooser = state.fileChooser;
 		state.fileChooser = false;
+		const downloads = state.downloads.splice(0);
 		return {
 			...listed,
 			...(alerts.length ? { alerts } : {}),
 			...(state.dialog ? { dialog: state.dialog } : {}),
 			...(fileChooser ? { fileChooser } : {}),
+			...(downloads.length ? { downloads } : {}),
 		};
 	}
 
@@ -325,6 +328,11 @@ export class Debuggers {
 			case "Page.fileChooserOpened":
 				state.fileChooser = true;
 				return;
+			case "Page.downloadWillBegin": {
+				const { suggestedFilename, url } = params as { suggestedFilename: string; url: string };
+				state.downloads.push({ name: clip(suggestedFilename, MAX_MESSAGE), url: clip(url, MAX_MESSAGE) });
+				return;
+			}
 			case "Network.requestWillBeSent": {
 				// Each redirect hop repeats the request's id and type.
 				const { requestId, request, type } = params as { requestId: string; request: { url: string; method: string }; type?: string };

@@ -70,6 +70,8 @@ export const tabEvents = {
 	alerts: opt(arr(str())),
 	dialog: opt(DialogSchema),
 	fileChooser: opt(bool()),
+	/** Files the browser began to save. */
+	downloads: opt(arr(obj({ name: str(), url: str() }))),
 };
 const TabEvents = obj(tabEvents);
 export type TabEvents = Static<typeof TabEvents>;

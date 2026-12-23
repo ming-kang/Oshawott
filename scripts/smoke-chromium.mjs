@@ -335,6 +335,11 @@ try {
 	const failed = settled.requests?.find((r) => r.url.endsWith("/api/save"));
 	step("settle reports the request an action started", failed?.method === "POST" && failed.status === 500, JSON.stringify(settled.requests));
 
+	const { cursor: beforeExport } = await call("watch");
+	await click("Export");
+	const exported = (await call("settle", { cursor: beforeExport })).downloads;
+	step("settle reports the download an action started", exported?.length === 1 && exported[0].name === "exported.json" && exported[0].url === `${site.url}items.json`, JSON.stringify(exported));
+
 	const { from, to } = await aim("drag", { from: { ref: refs.Card }, to: { ref: refs["Drop zone"] } });
 	const moves = Array.from({ length: 8 }, (_, i) => ({ kind: "move", x: from.x + (to.x - from.x) * (i + 1) / 8, y: from.y + (to.y - from.y) * (i + 1) / 8 }));
 	await call("input", { steps: [{ kind: "move", ...from }, { kind: "down", ...from, ...primary }, ...moves, { kind: "pause", ms: 100 }, { kind: "up", ...to, ...primary }] });

@@ -428,7 +428,7 @@ test("native input stops at a dialog it opens, page tools refuse the frozen page
 	}
 });
 
-test("settle waits for the requests an action started and reports how they ended, and alerts the page showed", async () => {
+test("settle waits for the requests an action started and reports how they ended, with alerts and downloads", async () => {
 	const { browser, close } = await client();
 	try {
 		tabs.set(22, tab(22));
@@ -440,15 +440,17 @@ test("settle waits for the requests an action started and reports how they ended
 			emit(22, "Network.requestWillBeSent", { requestId: "save", type: "XHR", request: { method: "POST", url: "https://example.com/api/save" } });
 			emit(22, "Network.requestWillBeSent", { requestId: "img", type: "Image", request: { method: "GET", url: "https://example.com/a.png" } });
 			emit(22, "Page.javascriptDialogOpening", { type: "alert", message: "Saved?" });
+			emit(22, "Page.downloadWillBegin", { frameId: "f", guid: "g", url: "https://example.com/report", suggestedFilename: "report.csv" });
 		}, 50);
 		setTimeout(() => {
 			emit(22, "Network.responseReceived", { requestId: "save", response: { status: 500 } });
 			emit(22, "Network.loadingFinished", { requestId: "save" });
 		}, 250);
-		const { requests, alerts, dialog } = await settled;
+		const { requests, alerts, dialog, downloads } = await settled;
 		assert.ok(performance.now() - at >= 240, "settle returned before the request ended");
 		assert.deepEqual(requests, [{ method: "POST", url: "https://example.com/api/save", status: 500 }]);
 		assert.deepEqual(alerts, ["Saved?"]);
+		assert.deepEqual(downloads, [{ name: "report.csv", url: "https://example.com/report" }]);
 		assert.equal(dialog, undefined);
 		assert.ok(commands.some((each) => each.tabId === 22 && each.method === "Page.handleJavaScriptDialog"));
 
