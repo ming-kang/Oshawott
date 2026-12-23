@@ -8,13 +8,14 @@
 
 - **持续运行**：保存对话、工具调用和任务进度，浏览器重启后继续执行
 - **网页操作**：读取页面、批量提取内容、操作元素和管理标签页；结果会说明页面的变化、操作引发的请求和脚本错误，可为修改页面的操作开启确认，也可允许 Agent 在网页中运行代码，每次运行前都会展示代码并等待确认
-- **文件与 Code Mode**：每个对话都有独立的持久文件区，可以运行 JavaScript 处理文件和发起网络请求
+- **共享工作区**：所有对话共用一个 10 GiB 的工作区，可以上传文件和文件夹、拖放、搜索、预览，在消息中用 `@` 引用；删除的文件保留 7 天
+- **Bash 与 Code Mode**：在浏览器内的沙箱中运行 Bash 命令处理文件，运行 JavaScript 处理文件和发起网络请求
 - **多种模型**：支持 API Key、账号登录和自定义 OpenAI / Anthropic 兼容端点；已连接的内置服务自动从 [pi.dev](https://pi.dev) 更新模型列表
 - **侧边栏界面**：流式 Markdown、浅色 / 深色主题和中英文界面
 
-| 空状态 | 对话 | 对话（深色） | 设置（深色） | 文件 |
+| 空状态 | 对话 | 对话（深色） | 设置（深色） | 工作区 |
 |---|---|---|---|---|
-| ![空状态](docs/screenshots/empty-light.png) | ![对话](docs/screenshots/chat-top-light.png) | ![对话（深色）](docs/screenshots/chat-top-dark.png) | ![设置（深色）](docs/screenshots/settings-dark.png) | ![文件](docs/screenshots/files-light.png) |
+| ![空状态](docs/screenshots/empty-light.png) | ![对话](docs/screenshots/chat-top-light.png) | ![对话（深色）](docs/screenshots/chat-top-dark.png) | ![设置（深色）](docs/screenshots/settings-dark.png) | ![工作区](docs/screenshots/workspace-light.png) |
 
 ## 原生输入（Chromium）
 

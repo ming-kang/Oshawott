@@ -163,7 +163,7 @@ export const pageActions = (options: BrowserToolsOptions) => [
 	actionTool(options, {
 		name: "page_upload",
 		description:
-			"Attach files from this chat's files to a file input. The result names those attached and any that do not match what " +
+			"Attach files from the workspace or this chat's attachments to a file input. The result names those attached and any that do not match what " +
 			"the input accepts.",
 		parameters: obj({
 			ref: str({ description: "The input, its label, or the element or page component that holds it." }),

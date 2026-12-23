@@ -166,7 +166,7 @@ export function demoProvider() {
 		if (last?.role === "user" && url) {
 			return fauxAssistantMessage(
 				[
-					fauxThinking(zh ? "用户给了一个网址。先下载到对话的文件里，再用代码模式处理。" : "The user gave an address. I download it into the chat's files, then process it in code mode."),
+					fauxThinking(zh ? "用户给了一个网址。先下载到工作区，再用代码模式处理。" : "The user gave an address. I download it into the workspace, then process it in code mode."),
 					fauxText(zh ? "我先把它下载下来。" : "Let me download it first."),
 					fauxToolCall("fetch", { url, method, saveTo: fileFor(url) }),
 				],

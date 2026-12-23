@@ -154,8 +154,17 @@ try {
 		document.body.dataset.busy === "false" && document.querySelector('.tool[data-tool="fetch"][data-status="done"]') && document.querySelector('.tool[data-tool="codemode"][data-status="done"]') || undefined,
 	), 30_000);
 	await both("file-chat");
+	await panel.type("#prompt", zh
+		? '$ mkdir -p 照片 潮位表/2026; for d in 05 06 07 08; do echo "2026-12-$d,$d:42,11:58"; done > 潮位表/2026/十二月.csv; { echo "# 本周潮汐"; sort -r 潮位表/2026/十二月.csv; } | tee 本周潮汐.md'
+		: '$ mkdir -p photos tides/2026; for d in 05 06 07 08; do echo "2026-12-$d,$d:42,11:58"; done > tides/2026/december.csv; { echo "# Tides this week"; sort -r tides/2026/december.csv; } | tee tides-this-week.md');
+	await panel.click("#send");
+	await until("the command run", () => panel.evaluate(() =>
+		document.body.dataset.busy === "false" && document.querySelector('.tool[data-tool="bash"][data-status="done"]') || undefined,
+	), 30_000);
+	await panel.$eval('.tool[data-tool="bash"]', (d) => (d.open = true));
+	await both("bash");
 	await panel.click("#workspace-tab");
-	await until("the saved files", () => panel.$$eval("#entries .entry", (rows) => rows.length === 2 || undefined));
+	await until("the saved files", () => panel.$$eval("#entries .entry", (rows) => rows.length === 5 || undefined));
 	await both("workspace");
 	await panel.click('.entry[data-path="/workspace/items.json"] .entry-main');
 	await until("the JSON preview", () => panel.$('.file-preview[data-status="text"] pre'));

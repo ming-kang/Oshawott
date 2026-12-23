@@ -80,7 +80,7 @@ export function renderReceipt(page: Receipt, titleBefore: string): string[] {
 	if (page.requests?.length) {
 		lines.push(`Requests: ${page.requests.map((request) => requestLine(request, page.url)).join(", ")}${page.requestsMore ? ", …" : ""}.`);
 	}
-	for (const { name, url } of page.downloads ?? []) lines.push(`The browser started a download for the user, not into this chat's files: “${name}” from ${url}.`);
+	for (const { name, url } of page.downloads ?? []) lines.push(`The browser started a download for the user, not into the workspace: “${name}” from ${url}.`);
 	if (page.fileChooser) lines.push("The page asked for files: attach them with page_upload on its file input.");
 	if (page.dialog) lines.push(dialogLine(page.dialog));
 	for (const tab of page.newTabs ?? []) lines.push(`Opened tab ${tab.tabId}: "${tab.title}" ${tab.url} — not the target; tab_activate it to work there.`);
