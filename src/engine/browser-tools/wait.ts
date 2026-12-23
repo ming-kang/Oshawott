@@ -46,6 +46,7 @@ export const waitTool = (options: BrowserToolsOptions) => defineTool({
 		"into page components or frames. Use it after an action whose result loads later.",
 	parameters: obj({ selector: opt(str()), text: opt(str({ min: 1 })), gone: opt(bool()), timeoutMs: opt(int({ min: 0, max: MAX_MS })), tabId: opt(int()) }),
 	structuredOutputSchema: Waited,
+	executionMode: "sequential",
 	replay: "safe",
 	execute: async ({ tabId: named, timeoutMs = DEFAULT_MS, gone = false, ...condition }, api, context) => {
 		const call = new BrowserCall(options, api, context);

@@ -298,6 +298,51 @@ test("a receipt names elements that appeared, the target's new state and tabs th
 	}
 });
 
+test("actions of one turn run in order, and one that fails keeps the ones after it from running", async () => {
+	const log: string[] = [];
+	const f = await fixture([tab(7, "example.com")], {
+		page: {
+			type: async ({ text }) => {
+				log.push(`type ${text}`);
+				await new Promise((resolve) => setTimeout(resolve, 20));
+				if (text === "refused") throw new Error("The field is read-only.");
+				log.push(`typed ${text}`);
+				return { done: { detail: "" } };
+			},
+			click: async () => {
+				log.push("click");
+				return { done: { detail: "" } };
+			},
+		},
+	});
+	const turn = async (...texts: string[]) => {
+		f.faux.setResponses([
+			fauxAssistantMessage([
+				...texts.map((text) => fauxToolCall("page_type", { ref: "e1", text })), fauxToolCall("page_click", { ref: "e2" }), fauxToolCall("page_snapshot", {}),
+			], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Done."),
+		]);
+		const before = f.chat.view.value?.entries.length ?? 0;
+		await f.chat.send({ text: "go", requestId: texts.join(), tabId: 7 }, context);
+		const entries = await until(() => {
+			const added = (f.chat.view.value?.entries ?? []).slice(before);
+			return (added.at(-1)?.model?.[0] as { stopReason?: string } | undefined)?.stopReason === "stop" ? added : undefined;
+		}, "the turn");
+		return entries.filter((entry) => entry.kind === "pi.tool-result").map((entry) => entry.model![0] as unknown as ToolResult);
+	};
+	try {
+		assert.ok((await turn("one", "two")).every((result) => !result.isError));
+		assert.deepEqual(log.splice(0), ["type one", "typed one", "type two", "typed two", "click"]);
+		const [refused, skipped, click, read] = await turn("refused", "three");
+		assert.match(textOf(refused!), /read-only/);
+		for (const result of [skipped!, click!]) assert.match(textOf(result), /Not run: page_type before it in this turn failed/);
+		assert.equal(read!.isError, false, "a read still shows where that left the page");
+		assert.deepEqual(log, ["type refused"]);
+	} finally {
+		await f.close();
+	}
+});
+
 test("page_upload sends a chat file's name, type and bytes to the page; a missing path never reaches it", async () => {
 	const files = await openFiles();
 	const uploads: { ref: string; files: { name: string; type: string; data: Uint8Array }[] }[] = [];
@@ -486,7 +531,6 @@ test("site approval covers this origin only, including later calls, and expires 
 		]);
 		await f.chat.send({ text: "go", requestId: "batch" }, context);
 		const pending = () => f.chat.approvals.value;
-		await until(() => pending().length === 3, "three questions");
 		const decide = async (tool: string, origin: string | undefined, decision: "allowSite" | "deny") => {
 			const item = await until(() => pending().find((item) => item.tool === tool && item.origin === origin), `${tool} on ${origin}`);
 			await f.chat.decide({ id: item.id, decision }, context);
@@ -494,7 +538,7 @@ test("site approval covers this origin only, including later calls, and expires 
 		await decide("tab_open", "https://example.com", "allowSite");
 		await decide("tab_open", "http://example.com", "deny");
 		await decide("tab_open", "https://example.com:8080", "deny");
-		assert.deepEqual(f.opened.sort(), ["https://example.com/a", "https://example.com/b", "https://example.com/c"]);
+		assert.deepEqual(f.opened, ["https://example.com/a", "https://example.com/b", "https://example.com/c"]);
 		for (const tool of ["page_click", "tab_close"]) {
 			await decide(tool, undefined, "allowSite");
 			await decide(tool, undefined, "deny");

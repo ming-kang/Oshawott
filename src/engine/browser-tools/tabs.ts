@@ -51,6 +51,7 @@ export function tabTools(options: BrowserToolsOptions) {
 				"To go somewhere in the tab you are already working in, use tab_navigate.",
 			parameters: obj({ url: str(), active: opt(bool()) }),
 			structuredOutputSchema: TabSchema,
+			executionMode: "sequential",
 			cancel: withdrawApproval,
 			execute: async (args, api, context) => {
 				const call = new BrowserCall(options, api, context);
@@ -60,7 +61,7 @@ export function tabTools(options: BrowserToolsOptions) {
 				return openings.run(api.conversationId, async () => {
 					const group = (await call.target())?.groupId;
 					const session = await call.browser((browser) => browser.session(context));
-					const tab = await call.browser((browser) => browser.openTab({ url, active: args.active, group }, context));
+					const tab = await call.browser((browser) => browser.openTab({ url, active: args.active, group, native: options.nativeInput() }, context));
 					await call.editTarget((doc) => {
 						retarget(doc, tab.tabId, originOf(tab.url));
 						recordOpened(doc, [{ tabId: tab.tabId, session }], tab.groupId);
@@ -77,6 +78,7 @@ export function tabTools(options: BrowserToolsOptions) {
 				"are stale afterwards: take a new snapshot.",
 			parameters: obj({ url: opt(str()), history: opt(HistoryMove), tabId: opt(int()) }),
 			structuredOutputSchema: TabSchema,
+			executionMode: "sequential",
 			cancel: withdrawApproval,
 			execute: async (args, api, context) => {
 				const call = new BrowserCall(options, api, context);
@@ -87,7 +89,7 @@ export function tabTools(options: BrowserToolsOptions) {
 					? { tool: "tab_navigate", target: to.url, url: to.url, note }
 					: { tool: "tab_navigate", target: HISTORY_LABELS[to.history], url: tab.url, once: to.history !== "reload", note });
 				if (park) return park;
-				const next = await call.browser((browser) => browser.navigateTab({ tabId, to }, context));
+				const next = await call.browser((browser) => browser.navigateTab({ tabId, to, native: options.nativeInput() }, context));
 				if (isTarget) await call.editTarget((doc) => bindOrigin(doc, originOf(next.url)));
 				return shown(next, note);
 			},
@@ -97,6 +99,7 @@ export function tabTools(options: BrowserToolsOptions) {
 			description: "Make an open tab the target of the page tools and bring it to the front.",
 			parameters: obj({ tabId: int() }),
 			structuredOutputSchema: TabSchema,
+			executionMode: "sequential",
 			execute: async ({ tabId }, api, context) => {
 				const call = new BrowserCall(options, api, context);
 				const tab = await call.browser((browser) => browser.activateTab({ tabId }, context));
@@ -109,6 +112,7 @@ export function tabTools(options: BrowserToolsOptions) {
 			description: "Close a tab, by id. Closing a tab this chat did not open always asks for confirmation.",
 			parameters: obj({ tabId: int() }),
 			structuredOutputSchema: obj({ closed: int() }),
+			executionMode: "sequential",
 			cancel: withdrawApproval,
 			execute: async ({ tabId }, api, context) => {
 				const call = new BrowserCall(options, api, context);

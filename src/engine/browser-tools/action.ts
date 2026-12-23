@@ -66,6 +66,7 @@ export function actionTool<Args extends { tabId?: number }>(options: BrowserTool
 	return defineTool({
 		name, description, parameters,
 		structuredOutputSchema: ActionResult,
+		executionMode: "sequential",
 		replay: safe ? "safe" : "unsafe",
 		...(safe ? {} : { cancel: withdrawApproval }),
 		execute: async (args, api, context) => {

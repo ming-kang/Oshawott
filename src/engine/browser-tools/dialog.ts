@@ -27,6 +27,7 @@ export const dialogTool = (options: BrowserToolsOptions) => defineTool({
 		"other page tools fail. Alerts need no answer: they are accepted at once and reported.",
 	parameters: obj({ accept: bool(), text: opt(str({ max: 10_000 })), tabId: opt(int()) }),
 	structuredOutputSchema: ActionResult,
+	executionMode: "sequential",
 	replay: "unsafe",
 	cancel: withdrawApproval,
 	execute: async ({ accept, text, tabId: named }, api, context) => {

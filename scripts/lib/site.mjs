@@ -99,6 +99,9 @@ export const SCROLL_PAGE = `<!doctype html><title>Scroll fixture</title>
 <div style="height:3000px">Long page</div>
 <pre id="log"></pre><script>function log(t){document.getElementById('log').textContent+=t+' '}</script>`;
 
+export const DRAWN_PAGE = `<!doctype html><title>Drawn fixture</title><p id="feed">Loading</p>
+<script>new IntersectionObserver(([seen])=>{if(seen.isIntersecting)requestAnimationFrame(()=>{feed.textContent='Drawn in a frame'})}).observe(feed)</script>`;
+
 export const TEST_DOWNLOAD = `${JSON.stringify({ items: [1, 2, 3], note: "Oshawott 文件" })}\n`;
 export const TEST_LARGE_DOWNLOAD = JSON.stringify({ padding: "x".repeat(1_100_000), ending: "complete" });
 
@@ -157,6 +160,7 @@ export async function testSite({ page = TEST_PAGE, routes = {} } = {}) {
 		if (req.url === "/nested") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NESTED_PAGE);
 		if (req.url === "/nested-frame") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NESTED_FRAME);
 		if (req.url === "/extract") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(EXTRACT_PAGE);
+		if (req.url === "/drawn") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(DRAWN_PAGE);
 		if (req.url === "/scroll") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(SCROLL_PAGE);
 		if (req.url === "/native") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NATIVE_PAGE.replace("FRAME_ORIGIN", `http://localhost:${req.socket.localPort}`));
 		if (req.url === "/native-frame") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end('<!doctype html><body style="margin:0"><input id="card" aria-label="Card number" value="old" style="width:100%;height:100%;box-sizing:border-box">');

@@ -69,16 +69,19 @@ export const NativeUnavailable = oneOf("unsupported", "declined", "busy", "faile
 export type NativeUnavailable = Static<typeof NativeUnavailable>;
 
 export const Browser = remote("oshawott.browser", {
-	version: 11,
+	version: 12,
 	params: {},
 	hostAddress: () => BrokerHost(),
 	methods: {
 		listTabs: method(undefined, arr(TabSchema)),
 		activeTab: method(undefined, union([TabSchema, nul()])),
 		getTab: method(obj({ tabId: int() }), union([TabSchema, nul()])),
-		/** `group`: put the new tab in that tab group when it still exists, else in this extension's own group. */
-		openTab: method(obj({ url: str(), active: opt(bool()), group: opt(int()) }), TabSchema),
-		navigateTab: method(obj({ tabId: int(), to: union([obj({ url: str() }), obj({ history: HistoryMove })]) }), TabSchema),
+		/**
+		 * `group`: put the new tab in that tab group when it still exists, else in this extension's own group. With `native`,
+		 * here and in `navigateTab`, the debugger has a tab in the background draw its page as if it were in front.
+		 */
+		openTab: method(obj({ url: str(), active: opt(bool()), group: opt(int()), native: opt(bool()) }), TabSchema),
+		navigateTab: method(obj({ tabId: int(), to: union([obj({ url: str() }), obj({ history: HistoryMove })]), native: opt(bool()) }), TabSchema),
 		activateTab: method(obj({ tabId: int() }), TabSchema),
 		closeTab: method(obj({ tabId: int() })),
 		/**

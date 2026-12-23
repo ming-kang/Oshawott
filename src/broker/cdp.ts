@@ -175,8 +175,21 @@ export class Debuggers {
 	async capture(tabId: number): Promise<string> {
 		this.#require(tabId);
 		this.#touch();
-		const { data } = await this.#send(tabId, "Page.captureScreenshot", { format: "jpeg", quality: 85 }, CAPTURE_TIMEOUT_MS) as { data: string };
-		return `data:image/jpeg;base64,${data}`;
+		const shoot = async () => {
+			const { data } = await this.#send(tabId, "Page.captureScreenshot", { format: "jpeg", quality: 85 }, CAPTURE_TIMEOUT_MS) as { data: string };
+			return `data:image/jpeg;base64,${data}`;
+		};
+		try {
+			return await shoot();
+		} catch {
+			// Chromium has been reported to never finish a background tab's screenshot under focus emulation.
+			await this.#actFocused(tabId, false);
+			try {
+				return await shoot();
+			} finally {
+				await this.#actFocused(tabId, true);
+			}
+		}
 	}
 
 	async release({ forget = false }: { forget?: boolean } = {}): Promise<void> {
@@ -245,6 +258,7 @@ export class Debuggers {
 				this.#send(tabId, "Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0, maxPostDataSize: 1 }),
 				// A file chooser a trusted click opens would be a native window nothing here can close.
 				this.#send(tabId, "Page.setInterceptFileChooserDialog", { enabled: true }).catch(() => undefined),
+				this.#actFocused(tabId, true),
 			]);
 		} catch (error) {
 			this.#drop(tabId);
@@ -253,6 +267,11 @@ export class Debuggers {
 		}
 		if (!barShown) await sleep(ATTACH_SETTLE_MS);
 		return state;
+	}
+
+	/** A page in the background otherwise runs no animation frames, so what it draws in them never appears. */
+	async #actFocused(tabId: number, enabled: boolean): Promise<void> {
+		await this.#send(tabId, "Emulation.setFocusEmulationEnabled", { enabled }).catch(() => undefined);
 	}
 
 	#send(tabId: number, method: string, params?: object, ms = COMMAND_TIMEOUT_MS): Promise<unknown> {

@@ -83,8 +83,8 @@ export const pageReads = (options: BrowserToolsOptions) => [
 			"navigates, and a scoped snapshot never invalidates them. `ref` or `selector` (its first match, top " +
 			"document only — selectors never reach into page components or frames, refs do) limits the snapshot to " +
 			"that element's subtree; `structure` adds the visible tables and lists as data; `textOffset` continues a " +
-			"cut page text from that character offset. `offscreen` marks elements outside the viewport: scroll to " +
-			"them before acting. `frames` lists frames from other sites, which no snapshot reads: page_screenshot " +
+			"cut page text from that character offset. `offscreen` marks elements outside the viewport: actions scroll to " +
+			"them by themselves. `frames` lists frames from other sites, which no snapshot reads: page_screenshot " +
 			"shows them. A selector that matches nothing is an error.",
 		parameters: obj({ ...snapshotArgs, tabId }),
 		result: Snapshot,

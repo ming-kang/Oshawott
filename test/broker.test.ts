@@ -471,6 +471,28 @@ test("settle waits for the requests an action started and reports how they ended
 	}
 });
 
+test("a tab opened in the background draws as if in front, and a screenshot that fails there is retried without that", async () => {
+	const { browser, close } = await client();
+	let focused = false;
+	try {
+		newTabStatus = "complete";
+		onCommand = async (_tabId, method, params) => {
+			if (method === "Emulation.setFocusEmulationEnabled") focused = params?.enabled === true;
+			if (method === "Page.captureScreenshot" && focused) throw new Error("no picture");
+			return { data: "c2hvdA==" };
+		};
+		const { tabId } = await browser.openTab({ url: "https://example.com/feed", active: false, native: true }, context);
+		assert.equal(focused, true);
+		assert.deepEqual(await browser.capture({ tabId, native: true }, context), { dataUrl: "data:image/jpeg;base64,c2hvdA==" });
+		assert.equal(focused, true);
+	} finally {
+		newTabStatus = "loading";
+		onCommand = async () => ({});
+		await browser.releaseNative({}, context);
+		await close();
+	}
+});
+
 test("the user's Cancel on the debugging bar keeps native input off until it is switched on again", async () => {
 	const { browser, close } = await client();
 	try {

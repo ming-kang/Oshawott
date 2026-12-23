@@ -37,13 +37,15 @@ const browserFacet = defineFacet<Principal>((self) => {
 				const [tab] = await ext.tabs.query({ active: true, lastFocusedWindow: true });
 				return tab ? tabOf(tab) : null;
 			},
-			openTab: async ({ url, active, group }) => {
-				const tab = await ext.tabs.create({ url, active: active ?? true });
+			openTab: async ({ url, active = true, group, native }) => {
+				const tab = await ext.tabs.create({ url, active });
+				if (native && !active) await debuggers.native(tab.id!);
 				const groupId = await groupTab(tab.id!, group, tab.windowId);
 				const opened = await waitForLoad(tab.id!, { assumeLoading: true });
 				return { ...opened, ...(groupId === undefined ? {} : { groupId }) };
 			},
-			navigateTab: ({ tabId, to }) => {
+			navigateTab: async ({ tabId, to, native }) => {
+				if (native && !(await ext.tabs.get(tabId)).active) await debuggers.native(tabId);
 				const loaded = waitForLoad(tabId, { trigger: () => "url" in to ? ext.tabs.update(tabId, { url: to.url }) : HISTORY[to.history](tabId) });
 				return debuggers.attached(tabId) ? loadUnlessDialog(debuggers, tabId, loaded) : loaded;
 			},

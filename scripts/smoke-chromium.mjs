@@ -351,6 +351,15 @@ try {
 		wheel.deltaY === 150 && /^Scrolled div "Messages" \(.+\) down 150 px/.test(scrolled) && pageY === 0 && (await nativeTab.$eval("#log", (p) => p.textContent)).includes("wheel:true"),
 		`${scrolled}; page at ${pageY}`);
 
+	const hidden = await evaluateIn(engine, `oshawott.browser("openTab", ${JSON.stringify({ url: `${site.url}drawn`, active: false, native: true })})`);
+	const drawn = await until("the background page drawn", async () => {
+		const { text } = await callPage(engine, hidden.tabId, "snapshot", {});
+		return text.includes("Drawn in a frame") && text;
+	}, 3_000).catch(() => "nothing");
+	const hiddenShot = await evaluateIn(engine, `oshawott.browser("capture", { tabId: ${hidden.tabId}, native: true })`);
+	step("a tab opened in the background draws its page and gives a screenshot", hidden.active === false && drawn !== "nothing" && hiddenShot.dataUrl.length > 1_000, `${drawn.trim()}; ${hiddenShot.dataUrl.length} chars`);
+	await evaluateIn(engine, `oshawott.browser("closeTab", { tabId: ${hidden.tabId} })`);
+
 	const shot = await call("capture", { native: true });
 	await evaluateIn(engine, `oshawott.browser("releaseNative", {})`);
 	// Puppeteer is attached to every tab too, so ask whether this extension still is.

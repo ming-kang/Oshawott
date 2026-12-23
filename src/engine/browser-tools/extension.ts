@@ -5,6 +5,7 @@ import { withBrowser } from "../remotes.ts";
 import { pageActions } from "./actions.ts";
 import type { BrowserToolsOptions } from "./call.ts";
 import { dialogTool } from "./dialog.ts";
+import { stopAfterFailure } from "./order.ts";
 import { pageReads } from "./reads.ts";
 import { screenshotTool } from "./screenshot.ts";
 import { tabTools } from "./tabs.ts";
@@ -29,7 +30,8 @@ const GUIDE =
 	"Work that repeats — collecting items across pages, filling many fields, visiting many tabs — goes in one " +
 	"codemode script rather than call after call: there page and tab tools return structured values " +
 	"(`await tools.page_snapshot({})`), page_extract (scripts only) reads repeated items as records with refs, " +
-	"and only what the script returns reaches you. Actions in a script still ask the user where they would. " +
+	"and only what the script returns reaches you. Await a script's actions one by one, never with Promise.all: calls " +
+	"of one turn run in order, a script's run at once. Actions in a script still ask the user where they would. " +
 	"Page tools act on the chat's target tab — the tab the user was on, or the one " +
 	"you last opened or activated — unless you pass tabId. Page tools also work on a file:// document already open in a tab, " +
 	"but tab_open, tab_navigate and fetch only take HTTP(S) URLs. " +
@@ -51,14 +53,17 @@ const environment = ({ host }: BrowserToolsOptions): PromptSection["render"] => 
 	return lines.join("\n");
 };
 
-export const browserExtension = (options: BrowserToolsOptions): Extension => defineExtension({
-	name: "oshawott.browser",
-	sections: [section("browser", () => GUIDE, { tag: false }), section("environment", environment(options), { tag: true })],
-	tools: [...pageReads(options), ...pageActions(options), waitTool(options), screenshotTool(options), dialogTool(options), ...tabTools(options)],
-	hooks: [hook(GenerationTask, {
-		beforeRequest: ({ messages }) => {
-			const trimmed = trimPageReads(messages);
-			return trimmed === messages ? undefined : { messages: trimmed };
-		},
-	})],
-});
+export function browserExtension(options: BrowserToolsOptions): Extension {
+	const tools = [...pageReads(options), ...pageActions(options), waitTool(options), screenshotTool(options), dialogTool(options), ...tabTools(options)];
+	return defineExtension({
+		name: "oshawott.browser",
+		sections: [section("browser", () => GUIDE, { tag: false }), section("environment", environment(options), { tag: true })],
+		tools,
+		hooks: [stopAfterFailure(tools), hook(GenerationTask, {
+			beforeRequest: ({ messages }) => {
+				const trimmed = trimPageReads(messages);
+				return trimmed === messages ? undefined : { messages: trimmed };
+			},
+		})],
+	});
+}
