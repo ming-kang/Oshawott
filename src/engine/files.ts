@@ -1,3 +1,4 @@
+import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import {
 	type BinaryReader,
 	type DirReader,
@@ -19,45 +20,12 @@ import {
 	StreamDecoder,
 	type TextLineReader,
 } from "@earendil-works/pi-durable/env";
-
-import { MAX_FILE_BYTES, type UploadResult } from "../contracts/chat.ts";
-import { ATTACHMENTS_DIR, MAX_CHAT_FILE_BYTES } from "../lib/attachments.ts";
+import type { UploadResult } from "../contracts/chat.ts";
+import { ATTACHMENTS_DIR } from "../lib/attachments.ts";
 import type { Context } from "../lib/chord.ts";
+import { MAX_CHAT_FILE_BYTES, MAX_FILE_BYTES } from "../lib/file-limits.ts";
+import { type Entry, type FileBackend, type FileTx, parentOf, resolvePath, WORKSPACE, workspaceBytes } from "./file-store.ts";
 
-export const WORKSPACE = "/workspace";
-
-export type Entry = { readonly kind: "file" | "directory"; readonly size: number; readonly mtimeMs: number };
-
-export interface FileTx {
-	get(path: string): Promise<Entry | undefined>;
-	data(path: string): Promise<Uint8Array | undefined>;
-	below(dir: string): Promise<(readonly [string, Entry])[]>;
-	put(path: string, entry: Entry, data?: Uint8Array): void;
-	delete(path: string): void;
-}
-
-export async function workspaceBytes(tx: FileTx): Promise<number> {
-	return (await tx.below(WORKSPACE)).reduce((sum, [, entry]) => sum + (entry.kind === "file" ? entry.size : 0), 0);
-}
-
-export interface FileBackend {
-	/** `fn` awaits nothing but the transaction's own reads (an IndexedDB transaction ends at the first await of anything else). */
-	transact<T>(chat: number, mode: "readonly" | "readwrite", fn: (tx: FileTx) => Promise<T>): Promise<T>;
-	clear(chat: number): Promise<void>;
-	close?(): void;
-}
-
-export function resolvePath(cwd: string, path: string): string {
-	const parts: string[] = [];
-	for (const part of (path.startsWith("/") ? path : `${cwd}/${path}`).split("/")) {
-		if (part === "" || part === ".") continue;
-		if (part === "..") parts.pop();
-		else parts.push(part);
-	}
-	return `/${parts.join("/")}`;
-}
-
-export const parentOf = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const prefixOf = (dir: string) => (dir === "/" ? "/" : `${dir}/`);
 const relativeTo = (dir: string, path: string) => path.slice(prefixOf(dir).length);
@@ -570,4 +538,9 @@ export class ChatFiles implements ExecutionEnv {
 				.sort((a, b) => byName(a.path, b.path)))
 			: err(listed.error);
 	}
+}
+
+export function chatFiles(api: ToolExecutionApi): ChatFiles {
+	if (!(api.env instanceof ChatFiles)) throw new Error("This chat has no files.");
+	return api.env;
 }

@@ -1,5 +1,5 @@
 import { computed, defineComponent, shallowRef, watch, type PropType } from "vue";
-import type { LoginView, ProviderSummary } from "../contracts/chat.ts";
+import type { LoginView, ProviderSummary } from "../contracts/providers.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { Icon } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
@@ -23,17 +23,17 @@ export const LoginCard = defineComponent({
 		watch(session, (current) => {
 			if (!current || current.status === "pending" || current.status === "failed" || seen.has(current.id)) return;
 			seen.add(current.id);
-			void props.controller.workspace?.dismissLogin({ id: current.id }, context).catch(() => undefined);
+			void props.controller.session.engine?.providers.dismissLogin({ id: current.id }, context).catch(() => undefined);
 			if (current.status === "done") props.onSignedIn();
 		}, { immediate: true });
 		const start = (provider: ProviderSummary) => {
 			void run(async () => {
-				await props.controller.requireWorkspace().startLogin({ provider: provider.id }, context);
+				await props.controller.engine.providers.startLogin({ provider: provider.id }, context);
 			});
 		};
 		const pending = (current: LoginView) => {
 			const status = current.progress ?? (current.url || current.userCode || current.prompt ? "" : t("login.starting"));
-			const cancel = <button class="btn ghost" id="login-cancel" type="button" onClick={() => void props.controller.workspace?.cancelLogin({ id: current.id }, context).catch(toastError)}>{t("cancel")}</button>;
+			const cancel = <button class="btn ghost" id="login-cancel" type="button" onClick={() => void props.controller.session.engine?.providers.cancelLogin({ id: current.id }, context).catch(toastError)}>{t("cancel")}</button>;
 			return <>
 				{status && <p class="login-status" id="login-status" role="status"><span class="spinner" />{status}</p>}
 				{current.userCode && <div class="login-row"><code class="login-code" id="login-code">{current.userCode}</code>
@@ -48,7 +48,7 @@ export const LoginCard = defineComponent({
 						const value = field.value;
 						field.value = "";
 						answering.value = true;
-						void props.controller.workspace?.answerLogin({ id: current.id, promptId: current.prompt!.id, value }, context)
+						void props.controller.session.engine?.providers.answerLogin({ id: current.id, promptId: current.prompt!.id, value }, context)
 							.catch(toastError).finally(() => { answering.value = false; });
 					}}>
 						<label class="provider-field"><span>{current.prompt.kind === "code" ? t("login.pasteCode") : current.prompt.message}</span>

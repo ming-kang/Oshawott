@@ -1,0 +1,81 @@
+import { defineTool, type ToolPark } from "@earendil-works/pi-durable";
+import { type Expected, MAX_WAIT_MS } from "../../contracts/page.ts";
+import { bool, int, obj, opt, str } from "../../lib/chord.ts";
+import { sleep } from "../../lib/time.ts";
+import { BrowserCall, type BrowserToolsOptions, reply, requirePage } from "./call.ts";
+
+const DEFAULT_MS = 5_000;
+const MAX_MS = 86_400_000;
+const WATCH_MS = 600_000;
+const PARKED_POLL_MS = 60_000;
+const RETRY_MS = 500;
+
+const Waited = obj({ ok: bool(), detail: str() });
+
+type WaitCheckpoint = { deadline: number; tabId: number };
+
+function expectedOf({ selector, text }: { selector?: string | undefined; text?: string | undefined }): Expected | undefined {
+	if (selector !== undefined && text !== undefined) throw new Error("Pass either selector or text, not both.");
+	return selector !== undefined ? { selector } : text !== undefined ? { text } : undefined;
+}
+
+/** Asks the page in slices, so that a page that reloads meanwhile is asked again. */
+async function watchPage(call: BrowserCall, tabId: number, expected: Expected, gone: boolean, until: number) {
+	const { api, context } = call;
+	for (let slice = 0; ; slice++) {
+		try {
+			const timeoutMs = Math.min(Math.max(0, until - api.now()), MAX_WAIT_MS);
+			const result = await call.read(tabId, (page, context) => page.wait({ expected, gone, timeoutMs }, context), timeoutMs);
+			if (result.ok || api.now() >= until) return result;
+		} catch (error) {
+			const closed = await call.browser((browser) => browser.getTab({ tabId }, context)).then((tab) => tab === null, () => true);
+			if (slice === 0 || closed || context.abortSignal?.aborted || api.now() >= until) throw error;
+			await sleep(RETRY_MS, context.abortSignal);
+		}
+	}
+}
+
+export const waitTool = (options: BrowserToolsOptions) => defineTool({
+	name: "page_wait",
+	description:
+		"Wait until a visible element matches `selector` or the page shows `text` (`gone`: until it no longer does), " +
+		`at most \`timeoutMs\` (default ${DEFAULT_MS}; up to ${MAX_MS}, a day, for work the page finishes later, ` +
+		"such as an export or a report — the page may reload or navigate meanwhile; past ten minutes the page is checked " +
+		"about once a minute, and the user can stop the wait). With neither, just waits that long. " +
+		"`ok` is false when the time ran out. `selector` matches the top document only: it does not reach " +
+		"into page components or frames. Use it after an action whose result loads later.",
+	parameters: obj({ selector: opt(str()), text: opt(str({ min: 1 })), gone: opt(bool()), timeoutMs: opt(int({ min: 0, max: MAX_MS })), tabId: opt(int()) }),
+	structuredOutputSchema: Waited,
+	replay: "safe",
+	execute: async ({ tabId: named, timeoutMs = DEFAULT_MS, gone = false, ...condition }, api, context) => {
+		const call = new BrowserCall(options, api, context);
+		const parked = api.checkpoint as WaitCheckpoint | undefined;
+		const expected = expectedOf(condition);
+		const { tab, note } = await call.locate(named ?? parked?.tabId);
+		requirePage(tab);
+		const { tabId } = tab;
+		const deadline = parked?.deadline ?? api.now() + timeoutMs;
+		const park = (until: number): ToolPark => ({ kind: "sleep", until: Math.min(until, deadline), checkpoint: { deadline, tabId } satisfies WaitCheckpoint });
+		const finish = (ok: boolean, detail: string) => {
+			const result = { ok, detail };
+			return { output: reply(note, JSON.stringify(result)), structuredOutput: result, details: { kind: "page_wait" as const, ...result } };
+		};
+		if (!expected) {
+			const left = Math.max(0, deadline - api.now());
+			if (left > WATCH_MS) return park(deadline);
+			await sleep(left, context.abortSignal);
+			return finish(true, `Waited ${timeoutMs} ms.`);
+		}
+		const later = () => park(api.now() + PARKED_POLL_MS);
+		try {
+			const { ok, detail } = await watchPage(call, tabId, expected, gone, parked ? api.now() : Math.min(deadline, api.now() + WATCH_MS));
+			if (!ok && api.now() < deadline) return later();
+			if (ok || timeoutMs <= MAX_WAIT_MS) return finish(ok, detail);
+			const what = "selector" in expected ? expected.selector : `"${expected.text}"`;
+			return finish(false, `${what} ${gone ? "was still there" : "did not appear"} within ${Math.round(timeoutMs / 1000)} s.`);
+		} catch (error) {
+			if (!parked || context.abortSignal?.aborted || api.now() >= deadline) throw error;
+			return later();
+		}
+	},
+});

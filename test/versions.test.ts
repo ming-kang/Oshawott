@@ -2,19 +2,17 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { EntryId, EntryRecord, TranscriptItem } from "@earendil-works/pi-durable";
 import { transcriptVersions } from "../src/panel/transcript-model.ts";
-import type { ChatFork, ChatSummary } from "../src/contracts/chat.ts";
+import type { ChatFork, ChatVersion } from "../src/contracts/chat.ts";
 import { versionSwitches } from "../src/panel/versions.ts";
 
-const chat = (id: number, updatedAt: number, fork: ChatFork | null = null): ChatSummary => ({
-	id, title: "Tides", createdAt: id, updatedAt, status: "idle", group: 1, shown: false, fork,
-});
-const original = chat(1, 1);
-const edited = chat(2, 2, { parent: 1, at: 3, slot: { chat: 1, entry: 4 } });
-const editedAgain = chat(3, 3, { parent: 2, at: 3, slot: { chat: 1, entry: 4 } });
-const later = chat(4, 9, { parent: 2, at: 11, slot: { chat: 2, entry: 12 } });
-const chats = [original, edited, editedAgain, later];
+const version = (id: number, updatedAt: number, fork: ChatFork | null = null): ChatVersion => ({ id, createdAt: id, updatedAt, status: "idle", fork });
+const original = version(1, 1);
+const edited = version(2, 2, { parent: 1, at: 3, slot: { version: 1, entry: 4 } });
+const editedAgain = version(3, 3, { parent: 2, at: 3, slot: { version: 1, entry: 4 } });
+const later = version(4, 9, { parent: 2, at: 11, slot: { version: 2, entry: 12 } });
+const versions = [original, edited, editedAgain, later];
 const shown = (current: number, users: number[], from?: number) =>
-	Object.fromEntries([...versionSwitches(chats, current, users, from)].map(([entry, { index, chats }]) => [entry, [index, ...chats]]));
+	Object.fromEntries([...versionSwitches(versions, current, users, from)].map(([entry, { index, targets }]) => [entry, [index, ...targets]]));
 
 test("each version of a message opens the chat that most recently continued it", () => {
 	assert.deepEqual(shown(1, [1, 4]), { 4: [0, 1, 4, 3] });
@@ -30,6 +28,6 @@ test("a resent input is not recognised before its fork point is loaded", () => {
 	const before = entry(3, "pi.assistant");
 	const gap: TranscriptItem = { kind: "gap", after: 3 as EntryId, upTo: 12 as EntryId };
 	const laterInput = entry(12, "pi.user");
-	assert.deepEqual(transcriptVersions([before, gap, laterInput], chats, 2).get(12)?.chats, [2, 4]);
-	assert.deepEqual([...transcriptVersions([before, entry(10, "pi.user"), laterInput], chats, 2).keys()], [10, 12]);
+	assert.deepEqual(transcriptVersions([before, gap, laterInput], versions, 2).get(12)?.targets, [2, 4]);
+	assert.deepEqual([...transcriptVersions([before, entry(10, "pi.user"), laterInput], versions, 2).keys()], [10, 12]);
 });

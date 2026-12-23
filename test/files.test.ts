@@ -4,10 +4,11 @@ import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, InMemor
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { InlineCodemodeSandbox, loadQuickJSWasm } from "@earendil-works/pi-codemode";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
-import { MAX_FILE_BYTES } from "../src/contracts/chat.ts";
-import { ChatFiles, type FileBackend } from "../src/engine/files.ts";
+import type { FileBackend } from "../src/engine/file-store.ts";
+import { ChatFiles } from "../src/engine/files.ts";
 import { withAbortSignal } from "../src/lib/chord.ts";
-import { readToolDetails } from "../src/tools/details.ts";
+import { readToolDetails } from "../src/contracts/tool-details.ts";
+import { MAX_FILE_BYTES } from "../src/lib/file-limits.ts";
 import { openFiles } from "./support/files.ts";
 import { until } from "./support/wait.ts";
 import { connectPanel, context, fakeBrowser, openEngine, portPair, serveBrowser, useModel } from "./support/world.ts";
@@ -135,9 +136,9 @@ test("a model fetches into a file, Code Mode reads/writes/edits it, and the pane
 	const panel = await connectPanel(engine, { pair: portPair, onError });
 
 	try {
-		const { workspace } = panel;
-		await useModel(workspace, faux);
-		const id = await workspace.createChat({}, context);
+		const { chats, settings } = panel;
+		await useModel(settings, faux);
+		const id = await chats.createChat({}, context);
 		const large = JSON.stringify({ padding: "x".repeat(64 * 1024), ending: "complete" });
 		getOrThrow(await new ChatFiles(backend, id).writeFile("large.json", large, context));
 		const chat = await panel.chat(id);
@@ -177,7 +178,7 @@ test("a model fetches into a file, Code Mode reads/writes/edits it, and the pane
 		assert.equal(await chat.removeFiles({ files: [summary] }, context), true);
 		assert.deepEqual((await chat.files(context)).map((file) => file.path), ["items.json", "large.json"]);
 
-		await workspace.deleteChat({ id }, context);
+		await chats.deleteChat({ id }, context);
 		assert.deepEqual(getOrThrow(await new ChatFiles(backend, id).workspaceFiles(context)), []);
 
 	} finally {

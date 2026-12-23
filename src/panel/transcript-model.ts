@@ -1,7 +1,7 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { EntryId, EntryRecord, LiveState, TaskId, TranscriptItem as DurableItem, TranscriptView } from "@earendil-works/pi-durable";
-import type { ChatSummary } from "../contracts/chat.ts";
-import { USER_ENTRY } from "../lib/attachments.ts";
+import type { ChatVersion } from "../contracts/chat.ts";
+import { USER_ENTRY } from "../lib/user-message.ts";
 import { versionSwitches, type VersionSwitch } from "./versions.ts";
 
 export type TranscriptItem =
@@ -12,14 +12,14 @@ export type TranscriptItem =
 
 const isUser = (entry: EntryRecord) => entry.kind === "pi.user" || entry.kind === USER_ENTRY;
 
-export function transcriptVersions(items: readonly DurableItem[], chats: readonly ChatSummary[], current: number | undefined) {
+export function transcriptVersions(items: readonly DurableItem[], versions: readonly ChatVersion[], current: number | undefined) {
 	const result = new Map<number, VersionSwitch>();
 	let users: number[] = [];
 	let partial = false;
 	let from: number | undefined;
 	const flush = () => {
 		if (users.length) {
-			for (const [entry, versions] of versionSwitches(chats, current, users, from)) result.set(entry, versions);
+			for (const [entry, choice] of versionSwitches(versions, current, users, from)) result.set(entry, choice);
 		}
 		users = [];
 		from = undefined;

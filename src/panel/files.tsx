@@ -1,9 +1,8 @@
 import { prettyJson } from "./json.ts";
 import { computed, defineComponent, onBeforeUnmount, onMounted, shallowRef, watch, type PropType } from "vue";
-import { MAX_FILE_BYTES } from "../contracts/chat.ts";
-import { MAX_CHAT_FILE_BYTES } from "../lib/attachments.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { blobPart, formatBytes } from "../lib/bytes.ts";
+import { MAX_CHAT_FILE_BYTES, MAX_FILE_BYTES } from "../lib/file-limits.ts";
 import { Icon, NativeView } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { previewKind } from "./file-preview.ts";

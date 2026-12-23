@@ -3,8 +3,13 @@ import { PORTS, type Principal, TabHost } from "../contracts/hosts.ts";
 import { BACKGROUND_CONTEXT, createHost, defineFacet } from "../lib/chord.ts";
 import { type PortLink, portLink } from "../link/port-link.ts";
 import { ext } from "../platform/webext.ts";
-import { act, actionReceipts, field, upload, wait, watchErrors } from "./act.ts";
+import { click, hover } from "./click.ts";
+import { drag } from "./drag.ts";
+import { field, press, select, typeText, upload } from "./fields.ts";
 import { describe, extract, inspect, snapshot, viewport } from "./read.ts";
+import { Receipts } from "./receipts.ts";
+import { scroll } from "./scroll.ts";
+import { wait } from "./wait.ts";
 
 declare global {
 	// A content script cannot learn its tab id by itself.
@@ -16,8 +21,8 @@ declare global {
 const context = BACKGROUND_CONTEXT;
 
 async function start(tabId: number) {
-	if (globalThis.__oshawottErrors) watchErrors(globalThis.__oshawottErrors);
-	const receipts = actionReceipts();
+	const receipts = new Receipts();
+	if (globalThis.__oshawottErrors) receipts.watchErrors(globalThis.__oshawottErrors);
 	const host = createHost<Principal>({
 		address: TabHost({ tabId }),
 		principal: { kind: "tab", tabId },
@@ -31,16 +36,22 @@ async function start(tabId: number) {
 					self.serve(Page, (_params, principal) => {
 						if (principal.kind !== "engine") throw new Error("Only the Engine uses page tools.");
 						return {
-							page_snapshot: async (args) => snapshot(args),
-							page_inspect: async (args) => inspect(args),
-							page_extract: async (args) => extract(args),
-							page_wait: (args) => wait(args),
-							describe: async (args) => describe(args),
-							settled: (args) => receipts.settled(args),
+							snapshot: async (args) => snapshot(args),
+							inspect: async (args) => inspect(args),
+							extract: async (args) => extract(args),
+							describe: async (spot) => describe(spot),
 							viewport: async () => viewport(),
-							act: receipts.run(act),
+							wait,
+							click: receipts.track(click),
+							hover: receipts.track(hover),
+							type: receipts.track(typeText),
+							press: receipts.track(press),
+							drag: receipts.track(drag),
+							scroll: receipts.track(scroll),
+							select: receipts.track(select),
+							upload: receipts.track(upload),
 							field: async (args) => field(args),
-							upload: receipts.run(upload),
+							changes: (args) => receipts.changes(args),
 						};
 					});
 				}),

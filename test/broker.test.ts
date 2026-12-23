@@ -398,9 +398,10 @@ test("native input stops at a dialog it opens, page tools refuse the frozen page
 		};
 		assert.equal((await browser.watch({ tabId: 21, native: true }, context)).reason, undefined);
 		const at = { x: 10, y: 20 };
+		const left = { button: "left", clickCount: 1 } as const;
 		const outcome = await browser.input({ tabId: 21, steps: [
-			{ kind: "move", ...at }, { kind: "down", ...at, clickCount: 1 }, { kind: "up", ...at, clickCount: 1 },
-			{ kind: "down", ...at, clickCount: 2 }, { kind: "up", ...at, clickCount: 2 },
+			{ kind: "move", ...at }, { kind: "down", ...at, ...left }, { kind: "up", ...at, ...left },
+			{ kind: "down", ...at, ...left, clickCount: 2 }, { kind: "up", ...at, ...left, clickCount: 2 },
 		] }, context);
 		assert.deepEqual(outcome.dialog, { type: "confirm", message: "Delete it?" });
 		assert.equal(commands.filter((each) => each.tabId === 21 && each.params?.type === "mousePressed").length, 1);
@@ -418,7 +419,7 @@ test("native input stops at a dialog it opens, page tools refuse the frozen page
 			}
 			return {};
 		};
-		assert.equal((await browser.input({ tabId: 21, steps: [{ kind: "down", ...at }, { kind: "up", ...at }] }, context)).dialog?.message, "Sure?");
+		assert.equal((await browser.input({ tabId: 21, steps: [{ kind: "down", ...at, ...left }, { kind: "up", ...at, ...left }] }, context)).dialog?.message, "Sure?");
 		await browser.answerDialog({ tabId: 21, accept: true }, context);
 		const sent = commands.length;
 		await browser.input({ tabId: 21, steps: [{ kind: "move", x: 50, y: 60 }] }, context);

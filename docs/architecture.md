@@ -26,7 +26,7 @@ flowchart LR
         Page["Page<br/>DOM 读写"]
     end
 
-    Panel -- "oshawott:panel<br/>Workspace · Chat" --> Engine
+    Panel -- "oshawott:panel<br/>Chats · Chat · Settings · Providers" --> Engine
     Engine -- "oshawott:broker<br/>Browser" --> Broker
     Engine -- "oshawott:tab<br/>Page" --> Page
     Broker -. "注入 page.js" .-> Tab
@@ -50,7 +50,7 @@ sequenceDiagram
     E->>B: attach(tabId)
     B->>T: 注入 page.js
     T->>E: 连接 oshawott:tab
-    E->>T: page_snapshot / page_click …
+    E->>T: snapshot / click …
     E-->>P: 对话状态随 Durable 更新
 ```
 

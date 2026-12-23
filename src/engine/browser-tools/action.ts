@@ -1,0 +1,107 @@
+import { defineTool } from "@earendil-works/pi-durable";
+import type { Dialog, InputStep, NativeUnavailable } from "../../contracts/browser.ts";
+import type { Performed, Point, Spot } from "../../contracts/page.ts";
+import type { Context, Schema } from "../../lib/chord.ts";
+import { withdrawApproval } from "../approvals.ts";
+import { BrowserCall, type BrowserToolsOptions, type PageRef, reply, requirePage } from "./call.ts";
+import { ActionResult, receiptOf } from "./receipt.ts";
+
+const STALL_MS = 10_000;
+const STALLED = "The page stopped answering after the action: most likely it shows a dialog (an alert, confirm or prompt) " +
+	"waiting on the user. Ask the user to answer it in the tab; until then the page may not respond to page tools.";
+const UNAVAILABLE_NOTES: Partial<Record<NativeUnavailable, string>> = {
+	declined: "Native input is off for this browser session: the user stopped it from the browser's debugging bar. Page events acted instead.",
+	busy: "Native input cannot reach this tab while DevTools or another debugger is attached to it. Page events acted instead.",
+};
+
+type Performance = Partial<Performed> & { dialog?: Dialog | undefined; stalled?: true };
+
+interface NativeInput {
+	readonly page: PageRef;
+	readonly context: Context;
+	input(...steps: InputStep[]): Promise<{ dialog?: Dialog | undefined }>;
+}
+
+type Started = { done: Performed } | { drive(native: NativeInput): Promise<Performance> };
+
+interface PageAction {
+	/** What it acts on, named to the user and in the result's details. */
+	readonly on?: Spot | undefined;
+	/** What it does there, for the question to the user. */
+	readonly does?: string;
+	/** How long the page may be busy with it, beyond what any action takes. */
+	readonly busyMs?: number;
+	start(page: PageRef, start: { native: boolean; receiptId: string }, context: Context): Promise<Started>;
+}
+
+export function aimed<Aim extends { detail?: string; at?: Point }>(
+	outcome: { done: Performed } | { aim: Aim }, drive: (aim: Aim, native: NativeInput) => Promise<Performance>,
+): Started {
+	if ("done" in outcome) return outcome;
+	const { aim } = outcome;
+	return { drive: async (native) => ({ detail: aim.detail, ...await drive(aim, native) }) };
+}
+
+interface ActionTool<Args extends { tabId?: number }> {
+	readonly name: string;
+	readonly description: string;
+	readonly parameters: Schema<Args>;
+	/** Safe actions replay after an interruption and need no confirmation. */
+	readonly safe?: true;
+	plan(args: Args, call: BrowserCall): PageAction | Promise<PageAction>;
+}
+
+async function perform(call: BrowserCall, page: PageRef, tabId: number, action: PageAction, start: { native: boolean; receiptId: string }): Promise<Performance> {
+	const { context } = call;
+	const answer = await call.answer(tabId, STALL_MS + (action.busyMs ?? 0), start.native, (context) => action.start(page, start, context));
+	if ("dialog" in answer) return { dialog: answer.dialog };
+	if ("silent" in answer) return { detail: STALLED, stalled: true };
+	const started = answer.value;
+	if ("done" in started) return started.done;
+	return started.drive({ page, context, input: (...steps) => call.browser((browser) => browser.input({ tabId, steps }, context)) });
+}
+
+export function actionTool<Args extends { tabId?: number }>(options: BrowserToolsOptions, tool: ActionTool<Args>) {
+	const { name, description, parameters, safe } = tool;
+	return defineTool({
+		name, description, parameters,
+		structuredOutputSchema: ActionResult,
+		replay: safe ? "safe" : "unsafe",
+		...(safe ? {} : { cancel: withdrawApproval }),
+		execute: async (args, api, context) => {
+			const call = new BrowserCall(options, api, context);
+			const action = await tool.plan(args, call);
+			const { on } = action;
+			const located = await call.locate(args.tabId);
+			const { tab, note } = located;
+			const { tabId } = tab;
+			requirePage(tab);
+			const element = on && await call.read(tabId, (page, context) => page.describe(on, context));
+			if (!safe) {
+				const target = element ? `${element.name || element.role} (${element.role})` : tab.title;
+				const park = await call.approve(options.confirmActions(), {
+					tool: name, target: action.does === undefined ? target : `${target}: ${action.does}`, url: tab.url, note,
+				});
+				if (park) return park;
+			}
+			const native = options.nativeInput();
+			// Attach before the page measures anything: the debugging bar that attaching opens moves the page.
+			const [tabs, { cursor, reason }] = await Promise.all([
+				call.browser((browser) => browser.listTabs(context)).catch(() => undefined),
+				call.browser((browser) => browser.watch({ tabId, native }, context)),
+			]);
+			const receiptId = crypto.randomUUID();
+			const { dialog, stalled, ...performed } = await call.page(tabId, (page) =>
+				perform(call, page, tabId, action, { native: native && reason === undefined, receiptId }));
+			const receipt = await receiptOf(call, located, { receiptId, ref: on && "ref" in on ? on.ref : undefined, tabs, cursor, dialog, stalled });
+			const result: ActionResult = { ok: true, ...performed, ...(receipt ? { page: receipt.page } : {}) };
+			const unavailable = reason && UNAVAILABLE_NOTES[reason];
+			const lines = [performed.detail, ...(receipt?.lines ?? []), unavailable].filter(Boolean).join("\n");
+			return {
+				output: reply(note, lines || JSON.stringify(result)),
+				structuredOutput: result,
+				...(element ? { details: { kind: "page_action" as const, element: { role: element.role, name: element.name } } } : {}),
+			};
+		},
+	});
+}

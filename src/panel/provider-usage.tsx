@@ -1,5 +1,5 @@
 import { shallowRef } from "vue";
-import type { ProviderProfile, ProviderRemoval, ProviderSummary, ProviderUsage } from "../contracts/chat.ts";
+import type { ProviderProfile, ProviderRemoval, ProviderSummary, ProviderUsage } from "../contracts/providers.ts";
 import { t } from "./i18n/index.ts";
 import { configuredProviders } from "./models.ts";
 import { Field } from "./provider-models.tsx";
@@ -26,10 +26,11 @@ export function editImpact(usage: ProviderUsage, { changed, removed }: ReturnTyp
 	const touched = (id: string) => changed.has(id) || removed.has(id);
 	const affected: ProviderUsage = {
 		defaultModel: usage.defaultModel !== null && touched(usage.defaultModel) ? usage.defaultModel : null,
-		chats: usage.chats.filter((chat) => touched(chat.modelId)),
+		chats: usage.chats.map((chat) => ({ ...chat, versions: chat.versions.filter((version) => touched(version.modelId)) }))
+			.filter((chat) => chat.versions.length),
 	};
 	if (!inUse(affected)) return;
-	const lost = [...removed].filter((id) => id === affected.defaultModel || affected.chats.some((chat) => chat.modelId === id));
+	const lost = [...removed].filter((id) => id === affected.defaultModel || affected.chats.some((chat) => chat.versions.some((version) => version.modelId === id)));
 	return () => <>
 		{usageDetails(affected)}
 		{lost.length > 0 && <div>{t("settings.removedModels", lost.join(", "))}</div>}
@@ -37,17 +38,11 @@ export function editImpact(usage: ProviderUsage, { changed, removed }: ReturnTyp
 }
 
 function usageDetails(usage: ProviderUsage) {
-	const groups = new Map<number, { title: string; models: Set<string> }>();
-	for (const chat of usage.chats) {
-		const group = groups.get(chat.group) ?? { title: chat.title, models: new Set<string>() };
-		group.models.add(chat.modelId);
-		groups.set(chat.group, group);
-	}
 	return <div class="provider-usage">
 		<strong>{t("settings.inUse")}</strong>
 		<ul>
 			{usage.defaultModel !== null && <li>{t("settings.defaultModel")} · {usage.defaultModel}</li>}
-			{[...groups.values()].map((group) => <li>{group.title || t("chat.untitled")} · {[...group.models].join(", ")}</li>)}
+			{usage.chats.map((chat) => <li>{chat.title || t("chat.untitled")} · {[...new Set(chat.versions.map((version) => version.modelId))].join(", ")}</li>)}
 		</ul>
 	</div>;
 }
@@ -79,7 +74,7 @@ export function removalOptions(provider: string, providers: readonly ProviderSum
 		input(): ProviderRemoval {
 			if (!usage.value) throw new Error(t("settings.usageFailed"));
 			const { defaultModel, chats } = usage.value;
-			const expected = { defaultModel, chats: chats.map(({ id, modelId }) => ({ id, modelId })) };
+			const expected = { defaultModel, versions: chats.flatMap((chat) => chat.versions) };
 			const replacement = options[selected.value]?.ref;
 			return { provider, expected, ...(replacement ? { replacement } : {}) };
 		},

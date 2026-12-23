@@ -1,4 +1,5 @@
-import type { Request } from "../contracts/browser.ts";
+import type { Request, TabEvents } from "../contracts/browser.ts";
+import { clip } from "../lib/text.ts";
 import { ext } from "../platform/webext.ts";
 
 type WebRequestApi = NonNullable<typeof ext.webRequest>;
@@ -10,14 +11,7 @@ const LISTED = 5;
 const MAX_URL = 200;
 const WATCH_MS = 60_000;
 
-const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
-
 interface Tracked { seq: number; method: string; url: string; status?: number; error?: string; done: boolean; lastChangedAt: number }
-
-export interface Listed {
-	requests?: Request[];
-	requestsMore?: boolean;
-}
 
 export class RequestLog {
 	seq = 0;
@@ -69,7 +63,7 @@ export class RequestLog {
 		this.notify();
 	}
 
-	async settle(cursor: number, stopped: () => boolean, quietSince = Date.now()): Promise<Listed> {
+	async settle(cursor: number, stopped: () => boolean, quietSince = Date.now()): Promise<TabEvents> {
 		const deadline = Date.now() + SETTLE_MS;
 		while (Date.now() < deadline && !stopped()) {
 			if (this.#pendingSince(cursor)) {
@@ -148,7 +142,7 @@ export class WebRequests {
 		return log.seq;
 	}
 
-	async observe(tabId: number, cursor: number, quietSince?: number): Promise<Listed> {
+	async observe(tabId: number, cursor: number, quietSince?: number): Promise<TabEvents> {
 		const log = this.#tabs.get(tabId)?.log;
 		return log ? log.settle(cursor, () => this.#tabs.get(tabId)?.log !== log, quietSince) : {};
 	}

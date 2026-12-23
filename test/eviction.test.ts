@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider, InMemoryCredentialStore } from "@earendil-works/pi-ai";
-import { Chat, Workspace } from "../src/contracts/chat.ts";
+import { Chat, Chats } from "../src/contracts/chat.ts";
 import type { Principal } from "../src/contracts/hosts.ts";
+import { Settings } from "../src/contracts/settings.ts";
 import type { Engine } from "../src/engine/engine.ts";
 import { createHost } from "../src/lib/chord.ts";
 import { openFiles } from "./support/files.ts";
 import { until } from "./support/wait.ts";
-import { context, ignore, openEngine, persistentStorage, portPair, serveBrowser } from "./support/world.ts";
+import { context, ignore, openEngine, persistentStorage, portPair, serveBrowser, useModel } from "./support/world.ts";
 
 test("a run cut off by the Engine's eviction finishes on the next Engine, and the panel sees it", async () => {
 	const broker = await serveBrowser();
@@ -41,10 +42,9 @@ test("a run cut off by the Engine's eviction finishes on the next Engine, and th
 	panel.connect(first, { principal: { kind: "engine" } }, context);
 	await panel.load([], context);
 
-	const workspace = await panel.get(Workspace, {}, context);
-	const model = faux.getModel();
-	await workspace.setDefaultConfiguration({ model: { provider: model.provider, modelId: model.id } }, context);
-	const id = await workspace.createChat({}, context);
+	const [chats, settings] = [await panel.get(Chats, {}, context), await panel.get(Settings, {}, context)];
+	await useModel(settings, faux);
+	const id = await chats.createChat({}, context);
 	const chat = await panel.get(Chat, { id }, context);
 	await chat.send({ text: "Hello", requestId: "r1" }, context);
 	await until(() => (firstRequestStarted ? true : undefined), "the first model request");
@@ -67,7 +67,8 @@ test("a run cut off by the Engine's eviction finishes on the next Engine, and th
 	assert.equal(faux.state.callCount, 2, "the cut-off request was sent again, once");
 
 	chat.release();
-	workspace.release();
+	chats.release();
+	settings.release();
 	await panel.close(context);
 	await engine.close();
 	await broker.close(context);

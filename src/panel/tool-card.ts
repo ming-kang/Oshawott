@@ -1,9 +1,11 @@
 import { prettyJsonValue } from "./json.ts";
 import type { ToolDiagnostic } from "@earendil-works/pi-durable";
-import { TOOL_PREVIEW_CHARS } from "../tools/details.ts";
+import { TOOL_PREVIEW_CHARS } from "../contracts/tool-details.ts";
 import { t } from "./i18n/index.ts";
 import { codeBlock } from "./tool-highlight.ts";
-import { parseCodemodeResult, toolLook, type ToolBodyView, type ToolResult, toolViewFor } from "./tool-views.ts";
+import { parseCodemodeResult } from "./tool-views/codemode.ts";
+import { toolLook, toolViewFor } from "./tool-views/index.ts";
+import { clampedText, type ToolBodyView, type ToolResult } from "./tool-views/view.ts";
 import { copyButton, h, icon } from "./ui.ts";
 
 type ToolStatus = "pending" | "running" | "done" | "error" | "stopped" | "streaming";
@@ -118,7 +120,7 @@ export class ToolCard {
 				this.#summary.append(this.#errorLine);
 			}
 		}
-		const meta = isError ? undefined : view?.resultMeta?.(details, this.#initialMeta, this.#result);
+		const meta = isError ? undefined : view?.resultMeta?.(this.#result, this.#initialMeta);
 		this.#meta.textContent = meta ?? this.#initialMeta;
 		this.setStatus(isError ? "error" : "done");
 	}
@@ -130,20 +132,18 @@ export class ToolCard {
 		const code = this.#name === "codemode" && typeof this.#args.code === "string" ? this.#args.code : undefined;
 		const argsSource = code ?? (hasArgs ? prettyJsonValue(this.#args) : undefined);
 		if (argsSource !== undefined) {
-			const clamped = argsSource.length > TOOL_PREVIEW_CHARS ? `${argsSource.slice(0, TOOL_PREVIEW_CHARS)}\n…` : argsSource;
 			if (hasOutcome) blocks.push(h("div", { class: "tool-raw-label" }, t("tool.args")));
-			blocks.push(codeBlock(clamped, code ? "javascript" : "json", code ? "tool-code code" : "tool-code"));
+			blocks.push(codeBlock(clampedText(argsSource), code ? "javascript" : "json", code ? "tool-code code" : "tool-code"));
 		}
 		if (this.#result) {
 			const { text, isError } = this.#result;
 			const shown = prettyJsonValue(text);
-			const clamped = shown.length > TOOL_PREVIEW_CHARS ? `${shown.slice(0, TOOL_PREVIEW_CHARS)}\n…` : shown;
 			if (blocks.length) {
 				blocks.push(h("div", { class: "tool-divider" }));
 				blocks.push(h("div", { class: "tool-raw-label" }, t("tool.result")));
 			}
 			blocks.push(
-				codeBlock(clamped, isError ? undefined : (shown !== text ? "json" : undefined), isError ? "tool-raw-pre error" : "tool-raw-pre"),
+				codeBlock(clampedText(shown), isError ? undefined : (shown !== text ? "json" : undefined), isError ? "tool-raw-pre error" : "tool-raw-pre"),
 			);
 			return { node: h("div", { class: "tv-stack" }, ...blocks), copy: text };
 		}

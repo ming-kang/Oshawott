@@ -1,22 +1,30 @@
 import type { CredentialStore, ModelsStore, MutableModels } from "@earendil-works/pi-ai";
 import { FileError } from "@earendil-works/pi-durable/env";
-import { createRegistry, type Extension, Harness, type Storage, type Wake } from "@earendil-works/pi-durable";
-import { Browser } from "../contracts/browser.ts";
-import { PANEL_LINK_LIMITS, PREFERENCE_DEFAULTS } from "../contracts/chat.ts";
+import { createRegistry, type Extension, Harness, type Storage, type WatchEnd } from "@earendil-works/pi-durable";
+import type { Browser } from "../contracts/browser.ts";
+import { PANEL_LINK_LIMITS } from "../contracts/chat.ts";
 import { BrokerHost, EngineHost, type Principal, TabHost } from "../contracts/hosts.ts";
 import { PAGE_LINK_LIMITS } from "../contracts/page.ts";
-import { type Context, createHost, type Host, type HostError, type Link } from "../lib/chord.ts";
+import { PREFERENCE_DEFAULTS } from "../contracts/settings.ts";
+import { type Context, createHost, type Host, type HostError, type Link, type Reference } from "../lib/chord.ts";
 import { type ActivitySnapshot, ConversationActivity } from "./activity.ts";
-import { ProvidersDoc, WorkspaceDoc, type WorkspaceState } from "./docs.ts";
+import { Badge } from "./badge.ts";
+import { Chats, findVersion } from "./chats.ts";
+import { ChatsDoc, type ChatsState, ProvidersDoc, SettingsDoc, type SettingsState } from "./docs.ts";
 import { panelFacet } from "./facet.ts";
-import { syncInstructions } from "./instructions.ts";
-import { LoginSessions, type OAuthSetups } from "./oauth.ts";
-import { ChatTitles, TITLE_TIMEOUT_MS } from "./titles.ts";
-import { Providers } from "./providers.ts";
-import { ChatFiles, type FileBackend, resolvePath, WORKSPACE } from "./files.ts";
-import { resumeFileDeletes } from "./files-lifecycle.ts";
+import { FileDeletes } from "./file-deletes.ts";
+import { type FileBackend, resolvePath, WORKSPACE } from "./file-store.ts";
+import { ChatFiles } from "./files.ts";
 import { filesExtension } from "./files-tools.ts";
-import { browserExtension, using } from "./tools.ts";
+import { follow } from "./follow.ts";
+import { syncInstructions } from "./instructions.ts";
+import { adoptLegacyDocs } from "./legacy-docs.ts";
+import { LoginSessions, type OAuthSetups } from "./oauth.ts";
+import { Providers } from "./providers.ts";
+import { withBrowser } from "./remotes.ts";
+import { ChatTitles, TITLE_TIMEOUT_MS } from "./titles.ts";
+import { browserExtension } from "./browser-tools/extension.ts";
+import { WakeTimer } from "./wake-timer.ts";
 
 export interface EngineOptions {
 	readonly storage: Storage;
@@ -45,8 +53,12 @@ export interface Engine {
 export async function startEngine(options: EngineOptions, context: Context): Promise<Engine> {
 	const onError = options.onError ?? ((error: unknown) => console.error("[oshawott engine]", error));
 	const now = options.now ?? Date.now;
-	const logins = new LoginSessions({ models: options.models, setups: options.oauth, now, timeoutMs: options.loginTimeoutMs });
+	const { models, credentials, files } = options;
 	let preferences = PREFERENCE_DEFAULTS;
+	let closing = false;
+	const reportOpen = (error: unknown) => {
+		if (!closing) onError(error);
+	};
 
 	const host = createHost<Principal>({ address: EngineHost(), principal: { kind: "engine" }, onError });
 	host.route(
@@ -69,45 +81,21 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 		},
 		context,
 	);
-
-	const registry = createRegistry();
-	const confirming = () => preferences.confirmActions;
-	registry.install(browserExtension({ host, confirmActions: confirming, nativeInput: () => preferences.nativeInput, models: options.models }));
-	registry.install(filesExtension({ fetch: options.fetch ?? ((input, init) => fetch(input, init)), confirmActions: confirming }));
-	for (const extension of options.extensions ?? []) registry.install(extension);
-
-	let closing = false;
-	let wakeTimer: ReturnType<typeof setTimeout> | undefined;
 	// Durable arms its first wake while it opens, before the host has loaded; Chord refuses a hold until then.
 	const loaded = Promise.withResolvers<void>();
-	const armWake = (wake: Wake) => {
-		if (closing) return;
-		// The alarm wakes only a stopped document; with `onWake`, Durable arms no timer of its own for sleeping tasks.
-		if (wakeTimer !== undefined) {
-			clearTimeout(wakeTimer);
-			wakeTimer = undefined;
-		}
-		// A timer can fire before `now()` reaches `at`. The harness would find nothing due and, with the wake unchanged,
-		// never offer it again.
-		const resumeAt = (at: number) => {
-			wakeTimer = setTimeout(() => {
-				if (now() < at) return resumeAt(at);
-				wakeTimer = undefined;
-				harness.resume();
-			}, Math.max(0, at - now()));
-		};
-		if (wake.at !== undefined) resumeAt(wake.at);
-		void loaded.promise.then(() => using(host, Browser, {}, context, (browser) => browser.armWake({ active: wake.active, at: wake.at }, context))).catch(
-			(error) => {
-				if (!closing) onError(error);
-			},
-		);
-	};
+	const browser = <T>(fn: (browser: Reference<typeof Browser>) => Promise<T>) => loaded.promise.then(() => withBrowser(host, context, fn));
 
+	const registry = createRegistry();
+	const confirmActions = () => preferences.confirmActions;
+	registry.install(browserExtension({ host, confirmActions, nativeInput: () => preferences.nativeInput, models }));
+	registry.install(filesExtension({ fetch: options.fetch ?? ((input, init) => fetch(input, init)), confirmActions }));
+	for (const extension of options.extensions ?? []) registry.install(extension);
+
+	const wakeTimer = new WakeTimer(now, () => harness.resume());
 	const harness: Harness = await Harness.open(
 		options.storage,
 		{
-			models: options.models,
+			models,
 			registry,
 			settings: () => ({
 				retry: { enabled: preferences.autoRetry },
@@ -115,130 +103,66 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 				afterFailedRun: "keep",
 			}),
 			env: async ({ conversationId, cwd }, ctx) => {
-				const requireActive = async (ctx: Context) => {
-					const current = await harness.snapshot(WorkspaceDoc, ctx);
-					if (!current?.chats.some((chat) => chat.id === conversationId)) {
-						throw new FileError("permission_denied", `No chat ${conversationId}`);
-					}
+				const requireChat = async (ctx: Context) => {
+					if (findVersion(await harness.snapshot(ChatsDoc, ctx), conversationId)) return;
+					throw new FileError("permission_denied", `No chat ${conversationId}`);
 				};
-				await requireActive(ctx);
-				const files = new ChatFiles(options.files, conversationId, now, requireActive);
-				if (cwd !== undefined) files.cwd = resolvePath(WORKSPACE, cwd);
-				return files;
+				await requireChat(ctx);
+				const env = new ChatFiles(files, conversationId, now, requireChat);
+				if (cwd !== undefined) env.cwd = resolvePath(WORKSPACE, cwd);
+				return env;
 			},
 			identity: { attribution: null },
 			now,
-			onWake: armWake,
+			onWake: ({ active, at }) => {
+				if (closing) return;
+				wakeTimer.arm(at);
+				void browser((browser) => browser.armWake({ active, at }, context)).catch(reportOpen);
+			},
 			onReport: (report) => onError(report),
 		},
 		context,
 	);
+	await adoptLegacyDocs(harness, context);
 	await harness.commit(async (tx) => {
-		await tx.doc(WorkspaceDoc);
 		await tx.doc(ProvidersDoc);
+		await syncInstructions(tx);
 	}, context);
-	await harness.commit((tx) => syncInstructions(tx), context);
-	const providers = new Providers({
-		harness, models: options.models, credentials: options.credentials, modelsStore: options.modelsStore, logins, fetch: options.fetch, onError,
+
+	const logins = new LoginSessions({
+		models, setups: options.oauth, now, timeoutMs: options.loginTimeoutMs,
+		signedIn: (provider) => void providers.refresh(provider).catch(reportOpen),
 	});
-	const storedProviders = await harness.snapshot(ProvidersDoc, context);
-	await providers.restore(storedProviders?.custom ?? []);
+	const providers = new Providers({ harness, models, credentials, modelsStore: options.modelsStore, logins, fetch: options.fetch, onError });
+	await providers.restore();
 
 	const activity = new ConversationActivity({ harness, now, onError });
 	await activity.start(context);
-	let desired = "";
-	let written: string | undefined; // Unknown on startup: even an empty workspace must clear a stale badge.
-	let writing = false;
-	let retryBadge: ReturnType<typeof setTimeout> | undefined;
-	let delay = 500;
-	const flushBadge = async () => {
-		if (closing || writing || written === desired) return;
-		clearTimeout(retryBadge);
-		retryBadge = undefined;
-		writing = true;
-		try {
-			await loaded.promise;
-			while (!closing && written !== desired) {
-				const text = desired;
-				await using(host, Browser, {}, context, (browser) => browser.badge({ text }, context));
-				written = text;
-				delay = 500;
-			}
-		} catch (error) {
-			written = undefined;
-			if (!closing) {
-				if (delay === 500) onError(error);
-				retryBadge = setTimeout(flushBadge, delay);
-				delay = Math.min(delay * 2, 30_000);
-			}
-		} finally {
-			writing = false;
-		}
+	const badge = new Badge({ write: (text) => browser((browser) => browser.badge({ text }, context)), onError });
+	const reportEnd = (end: WatchEnd) => {
+		if (end.kind === "failed") reportOpen(end.error);
 	};
-	const showBadge = (snapshot: ActivitySnapshot) => {
-		const waiting = new Set(snapshot.items.filter((item) => item.status === "approval").map((item) => item.group)).size;
-		const text = waiting ? String(Math.min(waiting, 99)) : "";
-		if (desired === text && retryBadge !== undefined) return;
-		desired = text;
-		void flushBadge();
-	};
-	const badgeObservation = await activity.observe({
-		advance: (call) => { if (call.kind === "value") showBadge(call.value); },
-		end: () => {},
-	});
-	showBadge(badgeObservation.value);
-	const acceptWorkspace = (value: WorkspaceState | undefined, ctx: Context) => {
-		const native = preferences.nativeInput;
-		preferences = value?.preferences ?? PREFERENCE_DEFAULTS;
-		if (preferences.nativeInput !== native) {
-			const forget = preferences.nativeInput;
-			void loaded.promise.then(() => using(host, Browser, {}, context, (browser) => browser.releaseNative({ forget }, context))).catch(
-				(error) => {
-					if (!closing) onError(error);
-				},
-			);
-		}
-		activity.setChats(value?.chats ?? [], ctx);
-	};
-	let workspaceRevision = 0;
-	const workspaceObservation = await harness.observeDoc(WorkspaceDoc, {
-		advance: (call, ctx) => {
-			if (call.kind !== "value") return;
-			workspaceRevision++;
-			acceptWorkspace(call.value, ctx);
-		},
-		end: (end) => {
-			if (!closing && end.kind === "failed") onError(end.error);
-		},
-	}, context);
-	if (!workspaceObservation) throw new Error("The workspace document is unavailable.");
-	if (workspaceRevision === 0) acceptWorkspace(workspaceObservation.value, context);
-	const titles = new ChatTitles({ harness, models: options.models, timeoutMs: options.titleTimeoutMs ?? TITLE_TIMEOUT_MS });
-	await resumeFileDeletes(harness, options.files, context, onError);
-	const signedIn = new Set<string>();
-	const loginObservation = await logins.observe({
-		advance: (call) => {
-			if (call.kind !== "value") return;
-			for (const item of call.value.items) {
-				if (item.status !== "done" || signedIn.has(item.id)) continue;
-				signedIn.add(item.id);
-				void providers.refresh(item.provider).catch(onError);
-			}
-		},
-		end: () => {},
-	});
-	await host.load(
-		[
-			{
-				name: "oshawott.panel",
-				facet: panelFacet({
-					harness, models: options.models, credentials: options.credentials, providers, logins,
-					files: options.files, now, activity, titles, onError,
-				}),
-			},
-		],
-		context,
-	);
+	const observations = await Promise.all([
+		follow<ActivitySnapshot>(activity.observe, ({ items }) => {
+			const waiting = new Set(items.filter((item) => item.status === "approval").map((item) => item.chat)).size;
+			badge.show(waiting ? String(Math.min(waiting, 99)) : "");
+		}, () => {}, context),
+		follow<SettingsState>((observer) => harness.observeDoc(SettingsDoc, observer, context), (settings) => {
+			const before = preferences.nativeInput;
+			preferences = settings.preferences;
+			const { nativeInput } = preferences;
+			if (nativeInput !== before) void browser((browser) => browser.releaseNative({ forget: nativeInput }, context)).catch(reportOpen);
+		}, reportEnd, context),
+		follow<ChatsState>((observer) => harness.observeDoc(ChatsDoc, observer, context), ({ chats }, ctx) => activity.setChats(chats, ctx), reportEnd, context),
+	]);
+
+	const titles = new ChatTitles({ harness, models, timeoutMs: options.titleTimeoutMs ?? TITLE_TIMEOUT_MS });
+	const fileDeletes = new FileDeletes({ harness, files, onError });
+	await fileDeletes.resume(context);
+	await host.load([{
+		name: "oshawott.panel",
+		facet: panelFacet({ harness, models, providers, logins, files, fileDeletes, chats: new Chats(harness), now, activity, titles, onError }),
+	}], context);
 	loaded.resolve();
 	harness.resume();
 
@@ -250,20 +174,18 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 		},
 		async close() {
 			closing = true;
-			clearTimeout(retryBadge);
-			clearTimeout(wakeTimer);
+			badge.close();
+			wakeTimer.close();
 			await host.close(context);
-			loginObservation.detach();
 			logins.close();
 			providers.close();
 			titles.close();
-			workspaceObservation.detach();
-			badgeObservation.detach();
+			for (const observation of observations) observation?.detach();
 			activity.close();
 			try {
 				await harness.close(context);
 			} finally {
-				options.files.close?.();
+				files.close?.();
 			}
 		},
 	};

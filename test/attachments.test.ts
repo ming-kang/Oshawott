@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-	attachmentMetadata, cleanFileName, composeUserContent, imageDimensions, isImageAttachment, MAX_ATTACHMENTS,
-	MAX_CHAT_FILE_BYTES, sniffImage, USER_ENTRY, userInput, validateAttachment, validateAttachmentBatch,
-} from "../src/lib/attachments.ts";
+import { cleanFileName, isImageAttachment, MAX_ATTACHMENTS, validateAttachment, validateAttachmentBatch } from "../src/lib/attachments.ts";
+import { imageDimensions, sniffImage } from "../src/lib/image-format.ts";
+import { attachmentMetadata, composeUserContent, USER_ENTRY, userInput } from "../src/lib/user-message.ts";
 import { inputForSend, inputForUpdate, type QueuedInput, safeAttachmentPath, storeAttachments } from "../src/engine/attachments.ts";
 import { fromBase64 } from "../src/lib/base64.ts";
+import { MAX_CHAT_FILE_BYTES } from "../src/lib/file-limits.ts";
 import { openFiles } from "./support/files.ts";
 
 const PNG = fromBase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");

@@ -40,17 +40,19 @@ try {
 
 	const chip = await until("the tab chip", () => panel.$eval("#tab-chip .name", (n) => n.textContent || undefined));
 	const tabId = await panel.evaluate(async (url) => (await chrome.tabs.query({ url: `${url}*` }))[0]?.id, site.url);
-	const snap = await evaluateIn(offscreen, `oshawott.page(${tabId}, "page_snapshot", {})`);
+	const callPage = (target, id, method, args) => evaluateIn(target, `oshawott.page(${id}, ${JSON.stringify(method)}, ${JSON.stringify(args)})`);
+	const snap = await callPage(offscreen, tabId, "snapshot", {});
 	const input = snap.elements.find((e) => e.role.startsWith("input"));
 	const button = snap.elements.find((e) => e.name === "Go");
 	step("page_snapshot via Broker injection", snap.title === "Oshawott test page" && input && button, `${snap.elements.length} elements; panel targets “${chip}”`);
-	await evaluateIn(offscreen, `oshawott.page(${tabId}, "page_type", { ref: ${JSON.stringify(input.ref)}, text: "otters" })`);
-	await evaluateIn(offscreen, `oshawott.page(${tabId}, "page_click", { ref: ${JSON.stringify(button.ref)} })`);
+	const withEvents = { native: false, receiptId: "smoke" };
+	const plainClick = { button: "left", count: 1, modifiers: [] };
+	await callPage(offscreen, tabId, "type", { ref: input.ref, text: "otters", submit: false, ...withEvents });
+	await callPage(offscreen, tabId, "click", { at: { ref: button.ref }, ...plainClick, ...withEvents });
 	const out = await tab.$eval("#out", (p) => p.textContent);
 	step("page_type + page_click act on the page", out === "searched: otters", out);
 
-	await panel.exposeFunction("__oshawottPageTool", (target, tool, args) =>
-		evaluateIn(offscreen, `oshawott.page(${target}, ${JSON.stringify(tool)}, ${JSON.stringify(args)})`));
+	await panel.exposeFunction("__oshawottPageTool", (id, method, args) => callPage(offscreen, id, method, args));
 	for (const { name, ok, detail } of await panel.evaluate((origin) =>
 		globalThis.__oshawottTest.pageTools(origin, globalThis.__oshawottPageTool), site.url)) step(name, ok, detail);
 	for (const { name, ok, detail } of await panel.evaluate((origin) =>
@@ -285,28 +287,29 @@ try {
 	const engine = await browser.waitForTarget((t) => t.url().endsWith("/engine.html"), { timeout: 5_000 });
 	const nativeId = await panel.evaluate(async (url) => (await chrome.tabs.query({ url }))[0]?.id, `${site.url}native`);
 	const call = (method, args = {}) => evaluateIn(engine, `oshawott.browser(${JSON.stringify(method)}, ${JSON.stringify({ tabId: nativeId, ...args })})`);
-	const page = (tool, args) => evaluateIn(engine, `oshawott.page(${nativeId}, ${JSON.stringify(tool)}, ${JSON.stringify(args)})`);
+	const page = (method, args) => callPage(engine, nativeId, method, args);
 	const log = () => nativeTab.$eval("#log", (p) => p.textContent);
-	const refs = Object.fromEntries((await page("page_snapshot", {})).elements.map((e) => [e.name, e.ref]));
-	const press = (at) => [{ kind: "move", x: at.x, y: at.y }, { kind: "down", x: at.x, y: at.y }, { kind: "up", x: at.x, y: at.y }];
-	const aim = async (args) => (await page("act", { ...args, native: true })).aimed;
-	const click = async (name) => call("input", { steps: press(await aim({ action: "click", ref: refs[name] })) });
+	const refs = Object.fromEntries((await page("snapshot", {})).elements.map((e) => [e.name, e.ref]));
+	const primary = { button: "left", clickCount: 1 };
+	const press = (at) => [{ kind: "move", ...at }, { kind: "down", ...at, ...primary }, { kind: "up", ...at, ...primary }];
+	const aim = async (method, args) => (await page(method, { native: true, receiptId: "native", ...args })).aim;
+	const click = async (name) => call("input", { steps: press((await aim("click", { at: { ref: refs[name] }, ...plainClick })).at) });
 
 	const attached = await call("watch", { native: true });
 	await click("Trusted");
-	const typed = await aim({ action: "type", ref: refs.Field });
+	const typed = await aim("type", { ref: refs.Field, text: "otters", submit: false });
 	await call("input", { steps: [{ kind: "text", text: "otters" }, { kind: "key", key: "Enter" }] });
 	const readBack = await page("field", { ref: refs.Field, text: "otters" });
 	step("native click and typing reach the page as trusted input", attached.reason === undefined && typed !== undefined && readBack.value === "otters"
 		&& await log() === "click:true input:true enter:true:otters ", await log());
 
-	const { frames } = await page("page_snapshot", {});
+	const { frames } = await page("snapshot", {});
 	const framed = frames?.find((each) => each.url.includes("/native-frame"));
 	await call("input", { steps: press({ x: framed.x + 20, y: framed.y + framed.height / 2 }) });
-	const focusInFrame = await aim({ action: "type" });
-	await call("input", { steps: [{ kind: "key", key: "a", commands: ["selectAll"] }, { kind: "text", text: "4242" }] });
+	const focusInFrame = await aim("type", { text: "4242", submit: false });
+	await call("input", { steps: [{ kind: "key", key: "a", command: "selectAll" }, { kind: "text", text: "4242" }] });
 	const card = await nativeTab.frames().find((each) => each.url().includes("/native-frame")).$eval("#card", (input) => input.value);
-	step("a frame from another site: the snapshot lists it, a native click focuses it, typing without a ref replaces its field", framed.url.startsWith("http://localhost") && focusInFrame.needsSelectAll === true && card === "4242", `${JSON.stringify(framed)}; field “${card}”`);
+	step("a frame from another site: the snapshot lists it, a native click focuses it, typing without a ref replaces its field", framed.url.startsWith("http://localhost") && focusInFrame.selectAll === true && card === "4242", `${JSON.stringify(framed)}; field “${card}”`);
 
 	const confirmed = await click("Ask");
 	const blocked = await call("siteAccess").then(() => "allowed", (error) => error.message.split("\n")[0]);
@@ -320,16 +323,16 @@ try {
 	const failed = settled.requests?.find((r) => r.url.endsWith("/api/save"));
 	step("settle reports the request an action started", failed?.method === "POST" && failed.status === 500, JSON.stringify(settled.requests));
 
-	const drag = await aim({ action: "drag", ref: refs.Card, toRef: refs["Drop zone"] });
-	const moves = Array.from({ length: 8 }, (_, i) => ({ kind: "move", x: drag.x + (drag.toX - drag.x) * (i + 1) / 8, y: drag.y + (drag.toY - drag.y) * (i + 1) / 8 }));
-	await call("input", { steps: [{ kind: "move", x: drag.x, y: drag.y }, { kind: "down", x: drag.x, y: drag.y }, ...moves, { kind: "pause", ms: 100 }, { kind: "up", x: drag.toX, y: drag.toY }] });
+	const { from, to } = await aim("drag", { from: { ref: refs.Card }, to: { ref: refs["Drop zone"] } });
+	const moves = Array.from({ length: 8 }, (_, i) => ({ kind: "move", x: from.x + (to.x - from.x) * (i + 1) / 8, y: from.y + (to.y - from.y) * (i + 1) / 8 }));
+	await call("input", { steps: [{ kind: "move", ...from }, { kind: "down", ...from, ...primary }, ...moves, { kind: "pause", ms: 100 }, { kind: "up", ...to, ...primary }] });
 	const dropped = await until("the native drop", async () => (await log()).includes("drop:card") || undefined, 3_000).catch(() => false);
 	step("native mouse input drives an HTML5 drag and drop", dropped, await log());
 
 	// A trusted click gives the page user activation, which lets its leave-page question show.
 	await click("Guard");
 	const leaving = Date.now();
-	const left = await call("navigateTab", { url: `${site.url}extract` }).then((tab) => `went to ${tab.url}`, (error) => error.message.split("\n")[0]);
+	const left = await call("navigateTab", { to: { url: `${site.url}extract` } }).then((tab) => `went to ${tab.url}`, (error) => error.message.split("\n")[0]);
 	const waited = Date.now() - leaving;
 	await call("answerDialog", { accept: true });
 	const arrived = await until("the navigation after leaving", async () => nativeTab.url().endsWith("/extract") || undefined, 5_000).catch(() => false);
@@ -337,13 +340,13 @@ try {
 
 	await nativeTab.goto(`${site.url}scroll`);
 	await nativeTab.bringToFront();
-	const pane = (await page("page_inspect", { selector: "#pane" })).elements[0].ref;
-	const wheel = await aim({ action: "scroll", ref: pane, pixels: 150, receiptId: "wheel" });
-	await call("input", { steps: [{ kind: "move", x: wheel.x, y: wheel.y }, { kind: "wheel", x: wheel.x, y: wheel.y, deltaY: wheel.wheel }] });
-	const { scrolled } = await page("settled", { receiptId: "wheel" });
+	const pane = (await page("inspect", { selector: "#pane" })).elements[0].ref;
+	const wheel = await aim("scroll", { ref: pane, pixels: 150, receiptId: "wheel" });
+	await call("input", { steps: [{ kind: "move", ...wheel.at }, { kind: "wheel", ...wheel.at, deltaY: wheel.deltaY }] });
+	const { scrolled } = await page("changes", { receiptId: "wheel" });
 	const pageY = await nativeTab.evaluate(() => scrollY);
 	step("a native wheel scrolls the list under it, not the page, and the receipt says where it stopped",
-		wheel.wheel === 150 && /^Scrolled div "Messages" \(.+\) down 150 px/.test(scrolled) && pageY === 0 && (await nativeTab.$eval("#log", (p) => p.textContent)).includes("wheel:true"),
+		wheel.deltaY === 150 && /^Scrolled div "Messages" \(.+\) down 150 px/.test(scrolled) && pageY === 0 && (await nativeTab.$eval("#log", (p) => p.textContent)).includes("wheel:true"),
 		`${scrolled}; page at ${pageY}`);
 
 	const shot = await call("capture", { native: true });
@@ -353,9 +356,9 @@ try {
 	step("CDP screenshots, then the debugger detaches on release", shot.dataUrl.startsWith("data:image/") && released, `${shot.dataUrl.length} chars`);
 
 	await nativeTab.goto(`${site.url}native`);
-	const plain = Object.fromEntries((await page("page_snapshot", {})).elements.map((e) => [e.name, e.ref]));
+	const plain = Object.fromEntries((await page("snapshot", {})).elements.map((e) => [e.name, e.ref]));
 	const { cursor: watched } = await call("watch");
-	await page("page_click", { ref: plain.Save });
+	await page("click", { at: { ref: plain.Save }, ...plainClick, ...withEvents });
 	const watchedRequests = (await call("settle", { cursor: watched })).requests;
 	step("without the debugger, webRequest reports the request an action started", watchedRequests?.length === 1 && watchedRequests[0].status === 500, JSON.stringify(watchedRequests));
 } catch (error) {

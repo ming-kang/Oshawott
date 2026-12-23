@@ -1,21 +1,21 @@
 import type { InputEntry, UserInput } from "@earendil-works/pi-durable";
 import type { ImageContent, MutableModels } from "@earendil-works/pi-ai";
-import type { AttachmentInput, ModelRef } from "../contracts/chat.ts";
+import type { AttachmentInput } from "../contracts/chat.ts";
+import type { ModelRef } from "../contracts/providers.ts";
 import {
-	type AttachmentRef, ATTACHMENTS_DIR, cleanFileName, composeUserContent, isImageAttachment, MAX_ATTACHMENTS, MAX_CHAT_FILE_BYTES,
-	MAX_MESSAGE_ATTACHMENT_BYTES, type StoredAttachment, userEntry, userInput, validateAttachmentBatch,
+	type AttachmentRef, ATTACHMENTS_DIR, cleanFileName, isImageAttachment, MAX_ATTACHMENTS,
+	MAX_MESSAGE_ATTACHMENT_BYTES, type StoredAttachment, validateAttachmentBatch,
 } from "../lib/attachments.ts";
 import { toBase64 } from "../lib/base64.ts";
 import { ChordError } from "../lib/chord.ts";
+import { MAX_CHAT_FILE_BYTES } from "../lib/file-limits.ts";
 import { problem } from "../lib/problems.ts";
-import type { FileBackend } from "./files.ts";
-import { resolvePath, WORKSPACE, workspaceBytes } from "./files.ts";
+import { composeUserContent, userEntry, userInput } from "../lib/user-message.ts";
+import { invalid } from "./errors.ts";
+import { type FileBackend, resolvePath, WORKSPACE, workspaceBytes } from "./file-store.ts";
 
 type PreparedAttachment = StoredAttachment & { created: boolean };
 
-function invalid(error: unknown): never {
-	throw new ChordError({ code: "invalid", reason: "args", message: error instanceof Error ? error.message : String(error) });
-}
 const safeId = (id: string) => id.replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 80);
 
 export function safeAttachmentPath(path: string): string {
@@ -72,7 +72,7 @@ export async function storeAttachments(
 		});
 	} catch (error) {
 		if (error instanceof ChordError) throw error;
-		return invalid(error);
+		return invalid(error instanceof Error ? error.message : String(error));
 	}
 }
 

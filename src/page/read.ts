@@ -1,8 +1,9 @@
-import type { Static } from "../lib/chord.ts";
-import { LIMITS } from "../tools/page-limits.ts";
-import type { ExtractResult, InspectResult, PageToolArgs as Args, SnapshotResult, Structure } from "../tools/page-tools.ts";
-import { clip, cut, RAW_CELLS, RAW_ROWS, type RawRow, shapeGrid, squash, take, takeWhere } from "./limits.ts";
-import { atPoint, deep, deepMatching, element, foreignFrame, frameDoc, INTERACTIVE, isTable, lineOf, matching, nameOf, observe, onscreen, own, parentOf, ref, roleOf, shadowOf, tagOf, textOf, topRect, visible } from "./tree.ts";
+import type { ExtractArgs, Extraction, Frame, InspectArgs, InspectedElement, Inspection, InspectPart, Snapshot, SnapshotArgs, Spot, Structure } from "../contracts/page.ts";
+import { LIMITS } from "../contracts/page-limits.ts";
+import { clip, cut, squash } from "../lib/text.ts";
+import { hitAt } from "./aim.ts";
+import { RAW_CELLS, RAW_ROWS, type RawRow, shapeGrid, take, takeWhere } from "./shape.ts";
+import { deep, deepMatching, element, foreignFrame, frameDoc, INTERACTIVE, isTable, lineOf, matching, nameOf, observe, onscreen, own, parentOf, ref, roleOf, shadowOf, tagOf, textOf, topRect, visible } from "./tree.ts";
 
 const TABLES = "table, [role=table], [role=grid], [role=treegrid]";
 const LISTS = "ul, ol, dl";
@@ -50,7 +51,7 @@ function pageText(root: Element): string {
 		if (frame && visible(each)) {
 			const text = clean(frame.body ? textOf(frame.body) : "");
 			if (squash(text)) {
-				const title = clip(squash(frame.title || each.getAttribute("src") || "frame"), LIMITS.name)[0];
+				const title = clip(squash(frame.title || each.getAttribute("src") || "frame"), LIMITS.name);
 				blocks.push(`[Frame "${title}"]\n${text}`);
 			}
 		}
@@ -120,7 +121,7 @@ function outermost(list: Element, root: Element) {
 	return true;
 }
 
-function structureOf(root: Element): Static<typeof Structure> {
+function structureOf(root: Element): Structure {
 	const [tables, moreTables] = takeWhere(deepMatching(root, TABLES), visible, LIMITS.tables);
 	const candidates = (function* () {
 		for (const list of deepMatching(root, LISTS)) {
@@ -131,15 +132,15 @@ function structureOf(root: Element): Static<typeof Structure> {
 	return {
 		tables: tables.map((table) => {
 			const caption = isTable(table) ? squash(table.caption?.textContent ?? "") : squash(table.getAttribute("aria-label") ?? "");
-			return { ref: ref(table), ...(caption ? { caption: clip(caption, LIMITS.cell)[0] } : {}), ...shapeGrid(gridRows(table)) };
+			return { ref: ref(table), ...(caption ? { caption: clip(caption, LIMITS.cell) } : {}), ...shapeGrid(gridRows(table)) };
 		}),
 		lists: keptLists.map(({ list, items }) => {
 			const [kept, more] = take(items, LIMITS.items);
 			let clipped = false;
 			const shaped = kept.map((item) => {
-				const [text, cutItem] = clip(squash(item), LIMITS.item);
-				clipped ||= cutItem;
-				return text;
+				const text = squash(item);
+				clipped ||= text.length > LIMITS.item;
+				return clip(text, LIMITS.item);
 			});
 			return { ref: ref(list), kind: list.tagName.toLowerCase() as "ul" | "ol" | "dl", items: shaped, truncated: more || clipped };
 		}),
@@ -147,20 +148,20 @@ function structureOf(root: Element): Static<typeof Structure> {
 	};
 }
 
-function foreignFrames(root: Element): NonNullable<Static<typeof SnapshotResult>["frames"]> {
-	const frames: NonNullable<Static<typeof SnapshotResult>["frames"]> = [];
+function foreignFrames(root: Element): Frame[] {
+	const frames: Frame[] = [];
 	const round = (n: number) => Math.round(n);
 	for (const each of deep(root)) {
 		if (frames.length >= LIMITS.frames) break;
 		if (!foreignFrame(each) || !visible(each)) continue;
 		const box = topRect(each);
 		const url = (each as HTMLIFrameElement).src || "about:blank";
-		frames.push({ url: clip(url, LIMITS.url)[0], x: round(box.x), y: round(box.y), width: round(box.width), height: round(box.height) });
+		frames.push({ url: clip(url, LIMITS.url), x: round(box.x), y: round(box.y), width: round(box.width), height: round(box.height) });
 	}
 	return frames;
 }
 
-export function snapshot({ maxChars = 20_000, structure, textOffset = 0, ...scope }: Args<"page_snapshot">): Static<typeof SnapshotResult> {
+export function snapshot({ maxChars = 20_000, structure, textOffset = 0, ...scope }: SnapshotArgs): Snapshot {
 	const body = document.body ?? document.documentElement;
 	const [root = body] = target(scope, body);
 	observe();
@@ -178,8 +179,8 @@ export function snapshot({ maxChars = 20_000, structure, textOffset = 0, ...scop
 	const [shown, truncated] = cut(text.slice(textOffset), maxChars);
 	const frames = foreignFrames(root);
 	return {
-		url: clip(location.href, LIMITS.url)[0],
-		title: clip(document.title, LIMITS.title)[0],
+		url: clip(location.href, LIMITS.url),
+		title: clip(document.title, LIMITS.title),
 		text: shown,
 		truncated,
 		textOffset,
@@ -215,9 +216,9 @@ function htmlOf(element: Element): string {
 	return copy.outerHTML;
 }
 
-function inspectOne(target: Element, include: ReadonlySet<string>, styles: readonly string[], maxHtml: number) {
+function inspectOne(target: Element, include: ReadonlySet<InspectPart>, styles: readonly string[], maxHtml: number) {
 	let truncated = false;
-	const result: Static<typeof InspectResult>["elements"][number] = {
+	const result: InspectedElement = {
 		ref: ref(target),
 		tag: tagOf(target),
 		visible: visible(target),
@@ -229,9 +230,8 @@ function inspectOne(target: Element, include: ReadonlySet<string>, styles: reado
 		truncated ||= more || named.length < target.attributes.length;
 		result.attributes = Object.fromEntries(attributes.map(({ name, value }) => {
 			if (name === "value" && isPassword(target)) return [name, REDACTED];
-			const [shown, clipped] = clip(value, LIMITS.attributeValue);
-			truncated ||= clipped;
-			return [name, shown];
+			truncated ||= value.length > LIMITS.attributeValue;
+			return [name, clip(value, LIMITS.attributeValue)];
 		}));
 	}
 	if (include.has("box")) {
@@ -244,7 +244,7 @@ function inspectOne(target: Element, include: ReadonlySet<string>, styles: reado
 	}
 	if (include.has("styles")) {
 		const computed = own(target).getComputedStyle(target);
-		result.styles = Object.fromEntries(styles.map((name) => [name, clip(computed.getPropertyValue(name), LIMITS.attributeValue)[0]]));
+		result.styles = Object.fromEntries(styles.map((name) => [name, clip(computed.getPropertyValue(name), LIMITS.attributeValue)]));
 	}
 	if (include.has("html")) {
 		const [html, clipped] = cut(htmlOf(target), maxHtml);
@@ -255,12 +255,12 @@ function inspectOne(target: Element, include: ReadonlySet<string>, styles: reado
 	return result;
 }
 
-export function inspect(args: Args<"page_inspect">): Static<typeof InspectResult> {
+export function inspect(args: InspectArgs): Inspection {
 	const found = target(args);
-	const include = new Set<string>(args.include ?? ["html", "attributes", "styles", "box"]);
+	const include = new Set<InspectPart>(args.include ?? ["html", "attributes", "styles", "box"]);
 	const [shown, more] = take(found, args.maxElements ?? LIMITS.inspectElements);
 	const elements = shown.map((each) => inspectOne(each, include, args.styles ?? DEFAULT_STYLES, args.maxHtml ?? LIMITS.html));
-	return { url: clip(location.href, LIMITS.url)[0], matched: found.length, truncated: more || elements.some((each) => each.truncated), elements };
+	return { url: clip(location.href, LIMITS.url), matched: found.length, truncated: more || elements.some((each) => each.truncated), elements };
 }
 
 const URL_ATTRIBUTES = new Set(["href", "src", "action", "formaction", "poster", "cite", "data"]);
@@ -287,7 +287,7 @@ function fieldOf(item: Element, field: string): string | undefined {
 	}
 }
 
-export function extract({ selector, fields, ref: scope, limit }: Args<"page_extract">): Static<typeof ExtractResult> {
+export function extract({ selector, fields, ref: scope, limit }: ExtractArgs): Extraction {
 	const named = fields === undefined ? undefined : Object.entries(fields);
 	if (named && named.length > LIMITS.extractFields) throw new Error(`Pass at most ${LIMITS.extractFields} fields.`);
 	const root = scope === undefined ? document : element(scope);
@@ -302,12 +302,12 @@ export function extract({ selector, fields, ref: scope, limit }: Args<"page_extr
 	let truncated = shown.length > max;
 	let budget = LIMITS.extractChars;
 	const bounded = (text: string) => {
-		const [value, clipped] = clip(text, LIMITS.extractValue);
-		truncated ||= clipped;
+		truncated ||= text.length > LIMITS.extractValue;
+		const value = clip(text, LIMITS.extractValue);
 		budget -= value.length;
 		return value;
 	};
-	const items: Static<typeof ExtractResult>["items"] = [];
+	const items: Extraction["items"] = [];
 	for (const item of shown.slice(0, max)) {
 		if (budget <= 0) {
 			truncated = true;
@@ -324,17 +324,12 @@ export function extract({ selector, fields, ref: scope, limit }: Args<"page_extr
 		}
 		items.push({ ref: ref(item), fields: values });
 	}
-	return { url: clip(location.href, LIMITS.url)[0], matched: shown.length, truncated, items };
+	return { url: clip(location.href, LIMITS.url), matched: shown.length, truncated, items };
 }
 
-export function describe({ ref: name, x, y }: { ref?: string; x?: number; y?: number }) {
-	if (name !== undefined) {
-		const target = element(name);
-		return { role: roleOf(target), name: nameOf(target) };
-	}
-	const found = x !== undefined && y !== undefined ? atPoint(x, y) : null;
-	if (!found) throw new Error(`Nothing is at (${x}, ${y}).`);
-	return { role: roleOf(found.element), name: nameOf(found.element) };
+export function describe(spot: Spot) {
+	const target = "ref" in spot ? element(spot.ref) : hitAt(spot).element;
+	return { role: roleOf(target), name: nameOf(target) };
 }
 
 export function viewport() {

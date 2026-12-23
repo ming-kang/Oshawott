@@ -14,16 +14,16 @@ test("a stored API key configures its provider until removed, and a failing auth
 	};
 	const broker = await serveBrowser();
 	const engine = await openEngine(broker, { models, credentials });
-	const { workspace, close } = await connectPanel(engine);
-	const configured = (id: string) => workspace.providers.value.find((provider) => provider.id === id)?.configured;
+	const { providers, close } = await connectPanel(engine);
+	const configured = (id: string) => providers.providers.value.find((provider) => provider.id === id)?.configured;
 	try {
-		await until(() => workspace.providers.value.length === 2);
+		await until(() => providers.providers.value.length === 2);
 		assert.equal(configured("missing"), false);
 		assert.equal(configured("broken"), false);
-		await workspace.setApiKey({ provider: "missing", key: " test-key " }, context);
+		await providers.setApiKey({ provider: "missing", key: " test-key " }, context);
 		await until(() => configured("missing"), "the key to configure its provider");
 		assert.deepEqual(await credentials.read("missing"), { type: "api_key", key: "test-key" });
-		await workspace.removeCredential({ provider: "missing" }, context);
+		await providers.removeCredential({ provider: "missing", expected: { defaultModel: null, versions: [] } }, context);
 		await until(() => configured("missing") === false, "the removed key to unconfigure its provider");
 		assert.equal(await credentials.read("missing"), undefined);
 	} finally {

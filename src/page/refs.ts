@@ -1,14 +1,11 @@
+import { withoutHash } from "../lib/urls.ts";
+
 interface Connected {
 	readonly isConnected: boolean;
 }
 
 const REF = /^([a-z0-9]+)\.e(\d+)$/;
 const PAGE_LOAD_CHARS = 6;
-
-export function pageUrl(url: string): string {
-	const hash = url.indexOf("#");
-	return hash < 0 ? url : url.slice(0, hash);
-}
 
 function pageLoadId(): string {
 	return [...crypto.getRandomValues(new Uint8Array(PAGE_LOAD_CHARS))].map((byte) => (byte % 36).toString(36)).join("");
@@ -27,7 +24,7 @@ export class RefTable<T extends object & Connected> {
 	}
 
 	observe(url: string) {
-		const current = pageUrl(url);
+		const current = withoutHash(url);
 		if (this.#url === current) return;
 		this.#url = current;
 		if (this.#retired === 0 && this.#byRef.size === 0) return;

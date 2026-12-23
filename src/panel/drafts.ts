@@ -1,4 +1,4 @@
-import type { AttachmentInput } from "../lib/attachments.ts";
+import type { AttachmentInput } from "../contracts/chat.ts";
 import { openDatabase, transaction } from "../lib/idb.ts";
 
 export type ComposerDraft = {

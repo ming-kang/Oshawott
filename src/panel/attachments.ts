@@ -1,9 +1,8 @@
 import { shallowRef } from "vue";
-import {
-	imageDimensions, MAX_ATTACHMENTS, MAX_IMAGE_DIMENSION, MAX_MESSAGE_ATTACHMENT_BYTES, sniffImage, validateAttachment,
-	type AttachmentInput,
-} from "../lib/attachments.ts";
+import type { AttachmentInput } from "../contracts/chat.ts";
+import { MAX_ATTACHMENTS, MAX_IMAGE_DIMENSION, MAX_MESSAGE_ATTACHMENT_BYTES, validateAttachment } from "../lib/attachments.ts";
 import { blobPart } from "../lib/bytes.ts";
+import { imageDimensions, sniffImage } from "../lib/image-format.ts";
 import { errorMessage } from "./ui.ts";
 import { t } from "./i18n/index.ts";
 
@@ -13,12 +12,6 @@ type AttachmentError = { id: string; name: string; message: string };
 export const pendingInput = (item: PendingAttachment): AttachmentInput => ({
 	id: item.id, name: item.name, mimeType: item.mimeType, data: item.data,
 });
-
-export const ATTACHMENT_ACCEPT = [
-	"image/png", "image/jpeg", "image/webp", "image/gif", "text/*", ".md", ".markdown", ".json", ".jsonl", ".csv", ".tsv",
-	".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".py", ".rb", ".go", ".rs", ".java", ".c", ".h",
-	".cpp", ".cs", ".swift", ".kt", ".php", ".sh", ".sql", ".yaml", ".yml", ".toml", ".xml", ".html", ".css", ".vue", ".svelte",
-].join(",");
 
 async function resizeImage(data: Uint8Array, mimeType: string): Promise<Uint8Array<ArrayBuffer>> {
 	const bitmap = await createImageBitmap(new Blob([blobPart(data)], { type: mimeType }));

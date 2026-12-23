@@ -5,15 +5,13 @@ import type { Storage } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import type { Dialog, InputStep, Tab } from "../src/contracts/browser.ts";
 import type { ApprovalView } from "../src/contracts/chat.ts";
-import type { Aimed } from "../src/contracts/page.ts";
 import { DECLINED } from "../src/engine/approvals.ts";
-import { ChatFiles, type FileBackend } from "../src/engine/files.ts";
-import { readToolDetails } from "../src/tools/details.ts";
+import type { FileBackend } from "../src/engine/file-store.ts";
+import { ChatFiles } from "../src/engine/files.ts";
+import { readToolDetails } from "../src/contracts/tool-details.ts";
 import { openFiles } from "./support/files.ts";
 import { until } from "./support/wait.ts";
-import {
-	type BrowserMembers, connectPanel, context, fakeBrowser, linkTo, openEngine, type PageMembers, persistentStorage, serveBrowser, servePage, useModel,
-} from "./support/world.ts";
+import { type BrowserMembers, blankPage, connectPanel, context, fakeBrowser, fakePage, linkTo, openEngine, type PageMembers, persistentStorage, serveBrowser, servePage, useModel, versionSummary } from "./support/world.ts";
 
 type ToolResult = { role: "toolResult"; toolName: string; isError: boolean; details?: unknown; content: { type: string; text?: string }[] };
 
@@ -35,22 +33,13 @@ async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>
 		},
 		...options.browser,
 	}));
-	const done = async () => ({ ok: true });
-	const page = (tabId: number) => servePage(tabId, {
-		page_snapshot: async () => ({ url: "https://example.com/", title: "Example", text: "", truncated: false, textOffset: 0, totalChars: 0, elements: [], elementsTruncated: false }),
-		page_inspect: async () => ({ url: "https://example.com/", matched: 0, truncated: false, elements: [] }),
-		page_extract: async () => ({ url: "https://example.com/", matched: 0, truncated: false, items: [] }),
-		act: async ({ action }) => {
-			if (action === "click") clicks.push(tabId);
-			return { done: { ok: true } };
+	const page = (tabId: number) => servePage(tabId, fakePage({
+		click: async () => {
+			clicks.push(tabId);
+			return { done: { detail: "" } };
 		},
-		page_wait: done, field: async () => ({}),
-		describe: async () => ({ role: "button", name: "Buy now" }),
-		settled: async () => ({ url: "https://example.com/", title: "Example", opened: [], appeared: [], appearedMore: false }),
-		viewport: async () => ({ width: 1280, height: 800, dpr: 1 }),
-		upload: done,
 		...options.page,
-	});
+	}));
 	const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", ...(options.vision === false ? { input: ["text"] as ["text"] } : {}) }] });
 	const models = createModels({ credentials: new InMemoryCredentialStore() });
 	models.setProvider(faux.provider);
@@ -62,8 +51,8 @@ async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>
 		return { engine, panel: await connectPanel(engine) };
 	};
 	let { engine, panel } = await open();
-	await useModel(panel.workspace, faux);
-	const chatId = await panel.workspace.createChat({}, context);
+	await useModel(panel.settings, faux);
+	const chatId = await panel.chats.createChat({}, context);
 	let chat = await panel.chat(chatId);
 	let request = 0;
 	const start = async (tool: string, args: Record<string, unknown>, tabId?: number) => {
@@ -88,7 +77,7 @@ async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>
 		await chat.decide({ id: asked!.id, decision }, context);
 	};
 	return {
-		get workspace() { return panel.workspace; },
+		get settings() { return panel.settings; }, get chats() { return panel.chats; },
 		get chat() { return chat; },
 		chatId, start, call, clicks, opened, decide, faux,
 		restart: async () => {
@@ -114,7 +103,7 @@ test("a blocked page read waits for site access and resumes the same tool call",
 	let reads = 0;
 	const f = await fixture([tab(7, "example.com")], {
 		browser: { siteAccess: async () => { waiting = true; await permission; return null; } },
-		page: { page_snapshot: async () => {
+		page: { snapshot: async () => {
 			reads++;
 			return { url: "https://example.com/", title: "Example", text: "Granted page", truncated: false, textOffset: 0, totalChars: 12, elements: [], elementsTruncated: false };
 		} },
@@ -138,7 +127,7 @@ test("inspect stores bounded previews without further truncating the model outpu
 		html: `<article>${index}:${"z".repeat(20_000)}`.slice(0, 20_000),
 	}));
 	const f = await fixture([tab(7, "example.com")], {
-		page: { page_inspect: async () => ({ url: "https://example.com/", matched: 21, truncated: true, elements }) },
+		page: { inspect: async () => ({ url: "https://example.com/", matched: 21, truncated: true, elements }) },
 	});
 	try {
 		const result = await f.call("page_inspect", { selector: "article", maxElements: 20, maxHtml: 20_000 }, 7);
@@ -184,8 +173,8 @@ test("an already open local file takes page tools but not navigation, and tracks
 	});
 	const f = await fixture([local], {
 		page: {
-			page_snapshot: async () => snapshot(),
-			page_inspect: async () => ({ url: local.url, matched: 0, truncated: false, elements: [] }),
+			snapshot: async () => snapshot(),
+			inspect: async () => ({ url: local.url, matched: 0, truncated: false, elements: [] }),
 		},
 	});
 	try {
@@ -193,8 +182,8 @@ test("an already open local file takes page tools but not navigation, and tracks
 		assert.equal(read.isError, false);
 		assert.match(JSON.stringify(read.content), /Text of One/);
 		assert.equal((await f.call("page_inspect", { selector: "main" }, 7)).isError, false);
-		await f.workspace.setPreference({ key: "confirmActions", enabled: true }, context);
-		await until(() => f.workspace.preferences.value.confirmActions || undefined, "the preference");
+		await f.settings.setPreference({ key: "confirmActions", enabled: true }, context);
+		await until(() => f.settings.preferences.value.confirmActions || undefined, "the preference");
 		const click = await f.call("page_click", { ref: "e1" }, 7, () => f.decide("allow", (asked) => assert.equal(asked.site, "笔记 一.html")));
 		assert.equal(click.isError, false);
 		assert.deepEqual(f.clicks, [7]);
@@ -227,8 +216,8 @@ test("a closed target tab falls back to the active tab, and a named tab that is 
 test("with confirmation on, unsafe page actions wait for allow/deny and refusals reach the model", async () => {
 	const f = await fixture([tab(7, "example.com")]);
 	try {
-		await f.workspace.setPreference({ key: "confirmActions", enabled: true }, context);
-		await until(() => f.workspace.preferences.value.confirmActions || undefined, "the preference");
+		await f.settings.setPreference({ key: "confirmActions", enabled: true }, context);
+		await until(() => f.settings.preferences.value.confirmActions || undefined, "the preference");
 		const answer = (decision: "allow" | "deny", expectedClicks: number[]) => async () => {
 			const [asked] = await until(() => f.chat.approvals.value.length ? f.chat.approvals.value : undefined, "the approval request");
 			assert.deepEqual({ ...asked, id: "" }, { id: "", tool: "page_click", target: "Buy now (button)", site: "example.com", origin: "https://example.com" });
@@ -284,14 +273,13 @@ test("a receipt names elements that appeared, the target's new state and tabs th
 			getTab: async ({ tabId }) => [foreign, spawned].find((each) => each.tabId === tabId) ?? null,
 		},
 		page: {
-			act: async () => {
+			click: async () => {
 				showSpawned = true;
-				return { done: { ok: true } };
+				return { done: { detail: "" } };
 			},
-			settled: async () => ({
+			changes: async () => ({
 				url: "https://example.com/", title: "Example", opened: [],
 				appeared: [{ ref: "abcd.e9", role: "menuitem", name: "Item A" }],
-				appearedMore: false,
 				target: { ref: "abcd.e1", role: "button", name: "Menu", expanded: true },
 			}),
 		},
@@ -315,7 +303,7 @@ test("page_upload sends a chat file's name, type and bytes to the page; a missin
 	const uploads: { ref: string; files: { name: string; type: string; data: Uint8Array }[] }[] = [];
 	const f = await fixture([tab(7, "example.com")], {
 		files,
-		page: { upload: async (args) => { uploads.push(args); return { ok: true }; } },
+		page: { upload: async (args) => { uploads.push(args); return { detail: "" }; } },
 	});
 	try {
 		getOrThrow(await new ChatFiles(files, f.chatId).writeFile("docs/a.pdf", new Uint8Array([37, 80, 68, 70]), context));
@@ -339,11 +327,8 @@ test("a user move of the target tab to another origin is noted once; the agent's
 	const target = tab(7, "example.com");
 	const f = await fixture([target], {
 		browser: {
-			navigateTab: async ({ tabId, url }) => {
-				if (url !== undefined) {
-					target.url = url;
-					target.title = new URL(url).host;
-				}
+			navigateTab: async ({ to }) => {
+				if ("url" in to) Object.assign(target, { url: to.url, title: new URL(to.url).host });
 				return { ...target };
 			},
 		},
@@ -369,12 +354,9 @@ test("navigating a named tab that is not the target leaves the chat's origin bin
 	const other = tab(8, "other.example");
 	const f = await fixture([target, other], {
 		browser: {
-			navigateTab: async ({ tabId, url }) => {
+			navigateTab: async ({ tabId, to }) => {
 				const moved = [target, other].find((each) => each.tabId === tabId)!;
-				if (url !== undefined) {
-					moved.url = url;
-					moved.title = new URL(url).host;
-				}
+				if ("url" in to) Object.assign(moved, { url: to.url, title: new URL(to.url).host });
 				return { ...moved };
 			},
 		},
@@ -453,8 +435,8 @@ test("fetch asks before a non-GET request only when confirmation is on", async (
 	const f = await fixture([tab(7, "example.com")], { fetch: async () => new Response("ok", { status: 200 }) });
 	try {
 		assert.equal((await f.call("fetch", { url: "https://api.example/data", method: "POST" })).isError, false);
-		await f.workspace.setPreference({ key: "confirmActions", enabled: true }, context);
-		await until(() => f.workspace.preferences.value.confirmActions || undefined, "the preference");
+		await f.settings.setPreference({ key: "confirmActions", enabled: true }, context);
+		await until(() => f.settings.preferences.value.confirmActions || undefined, "the preference");
 		assert.equal((await f.call("fetch", { url: "https://api.example/data" })).isError, false);
 		assert.equal((await f.call("fetch", { url: "https://api.example/data", method: "HEAD" })).isError, false);
 		await f.call("fetch", { url: "https://api.example/data", method: "POST" }, undefined, () =>
@@ -475,8 +457,8 @@ test("tab_open opens http(s) URLs directly when confirmation is off and asks onl
 		assert.equal((await f.call("tab_open", { url: "https://elsewhere.example/next" }, 7)).isError, false);
 		const scheme = await f.call("tab_open", { url: "javascript:alert(1)" }, 7);
 		assert.match(JSON.stringify(scheme.content), /Only http and https/);
-		await f.workspace.setPreference({ key: "confirmActions", enabled: true }, context);
-		await until(() => f.workspace.preferences.value.confirmActions || undefined, "the preference");
+		await f.settings.setPreference({ key: "confirmActions", enabled: true }, context);
+		await until(() => f.settings.preferences.value.confirmActions || undefined, "the preference");
 		const refused = await f.call("tab_open", { url: "https://blocked.example/?q=secret" }, 7, async () => {
 			const [asked] = await until(() => f.chat.approvals.value.length ? f.chat.approvals.value : undefined, "the approval request");
 			assert.equal(asked!.target, "https://blocked.example/?q=secret");
@@ -492,7 +474,7 @@ test("tab_open opens http(s) URLs directly when confirmation is off and asks onl
 test("site approval covers this origin only, including later calls, and expires on the next message", async () => {
 	const f = await fixture([tab(7, "example.com"), { ...tab(8, "local"), url: "file:///tmp/example.com" }]);
 	try {
-		await f.workspace.setPreference({ key: "confirmActions", enabled: true }, context);
+		await f.settings.setPreference({ key: "confirmActions", enabled: true }, context);
 		const open = (url: string) => fauxToolCall("tab_open", { url });
 		f.faux.setResponses([
 			fauxAssistantMessage([open("https://example.com/a"), open("https://example.com/b"), open("http://example.com/")], { stopReason: "toolUse" }),
@@ -517,7 +499,7 @@ test("site approval covers this origin only, including later calls, and expires 
 			await decide(tool, undefined, "allowSite");
 			await decide(tool, undefined, "deny");
 		}
-		await until(() => f.workspace.chats.value[0]?.status === "idle", "run ended");
+		await until(() => f.chats.chats.value[0]?.versions[0]?.status === "idle", "run ended");
 		assert.deepEqual(f.clicks, []);
 		await f.call("tab_open", { url: "https://example.com/d" }, undefined, () => f.decide("deny"));
 		assert.equal(f.opened.length, 3);
@@ -530,7 +512,7 @@ test("a fork has independent approvals, but its pending version shares the toolb
 	const badges: string[] = [];
 	const f = await fixture([tab(7, "example.com")], { browser: { badge: async ({ text }) => { badges.push(text); return null; } } });
 	try {
-		await f.workspace.setPreference({ key: "confirmActions", enabled: true }, context);
+		await f.settings.setPreference({ key: "confirmActions", enabled: true }, context);
 		await f.call("tabs_list", {});
 		const open = (url: string) => fauxAssistantMessage(fauxToolCall("tab_open", { url }), { stopReason: "toolUse" });
 		f.faux.setResponses([open("https://example.com/a"), open("https://other.example/"), open("https://example.com/b")]);
@@ -539,15 +521,15 @@ test("a fork has independent approvals, but its pending version shares the toolb
 		await f.chat.decide({ id: question.id, decision: "allowSite" }, context);
 		await until(() => f.chat.approvals.value[0]?.origin === "https://other.example");
 		const entry = f.chat.view.value!.entries.findLast((item) => item.model?.some((message) => message.role === "user"))!.id;
-		const branch = await f.workspace.forkChat({ id: f.chatId, entry, text: "edit", requestId: "edit" }, context);
-		await until(() => f.workspace.chats.value.filter((chat) => chat.status === "approval").length === 2, "both versions awaiting approval");
-		await f.workspace.showVersion({ id: f.chatId }, context);
+		await f.chats.forkChat({ version: f.chatId, entry, text: "edit", requestId: "edit" }, context);
+		await until(() => f.chats.chats.value[0]?.versions.filter((version) => version.status === "approval").length === 2, "both versions awaiting approval");
+		await f.chats.showVersion({ version: f.chatId }, context);
 		await f.chat.reset(context);
-		await until(() => f.workspace.chats.value.find((chat) => chat.id === f.chatId)?.status === "idle");
+		await until(() => versionSummary(f.chats, f.chatId)?.status === "idle");
 		assert.deepEqual(f.opened, ["https://example.com/a"]);
 		assert.equal(badges.at(-1), "1");
 		assert.ok(!badges.includes("2"));
-		await f.workspace.deleteChat({ id: branch }, context);
+		await f.chats.deleteChat({ id: f.chatId }, context);
 		await until(() => badges.at(-1) === "", "deleting the group clears the badge");
 	} finally {
 		await f.close();
@@ -558,7 +540,7 @@ test("a new queued message revokes site scope on parked questions, even after re
 	const target = tab(7, "example.com");
 	const f = await fixture([target], { storage: persistentStorage() });
 	try {
-		await f.workspace.setPreference({ key: "confirmActions", enabled: true }, context);
+		await f.settings.setPreference({ key: "confirmActions", enabled: true }, context);
 		await f.start("page_click", { ref: "e1" }, 7);
 		const question = await until(() => f.chat.approvals.value[0]);
 		assert.equal(question.origin, "https://example.com");
@@ -592,8 +574,8 @@ test("a waiting approval outlives a recycled Engine, and Stop withdraws one", as
 	} });
 	try {
 		await until(() => badges.at(-1) === "", "startup clears stale badge");
-		await f.workspace.setPreference({ key: "confirmActions", enabled: true }, context);
-		await until(() => f.workspace.preferences.value.confirmActions || undefined, "the preference");
+		await f.settings.setPreference({ key: "confirmActions", enabled: true }, context);
+		await until(() => f.settings.preferences.value.confirmActions || undefined, "the preference");
 		const asked = () => until(() => f.chat.approvals.value[0], "the approval request");
 		const clicked = await f.call("page_click", { ref: "e1" }, 7, async () => {
 			const before = await asked();
@@ -617,8 +599,8 @@ test("a waiting approval outlives a recycled Engine, and Stop withdraws one", as
 
 		const denied = await f.call("page_click", { ref: "e1" }, 7, async () => {
 			const waiting = await asked();
-			await f.workspace.setPreference({ key: "confirmActions", enabled: false }, context);
-			await until(() => !f.workspace.preferences.value.confirmActions || undefined, "confirmation off");
+			await f.settings.setPreference({ key: "confirmActions", enabled: false }, context);
+			await until(() => !f.settings.preferences.value.confirmActions || undefined, "confirmation off");
 			await f.chat.decide({ id: waiting.id, decision: "deny" }, context);
 		});
 		assert.equal(denied.isError, true, "the answer decides, though confirmation was turned off while it waited");
@@ -632,12 +614,12 @@ const textOf = (result: ToolResult) => result.content.map((part) => part.text ??
 
 describe("a page that stops answering", { concurrency: true }, () => {
 	test("without the debugger, an action whose page stops answering ends with advice to ask the user, not a hang", async () => {
-		let settledCalls = 0;
+		let changesAsked = 0;
 		const f = await fixture([tab(7, "example.com")], {
 			page: {
-				act: (_args, ctx) => new Promise((_resolve, reject) => ctx.abortSignal?.addEventListener("abort", () => reject(ctx.abortSignal?.reason))),
-				settled: async () => {
-					settledCalls++;
+				click: (_args, ctx) => new Promise((_resolve, reject) => ctx.abortSignal?.addEventListener("abort", () => reject(ctx.abortSignal?.reason))),
+				changes: async () => {
+					changesAsked++;
 					return null;
 				},
 			},
@@ -650,7 +632,7 @@ describe("a page that stops answering", { concurrency: true }, () => {
 			}, "the click to give up on the page", 20_000);
 			assert.equal(click.isError, false);
 			assert.match(textOf(click), /stopped answering.*dialog.*Ask the user/s);
-			assert.equal(settledCalls, 0);
+			assert.equal(changesAsked, 0);
 		} finally {
 			await f.close();
 		}
@@ -658,7 +640,7 @@ describe("a page that stops answering", { concurrency: true }, () => {
 
 	test("a read of a page that never answers fails in bounded time, with advice on the dialog it likely shows", async () => {
 		const f = await fixture([tab(7, "example.com")], {
-			page: { page_snapshot: (_args, ctx) => new Promise((_resolve, reject) => ctx.abortSignal?.addEventListener("abort", () => reject(ctx.abortSignal?.reason))) },
+			page: { snapshot: (_args, ctx) => new Promise((_resolve, reject) => ctx.abortSignal?.addEventListener("abort", () => reject(ctx.abortSignal?.reason))) },
 		});
 		try {
 			await f.start("page_snapshot", {}, 7);
@@ -676,11 +658,11 @@ describe("a page that stops answering", { concurrency: true }, () => {
 
 test("a long page_wait outlives a reload between its slices, and a first slice's error ends it at once", async () => {
 	const slices: number[] = [];
-	let outcomes: (() => { ok: boolean; detail?: string })[] = [];
+	let outcomes: (() => { ok: boolean; detail: string })[] = [];
 	const f = await fixture([tab(7, "example.com")], {
 		page: {
-			page_wait: async ({ timeoutMs }) => {
-				slices.push(timeoutMs ?? 0);
+			wait: async ({ timeoutMs }) => {
+				slices.push(timeoutMs);
 				return outcomes.shift()!();
 			},
 		},
@@ -722,7 +704,7 @@ test("a page_wait past ten minutes parks between looks, outlives an Engine resta
 			},
 		},
 		page: {
-			page_wait: async ({ timeoutMs = 0 }) => {
+			wait: async ({ timeoutMs }) => {
 				clock += timeoutMs;
 				looks.push(timeoutMs);
 				return ready ? { ok: true, detail: "\"Ready\" is there." } : { ok: false, detail: `"Ready" did not appear after ${timeoutMs} ms.` };
@@ -755,8 +737,9 @@ test("a page_wait past ten minutes parks between looks, outlives an Engine resta
 
 test("with native input, an action goes through the browser's input where the page readied it, never also through page events", async () => {
 	const log: string[] = [];
-	let aimed: Aimed | undefined = { x: 10, y: 20, detail: 'Clicked button "Buy now".' };
-	let scrolled: string | undefined;
+	const at = { x: 10, y: 20 };
+	let widget = false;
+	let selectAll = false;
 	const f = await fixture([tab(7, "example.com")], {
 		browser: {
 			watch: async () => ({}),
@@ -766,60 +749,53 @@ test("with native input, an action goes through the browser's input where the pa
 			},
 		},
 		page: {
-			act: async ({ action, native }) => {
-				log.push(`act ${action}${native ? " natively" : ""}`);
-				if (native && aimed) return { aimed };
-				log.push("page events");
-				return { done: { ok: true } };
+			click: async ({ native }) => {
+				log.push(native ? "click natively" : "click");
+				const detail = 'Clicked button "Buy now".';
+				return native && !widget ? { aim: { detail, at } } : { done: { detail } };
 			},
+			type: async ({ native }) => {
+				log.push(native ? "type natively" : "type");
+				return { aim: { detail: 'Typed into textbox "Name".', selectAll } };
+			},
+			scroll: async () => ({ aim: { at, deltaY: 300 } }),
 			field: async () => {
 				log.push("field");
 				return { value: "Ada L.", note: "The field now holds \"Ada L.\": the page may have reformatted or rejected it." };
 			},
-			settled: async () => ({ url: "https://example.com/", title: "Example", opened: [], appeared: [], appearedMore: false, ...(scrolled ? { scrolled } : {}) }),
+			changes: async () => ({ ...blankPage, opened: [], scrolled: "Scrolled the page down 300 px, to the bottom." }),
 		},
 	});
 	try {
 		const click = await f.call("page_click", { ref: "e1", count: 2 }, 7);
 		assert.equal(click.isError, false);
 		assert.match(textOf(click), /Clicked button "Buy now"\./);
-		const at = { x: 10, y: 20 };
 		const steps: InputStep[] = [
 			{ kind: "move", ...at }, { kind: "down", ...at, button: "left", clickCount: 1 }, { kind: "up", ...at, button: "left", clickCount: 1 },
 			{ kind: "down", ...at, button: "left", clickCount: 2 }, { kind: "up", ...at, button: "left", clickCount: 2 },
 		];
-		assert.deepEqual(log, ["act click natively", `input ${JSON.stringify(steps)}`]);
+		assert.deepEqual(log.splice(0), ["click natively", `input ${JSON.stringify(steps)}`]);
 
-		log.length = 0;
-		aimed = { detail: 'Typed into textbox "Name".' };
 		const typed = await f.call("page_type", { ref: "e2", text: "Ada", submit: true }, 7);
-		assert.deepEqual(log, ["act type natively", 'input [{"kind":"text","text":"Ada"}]', "field", 'input [{"kind":"key","key":"Enter"}]']);
+		assert.deepEqual(log.splice(0), ["type natively", 'input [{"kind":"text","text":"Ada"}]', "field", 'input [{"kind":"key","key":"Enter"}]']);
 		assert.match(textOf(typed), /Typed into textbox "Name"\. The field now holds "Ada L\."/);
 
-		log.length = 0;
-		aimed = { needsSelectAll: true, detail: "Typed into the focused field of a frame from another site." };
+		selectAll = true;
 		await f.call("page_type", { text: "4242" }, 7);
-		assert.deepEqual(log, ["act type natively", 'input [{"kind":"key","key":"a","commands":["selectAll"]},{"kind":"text","text":"4242"}]']);
+		assert.deepEqual(log.splice(0), ["type natively", 'input [{"kind":"key","key":"a","command":"selectAll"},{"kind":"text","text":"4242"}]']);
 
-		log.length = 0;
-		aimed = { x: 640, y: 360, wheel: 300 };
-		scrolled = "Scrolled the page down 300 px, to the bottom.";
 		const wheel = await f.call("page_scroll", { pixels: 300 }, 7);
-		const point = { x: 640, y: 360 };
-		assert.deepEqual(log, ["act scroll natively", `input ${JSON.stringify([{ kind: "move", ...point }, { kind: "wheel", ...point, deltaY: 300 }])}`]);
+		assert.deepEqual(log.splice(0), [`input ${JSON.stringify([{ kind: "move", ...at }, { kind: "wheel", ...at, deltaY: 300 }])}`]);
 		assert.match(textOf(wheel), /Scrolled the page down 300 px, to the bottom\./);
-		scrolled = undefined;
 
-		log.length = 0;
-		aimed = undefined;
+		widget = true;
 		await f.call("page_click", { ref: "e1" }, 7);
-		assert.deepEqual(log, ["act click natively", "page events"]);
+		assert.deepEqual(log.splice(0), ["click natively"]);
 
-		log.length = 0;
-		aimed = { x: 10, y: 20 };
-		await f.workspace.setPreference({ key: "nativeInput", enabled: false }, context);
+		widget = false;
+		await f.settings.setPreference({ key: "nativeInput", enabled: false }, context);
 		await f.call("page_click", { ref: "e1" }, 7);
-		assert.deepEqual(log, ["act click", "page events"]);
+		assert.deepEqual(log.splice(0), ["click"]);
 	} finally {
 		await f.close();
 	}
@@ -829,7 +805,7 @@ test("a dialog an action opens is reported without waiting on the frozen page, a
 	const confirm: Dialog = { type: "confirm", message: "Delete it?" };
 	let open: Dialog | null = null;
 	const answers: { accept: boolean }[] = [];
-	let settledCalls = 0;
+	let changesAsked = 0;
 	const f = await fixture([tab(7, "example.com")], {
 		browser: {
 			watch: async () => ({}),
@@ -851,12 +827,11 @@ test("a dialog an action opens is reported without waiting on the frozen page, a
 			},
 		},
 		page: {
-			act: async ({ action }, ctx) => action === "select"
-				? new Promise((_resolve, reject) => ctx.abortSignal?.addEventListener("abort", () => reject(ctx.abortSignal?.reason)))
-				: { aimed: { x: 1, y: 1, detail: 'Clicked button "Delete".' } },
-			settled: async () => {
-				settledCalls++;
-				return { url: "https://example.com/", title: "Example", opened: [], appeared: [], appearedMore: false };
+			select: (_args, ctx) => new Promise((_resolve, reject) => ctx.abortSignal?.addEventListener("abort", () => reject(ctx.abortSignal?.reason))),
+			click: async () => ({ aim: { detail: 'Clicked button "Delete".', at: { x: 1, y: 1 } } }),
+			changes: async () => {
+				changesAsked++;
+				return { ...blankPage, opened: [] };
 			},
 		},
 	});
@@ -864,7 +839,7 @@ test("a dialog an action opens is reported without waiting on the frozen page, a
 		const click = await f.call("page_click", { ref: "e1" }, 7);
 		assert.equal(click.isError, false);
 		assert.match(textOf(click), /waits on a confirm dialog: “Delete it\?”.*page_dialog/);
-		assert.equal(settledCalls, 0, "a frozen page is not asked what changed");
+		assert.equal(changesAsked, 0, "a frozen page is not asked what changed");
 
 		const answer = await f.call("page_dialog", { accept: false }, 7);
 		assert.equal(answer.isError, false);

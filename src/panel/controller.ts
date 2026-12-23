@@ -1,24 +1,25 @@
-import { shallowRef, watch } from "vue";
+import { shallowRef } from "vue";
 import type { EntryId } from "@earendil-works/pi-durable";
-import { Workspace } from "../contracts/chat.ts";
-import type { AttachmentInput } from "../lib/attachments.ts";
+import { type AttachmentInput, Chats, type ChatSummary } from "../contracts/chat.ts";
+import { type ChatConfiguration, Providers } from "../contracts/providers.ts";
+import { Settings } from "../contracts/settings.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
-import { ext } from "../platform/webext.ts";
-import type { TargetTab } from "./tab.ts";
-import { listedChats } from "./chat-groups.ts";
+import { updatedAt } from "./chat-groups.ts";
 import { ChatDrawer } from "./chats.tsx";
 import { ComposerState } from "./composer-state.ts";
 import { engineConnector, type PanelHost } from "./connection.ts";
 import { DraftSession } from "./draft-session.ts";
 import { FilesSheet } from "./files.tsx";
 import { ModelMenu, StopConfirmMenu, ThinkingMenu } from "./menus.tsx";
+import { supportsVision } from "./models.ts";
 import { Overlays } from "./overlay.ts";
 import { ProviderEditorSheet } from "./provider-editor.tsx";
-import { ChatSession, type WorkspaceRef } from "./session.ts";
+import { ChatSession } from "./session.ts";
 import { SettingsSheet } from "./settings.tsx";
+import { SiteAccess } from "./site-access.ts";
 import { PanelStore } from "./store.ts";
 import { TabTracker } from "./tab.ts";
-import { availableModel, supportedThinkingLevels, supportsVision } from "./models.ts";
+import { ThreadScroll } from "./thread-scroll.ts";
 import { t } from "./i18n/index.ts";
 import { toastError } from "./ui.ts";
 
@@ -33,18 +34,12 @@ export class PanelController {
 	readonly drafts: DraftSession;
 	readonly overlays = new Overlays();
 	readonly tabs = new TabTracker();
-	readonly tab = shallowRef<TargetTab>();
+	readonly scroll = new ThreadScroll();
 	readonly chatsButton = shallowRef<HTMLButtonElement>();
 	readonly filesButton = shallowRef<HTMLButtonElement>();
 	readonly settingsButton = shallowRef<HTMLButtonElement>();
-	readonly scroller = shallowRef<HTMLElement>();
-	readonly scrollToBottom = shallowRef<(smooth?: boolean) => void>();
+	readonly #siteAccess = new SiteAccess();
 	#viewFrame: number | undefined;
-	#siteAccessGranted = false;
-	#refreshSiteAccess = () => ext.permissions.contains({ origins: ["<all_urls>"] }).then((granted) => {
-		this.#siteAccessGranted = granted;
-	}).catch(() => {});
-	#stop: { chat: ChatSession["chat"]; count: number } | undefined;
 
 	constructor(host: PanelHost) {
 		this.host = host;
@@ -52,22 +47,12 @@ export class PanelController {
 		this.store = new PanelStore(this.session);
 		this.composer = new ComposerState(() => this.drafts.schedule());
 		this.drafts = new DraftSession(this.composer, () => this.session.id);
-		this.tabs.onChange((tab) => { this.tab.value = tab; });
-		watch([this.store.busy, this.composer.hasContent], () => this.#syncStop());
-		watch([this.store.queue, this.store.id, this.store.busy], () => this.#syncStop());
-		watch([this.store.model, this.store.thinking, this.store.providers, this.store.ready], () => {
-			if (this.overlays.current.value?.id !== "thinking") return;
-			const levels = supportedThinkingLevels(this.store.providers.value, this.store.model.value);
-			if (!this.store.ready.value || !this.store.model.value || levels.length < 2) this.overlays.close();
-		});
 	}
 
-	get workspace() { return this.session.workspace; }
-
-	requireWorkspace() {
-		const workspace = this.session.workspace;
-		if (!workspace) throw new Error(t("reconnecting"));
-		return workspace;
+	get engine() {
+		const { engine } = this.session;
+		if (!engine) throw new Error(t("reconnecting"));
+		return engine;
 	}
 
 	#scheduleView() {
@@ -78,26 +63,28 @@ export class PanelController {
 	}
 
 	async start() {
-		ext.permissions.onAdded.addListener(this.#refreshSiteAccess);
-		ext.permissions.onRemoved.addListener(this.#refreshSiteAccess);
-		await this.#refreshSiteAccess();
+		await this.#siteAccess.watch();
 		this.tabs.start();
 		await engineConnector(this.host, (reconnecting) => { this.store.reconnecting.value = reconnecting; })();
 		await this.host.load([], context);
-		const held = await this.host.get(Workspace, {}, context);
-		this.session.attachWorkspace(held);
-		await this.store.attachWorkspace(held, async (previous, next) => {
-			const current = new Set(next.map((chat) => chat.id));
-			const removed = previous.filter((chat) => !current.has(chat.id));
-			for (const { id } of removed) await this.drafts.forget(id);
-			if (removed.some((chat) => chat.id === this.session.id)) await this.#open(undefined, { discardPrevious: true });
+		const [chats, settings, providers] = await Promise.all([
+			this.host.get(Chats, {}, context), this.host.get(Settings, {}, context), this.host.get(Providers, {}, context),
+		]);
+		const engine = { chats, settings, providers };
+		this.session.attach(engine);
+		const versionIds = (chats: readonly ChatSummary[]) => chats.flatMap((chat) => chat.versions.map((version) => version.id));
+		await this.store.attach(engine, async (previous, next) => {
+			const current = new Set(versionIds(next));
+			const removed = versionIds(previous).filter((id) => !current.has(id));
+			for (const id of removed) await this.drafts.forget(id);
+			if (removed.some((id) => id === this.session.id)) await this.#open(undefined, { discardPrevious: true });
 		});
 		await this.drafts.opened();
 		this.session.markLoaded();
-		const newest = listedChats(this.store.chats.value).sort((a, b) => b.updatedAt - a.updatedAt)[0];
-		await this.#open(newest?.id);
+		const newest = [...this.store.chats.value].sort((a, b) => updatedAt(b) - updatedAt(a))[0];
+		await this.#open(newest?.current);
 		if (!this.overlays.current.value) this.composer.focus();
-		return held;
+		return engine;
 	}
 
 	async #open(id: number | undefined, options: { preserveComposer?: boolean; discardPrevious?: boolean } = {}) {
@@ -111,8 +98,8 @@ export class PanelController {
 		this.store.publishView();
 	}
 
-	async createChat(source: WorkspaceRef, raw: string, files: AttachmentInput[], origin: Origin) {
-		const created = await source.createChat({}, context);
+	async #createChat(configuration: ChatConfiguration, raw: string, files: AttachmentInput[], origin: Origin) {
+		const created = await this.engine.chats.createChat({ configuration }, context);
 		if (this.session.id === undefined && this.drafts.generation === origin.load) {
 			await this.#open(created, { preserveComposer: true });
 			origin.load = this.drafts.generation;
@@ -120,27 +107,23 @@ export class PanelController {
 		return created;
 	}
 
-	async settle(id: number, origin: Origin, given: string | undefined, raw: string, files: AttachmentInput[]) {
+	async #settle(id: number, origin: Origin, given: string | undefined, raw: string, files: AttachmentInput[]) {
 		const visible = this.session.id === id && this.drafts.generation === origin.load;
 		if (visible && given === undefined && this.composer.revision === origin.revision && this.composer.text === raw) this.composer.clearText();
 		if (visible) this.composer.attachments.removeSubmitted(files.map((item) => item.id));
 		await this.drafts.submitted(id, raw, files, visible);
-		if (visible) this.scrollToBottom.value?.();
+		if (visible) this.scroll.toBottom();
 	}
 
 	async send(given?: string) {
 		const raw = given ?? this.composer.text;
 		const text = raw.trim();
 		const files = this.composer.pending();
-		if ((!text && !files.length) || this.store.sending.value || !this.session.workspace) return;
+		if ((!text && !files.length) || this.store.sending.value || !this.session.engine) return;
 		if (this.store.needsSetup.value) return this.openProviderEditor();
 		if (!this.store.ready.value) return;
 		const load = this.drafts.generation;
-		if (!this.#siteAccessGranted) {
-			void ext.permissions.request({ origins: ["<all_urls>"] }).then((granted) => {
-				this.#siteAccessGranted = granted;
-			}).catch(() => {});
-		}
+		this.#siteAccess.request();
 		if (this.session.configuring) {
 			await this.session.configuring;
 			this.store.publishView();
@@ -151,23 +134,14 @@ export class PanelController {
 		this.store.sending.value = true;
 		const origin: Origin = { id: this.session.id, revision: this.composer.revision, load: this.drafts.generation };
 		try {
-			if (origin.id === undefined && !this.store.matchesDefault(configuration)) {
-				await this.session.workspace.setDefaultConfiguration(configuration, context);
-			}
 			if (files.some((item) => item.mimeType.startsWith("image/")) && !supportsVision(this.store.providers.value, configuration.model)) return;
-			const id = origin.id ?? await this.createChat(this.session.workspace, raw, files, origin);
-			const sent = await this.session.with(id, async (target) => {
-				const configured = target === this.session.chat && this.session.id === id && this.store.matchesChat(configuration);
-				if (origin.id === undefined && !configured) await target.configure(configuration, context);
-				if (!availableModel(this.store.providers.value, configuration.model)) return false;
-				const tab = this.tabs.current;
-				await target.send({
-					text, requestId: crypto.randomUUID(), whenBusy: delivery, attachments: files,
-					...(tab?.available ? { tabId: tab.id } : {}),
-				}, context);
-				return true;
-			});
-			if (sent) await this.settle(id, origin, given, raw, files);
+			const id = origin.id ?? await this.#createChat(configuration, raw, files, origin);
+			const tab = this.tabs.current.value;
+			await this.session.with(id, (target) => target.send({
+				text, requestId: crypto.randomUUID(), whenBusy: delivery, attachments: files,
+				...(tab?.available ? { tabId: tab.id } : {}),
+			}, context));
+			await this.#settle(id, origin, given, raw, files);
 		} catch (error) {
 			toastError(error);
 		} finally {
@@ -182,15 +156,14 @@ export class PanelController {
 	}
 
 	async fork(entry: EntryId, text?: string, submitted?: () => boolean): Promise<number | undefined> {
-		const workspace = this.session.workspace;
-		const parent = this.session.id;
-		if (!workspace || parent === undefined || this.store.forking.value || !this.store.ready.value || this.session.configuring) return undefined;
+		const version = this.session.id;
+		if (version === undefined || this.store.forking.value || !this.store.ready.value || this.session.configuring) return undefined;
 		const load = this.drafts.generation;
 		if (this.overlays.hasEdits(submitted) && !await this.overlays.confirmDiscard()) return undefined;
 		if (load !== this.drafts.generation || this.store.forking.value || !this.store.ready.value) return undefined;
 		this.store.forking.value = true;
 		try {
-			const id = await workspace.forkChat({ id: parent, entry, requestId: crypto.randomUUID(), ...(text === undefined ? {} : { text }) }, context);
+			const id = await this.engine.chats.forkChat({ version, entry, requestId: crypto.randomUUID(), ...(text === undefined ? {} : { text }) }, context);
 			if (load === this.drafts.generation) void this.#open(id).catch(toastError);
 			return id;
 		} catch (error) {
@@ -207,14 +180,18 @@ export class PanelController {
 	}
 
 	selectVersion(id: number) {
-		return this.selectChat(id, true);
+		return this.#select(id, () => void this.engine.chats.showVersion({ version: id }, context).catch(toastError));
 	}
 
-	selectChat(id: number | undefined, version = false) {
+	selectChat(id: number | undefined) {
+		return this.#select(id);
+	}
+
+	#select(id: number | undefined, leaving?: () => void) {
 		const load = this.drafts.generation;
 		return this.overlays.leaveChat(id !== this.session.id, async () => {
 			if (load !== this.drafts.generation) return;
-			if (version && id !== undefined) void this.requireWorkspace().showVersion({ id }, context).catch(toastError);
+			leaving?.();
 			const opened = this.#open(id).catch(toastError);
 			if (id === undefined) this.composer.focus();
 			return opened;
@@ -241,7 +218,7 @@ export class PanelController {
 		if (this.session.configuring) return;
 		const anchor = defaultAnchor ?? this.composer.modelButton.value;
 		if (this.overlays.current.value?.id === "model") return this.overlays.close();
-		if (!anchor || !this.session.workspace) return;
+		if (!anchor || !this.session.engine) return;
 		if (!this.store.connected.value.length) return this.openProviderEditor();
 		this.overlays.open({
 			id: "model", kind: "popover", anchor, component: ModelMenu, stack: !!defaultAnchor,
@@ -250,44 +227,19 @@ export class PanelController {
 	}
 
 	openThinkingMenu() {
-		if (this.session.configuring) return;
-		const anchor = this.composer.thinkingButton.value;
 		if (this.overlays.current.value?.id === "thinking") return this.overlays.close();
-		const model = this.store.model.value;
-		if (!anchor || !this.session.workspace || !this.store.ready.value || !model) return;
-		const levels = supportedThinkingLevels(this.store.providers.value, model);
-		if (levels.length < 2) return;
-		this.overlays.open({
-			id: "thinking", kind: "popover", anchor, align: "end", component: ThinkingMenu,
-			props: { controller: this, levels },
-		});
+		const anchor = this.composer.thinkingButton.value;
+		if (!anchor || this.session.configuring) return;
+		this.overlays.open({ id: "thinking", kind: "popover", anchor, align: "end", component: ThinkingMenu, props: { controller: this } });
 	}
 
 	requestStop(anchor: HTMLElement) {
-		const target = this.session.chat;
-		if (!target) return;
-		const count = this.store.queue.value.length;
-		if (!count) return void target.abort(context).catch(toastError);
-		this.#stop = { chat: target, count };
+		const { chat } = this.session;
+		if (!chat) return;
+		if (!this.store.queue.value.length) return void chat.abort(context).catch(toastError);
 		this.overlays.open({
 			id: "stop", kind: "popover", anchor, align: "end", boundary: this.composer.dock.value,
-			component: StopConfirmMenu,
-			props: {
-				controller: this, count,
-				confirm: () => {
-					this.overlays.close();
-					void target.abort(context).catch(toastError);
-				},
-			},
+			component: StopConfirmMenu, props: { controller: this },
 		});
-	}
-
-	#syncStop() {
-		if (this.overlays.current.value?.id !== "stop" || !this.#stop) return;
-		if (!this.store.busy.value || this.#stop.chat !== this.session.chat || this.#stop.count !== this.store.queue.value.length) {
-			const focused = document.activeElement instanceof HTMLElement && Boolean(document.activeElement.closest(".stop-confirm-menu"));
-			this.overlays.close(false);
-			if (focused) this.composer.focus({ preventScroll: true });
-		}
 	}
 }

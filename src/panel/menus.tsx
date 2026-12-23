@@ -1,8 +1,9 @@
-import { computed, defineComponent, onMounted, shallowRef, type PropType } from "vue";
-import type { ChatSummary, ModelRef, ThinkingLevel } from "../contracts/chat.ts";
+import { computed, defineComponent, onMounted, shallowRef, watch, type PropType } from "vue";
+import type { ChatSummary } from "../contracts/chat.ts";
+import type { ModelRef, ThinkingLevel } from "../contracts/providers.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { t } from "./i18n/index.ts";
-import { sameModel } from "./models.ts";
+import { sameModel, supportedThinkingLevels } from "./models.ts";
 import type { PanelController } from "./controller.ts";
 import { providerNotice } from "./provider-utils.ts";
 import { Icon } from "./components.tsx";
@@ -34,7 +35,7 @@ export const ModelMenu = defineComponent({
 		onMounted(() => search.value?.focus());
 		const pick = async (model: ModelRef) => {
 			const menu = controller.overlays.current.value;
-			if (props.forDefault) await controller.requireWorkspace().setDefaultConfiguration({ model }, context);
+			if (props.forDefault) await controller.engine.settings.setDefaultConfiguration({ model }, context);
 			else await controller.session.configure({ model, thinkingLevel: controller.store.thinkingFor(model) });
 			if (menu === controller.overlays.current.value) controller.overlays.closeIf("model");
 		};
@@ -83,29 +84,29 @@ export const ModelMenu = defineComponent({
 });
 
 export const ThinkingMenu = defineComponent({
-	props: {
-		controller: { type: Object as PropType<PanelController>, required: true },
-		levels: { type: Array as PropType<readonly ThinkingLevel[]>, required: true },
-	},
+	props: { controller: { type: Object as PropType<PanelController>, required: true } },
 	setup(props) {
+		const { store, overlays } = props.controller;
+		const levels = computed(() => supportedThinkingLevels(store.providers.value, store.model.value));
+		watch(() => store.ready.value && levels.value.length > 1, (useful) => { if (!useful) overlays.close(); });
 		const list = shallowRef<HTMLElement>();
 		onMounted(() => {
 			(list.value?.querySelector<HTMLButtonElement>('[aria-selected="true"]') ?? list.value?.querySelector<HTMLButtonElement>("button"))?.focus();
 		});
 		const pick = async (level: ThinkingLevel) => {
-			const model = props.controller.store.configuration.value?.model;
+			const model = store.configuration.value?.model;
 			if (!model) return;
 			await props.controller.session.configure({ model, thinkingLevel: level });
-			props.controller.overlays.closeIf("thinking");
+			overlays.closeIf("thinking");
 		};
 		return () => (
 			<div class="popover thinking-menu" id="thinking-menu">
 				<div class="menu-list" role="listbox" aria-label={t("thinking.menuTitle")} ref={list}>
-					{props.levels.map((level) => (
-						<button class="menu-item" type="button" role="option" aria-selected={level === props.controller.store.thinking.value}
+					{levels.value.map((level) => (
+						<button class="menu-item" type="button" role="option" aria-selected={level === store.thinking.value}
 							data-level={level} onClick={() => void pick(level).catch(toastError)}>
 							<span class="menu-item-name">{t(`thinking.level.${level}`)}</span>
-							{level === props.controller.store.thinking.value && <Icon name="check" size={14} />}
+							{level === store.thinking.value && <Icon name="check" size={14} />}
 						</button>
 					))}
 				</div>
@@ -117,7 +118,7 @@ export const ThinkingMenu = defineComponent({
 export const ChatActionsMenu = defineComponent({
 	props: {
 		controller: { type: Object as PropType<PanelController>, required: true },
-		summary: { type: Object as PropType<ChatSummary>, required: true },
+		chat: { type: Object as PropType<ChatSummary>, required: true },
 		onRename: { type: Function as PropType<() => void>, required: true },
 		focus: { type: String, default: "" },
 	},
@@ -128,22 +129,22 @@ export const ChatActionsMenu = defineComponent({
 		});
 		const ask = (event: MouseEvent, action: "reset" | "remove") => {
 			const reset = action === "reset";
-			const { controller, summary } = props;
+			const { controller, chat } = props;
 			controller.overlays.confirm(event, {
-				subject: t(reset ? "chat.resetTitle" : "deleteTitle", summary.title || t("chat.untitled")),
+				subject: t(reset ? "chat.resetTitle" : "deleteTitle", chat.title || t("chat.untitled")),
 				message: t(reset ? "chat.resetHint" : "chat.deleteHint"),
 				action: t(reset ? "chat.reset" : "delete"),
 				run: async () => {
 					if (reset) {
-						await controller.session.with(summary.id, (target) => target.reset(context));
+						await controller.session.with(chat.current, (target) => target.reset(context));
 						toast(t("chat.resetDone"));
-					} else await controller.requireWorkspace().deleteChat({ id: summary.id }, context);
+					} else await controller.engine.chats.deleteChat({ id: chat.id }, context);
 				},
 				onSuccess: () => controller.overlays.closeIf("chat-actions"),
 			});
 		};
 		return () => (
-			<div class="popover chat-actions-menu" role="menu" aria-label={`${t("chat.more")}: ${props.summary.title || t("chat.untitled")}`} ref={menu}
+			<div class="popover chat-actions-menu" role="menu" aria-label={`${t("chat.more")}: ${props.chat.title || t("chat.untitled")}`} ref={menu}
 				onKeydown={(event) => {
 					if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
 					event.preventDefault();
@@ -169,19 +170,28 @@ export const ChatActionsMenu = defineComponent({
 });
 
 export const StopConfirmMenu = defineComponent({
-	props: {
-		controller: { type: Object as PropType<PanelController>, required: true }, count: { type: Number, required: true },
-		confirm: { type: Function as PropType<() => void>, required: true },
-	},
+	props: { controller: { type: Object as PropType<PanelController>, required: true } },
 	setup(props) {
+		const { store, session, overlays, composer } = props.controller;
+		const chat = session.opened;
+		const count = store.queue.value.length;
+		const menu = shallowRef<HTMLElement>();
 		const cancel = shallowRef<HTMLButtonElement>();
 		onMounted(() => cancel.value?.focus({ preventScroll: true }));
+		watch(() => !store.busy.value || session.chat !== chat || store.queue.value.length !== count, () => {
+			const focused = menu.value?.contains(document.activeElement);
+			overlays.close(false);
+			if (focused) composer.focus({ preventScroll: true });
+		});
 		return () => (
-			<div class="popover stop-confirm-menu" role="dialog" aria-label={t("composer.stop")}>
-				<p>{t("composer.stopQueue", props.count)}</p>
+			<div class="popover stop-confirm-menu" role="dialog" aria-label={t("composer.stop")} ref={menu}>
+				<p>{t("composer.stopQueue", count)}</p>
 				<div class="stop-confirm-actions">
-					<button class="btn small queue-stop-cancel" type="button" ref={cancel} onClick={() => props.controller.overlays.close()}>{t("queue.keepRunning")}</button>
-					<button class="btn danger small queue-stop-confirm" type="button" onClick={props.confirm}>{t("composer.stop")}</button>
+					<button class="btn small queue-stop-cancel" type="button" ref={cancel} onClick={() => overlays.close()}>{t("queue.keepRunning")}</button>
+					<button class="btn danger small queue-stop-confirm" type="button" onClick={() => {
+						overlays.close();
+						void chat.abort(context).catch(toastError);
+					}}>{t("composer.stop")}</button>
 				</div>
 			</div>
 		);

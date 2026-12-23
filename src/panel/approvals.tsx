@@ -4,7 +4,7 @@ import type { ApprovalDecision, ApprovalView } from "../contracts/chat.ts";
 import { Icon } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { t } from "./i18n/index.ts";
-import { toolLook } from "./tool-views.ts";
+import { toolLook } from "./tool-views/index.ts";
 import { toastError } from "./ui.ts";
 
 const ApprovalItem = defineComponent({
@@ -43,8 +43,8 @@ export const ApprovalBar = defineComponent({
 	props: { controller: { type: Object as PropType<PanelController>, required: true } },
 	setup(props) {
 		return () => (
-			<section class="approvals" id="approvals" aria-label={t("approval.title")} hidden={!props.controller.store.approvals.value.length}>
-				{props.controller.store.approvals.value.map((item) => <ApprovalItem controller={props.controller} item={item} key={item.id} />)}
+			<section class="approvals" id="approvals" aria-label={t("approval.title")} hidden={!props.controller.session.approvals.value.length}>
+				{props.controller.session.approvals.value.map((item) => <ApprovalItem controller={props.controller} item={item} key={item.id} />)}
 			</section>
 		);
 	},

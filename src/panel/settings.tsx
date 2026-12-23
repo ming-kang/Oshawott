@@ -1,5 +1,6 @@
 import { computed, defineComponent, shallowRef, watch, type PropType } from "vue";
-import { type BusyMode, type Preference, type ProviderSummary } from "../contracts/chat.ts";
+import type { ProviderSummary } from "../contracts/providers.ts";
+import type { BusyMode, Preference } from "../contracts/settings.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { ext } from "../platform/webext.ts";
 import { Icon, Segmented } from "./components.tsx";
@@ -7,21 +8,10 @@ import type { PanelController } from "./controller.ts";
 import { saveLanguage, savedLanguagePreference, t, type LanguagePreference } from "./i18n/index.ts";
 import { availableModel, modelName } from "./models.ts";
 import { providerNotice, useFirstConnection } from "./provider-utils.ts";
+import { applyTheme, savedTheme, type Theme } from "./theme.ts";
 import { useAction } from "./ui.ts";
 
-type Theme = "system" | "light" | "dark";
 const context = BACKGROUND_CONTEXT;
-const THEME_KEY = "oshawott:theme";
-const savedTheme = (): Theme => {
-	const value = localStorage.getItem(THEME_KEY);
-	return value === "light" || value === "dark" ? value : "system";
-};
-function applyTheme(theme: Theme) {
-	document.documentElement.dataset.theme = theme;
-	if (theme === "system") localStorage.removeItem(THEME_KEY);
-	else localStorage.setItem(THEME_KEY, theme);
-}
-export const initializeTheme = () => applyTheme(savedTheme());
 
 export const SettingsSheet = defineComponent({
 	props: { controller: { type: Object as PropType<PanelController>, required: true } },
@@ -41,7 +31,7 @@ export const SettingsSheet = defineComponent({
 			const notice = providerNotice(provider);
 			const edit = () => controller.openProviderEditor(provider.id);
 			const retry = () => refresh.run(async () => {
-				await controller.requireWorkspace().refreshProvider({ provider: provider.id }, context);
+				await controller.engine.providers.refreshProvider({ provider: provider.id }, context);
 				connection.refreshed(provider);
 			});
 			return (
@@ -52,7 +42,7 @@ export const SettingsSheet = defineComponent({
 						<Icon name="chevron" size={14} />
 					</button>
 					{notice && <div class="provider-notice">
-						<span role="status" class="provider-status" data-error={String(!provider.refreshing && !!provider.discoveryError)}>{notice}</span>
+						<span role="status" class="provider-status" data-error={String(!provider.refreshing && provider.discoveryFailed)}>{notice}</span>
 						{!provider.refreshing && (provider.kind === "builtin" ? (
 							<button type="button" class="btn small" disabled={refresh.pending.value} onClick={retry}>{t("failure.retry")}</button>
 						) : <button type="button" class="btn small" onClick={edit}>{t("settings.editProvider")}</button>)}
@@ -90,22 +80,22 @@ export const SettingsSheet = defineComponent({
 		}, { immediate: true });
 
 		const chooseDelivery = (mode: BusyMode) => runDelivery(async () => {
-			const source = controller.requireWorkspace();
+			const source = controller.engine.settings;
 			if (source.busyMode.value !== mode) await source.setBusyMode(mode, context);
 		});
 		const preference = (key: Preference) => (
 			<label class="setting-row">
 				<span>{t(`settings.${key}`)}</span>
 				<input type="checkbox" id={`settings-${key}`} checked={controller.store.preferences.value[key]}
-					disabled={preferencePending.value || !controller.workspace}
+					disabled={preferencePending.value || !controller.session.engine}
 					onChange={(event) => {
 						const enabled = (event.target as HTMLInputElement).checked;
-						void runPreference(() => controller.requireWorkspace().setPreference({ key, enabled }, context));
+						void runPreference(() => controller.engine.settings.setPreference({ key, enabled }, context));
 					}} />
 			</label>
 		);
 		const mutateInstructions = async (instructions?: string) => {
-			const source = controller.requireWorkspace();
+			const source = controller.engine.settings;
 			const updated = instructions === undefined ? await source.resetInstructions(context) : await source.setInstructions({ instructions }, context);
 			instructionsDraft.value = instructionsBaseline.value = updated;
 			awaitingSync.value = updated;
@@ -133,7 +123,7 @@ export const SettingsSheet = defineComponent({
 							</div>
 							{providers.map(providerRow)}
 							<button class="setting-row provider-head" type="button" id="default-model"
-								disabled={!controller.workspace || controller.store.configuring.value}
+								disabled={!controller.session.engine || controller.session.configuring !== undefined}
 								aria-haspopup={controller.store.connected.value.length ? "listbox" : "dialog"}
 								onClick={(event) => controller.openModelMenu(event.currentTarget as HTMLElement)}>
 								<span>{t("settings.defaultModel")}</span>
@@ -167,23 +157,23 @@ export const SettingsSheet = defineComponent({
 								<div class="fold-body">
 									<textarea class="instructions-input" id="settings-instructions" rows={9} spellcheck="false"
 										aria-labelledby="settings-instructions-label" aria-describedby="settings-instructions-status"
-										value={instructionsDraft.value} disabled={instructionsPending.value || !controller.workspace}
+										value={instructionsDraft.value} disabled={instructionsPending.value || !controller.session.engine}
 										onInput={(event) => {
 											awaitingSync.value = undefined;
 											instructionsDraft.value = (event.target as HTMLTextAreaElement).value;
 										}} />
 									<div class="instructions-actions">
-										<button class="btn primary small" id="instructions-save" type="button" disabled={!instructionsDirty.value || instructionsPending.value || !controller.workspace}
+										<button class="btn primary small" id="instructions-save" type="button" disabled={!instructionsDirty.value || instructionsPending.value || !controller.session.engine}
 											onClick={() => void runInstructions(() => mutateInstructions(instructionsDraft.value))}>{t("save")}</button>
 										<button class="btn small" id="instructions-restore" type="button" aria-haspopup="dialog"
-											disabled={instructionsPending.value || !controller.workspace} onClick={restore}>
+											disabled={instructionsPending.value || !controller.session.engine} onClick={restore}>
 											{t("settings.instructionsRestore")}
 										</button>
 									</div>
 									{(conflict.value || waiting.value) && !instructionsPending.value && (
 										<div class="instructions-status" id="settings-instructions-status" role="status">
 											<span>{t(conflict.value ? "settings.instructionsChangedElsewhere" : "settings.instructionsWaitingForSync")}</span>
-											<button class="btn small" id="instructions-load-latest" type="button" disabled={!controller.workspace}
+											<button class="btn small" id="instructions-load-latest" type="button" disabled={!controller.session.engine}
 												onClick={() => void controller.overlays.leave(instructionsDirty.value, () => {
 													awaitingSync.value = undefined;
 													instructionsDraft.value = instructionsBaseline.value = controller.store.instructions.value;

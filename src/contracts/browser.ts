@@ -1,16 +1,14 @@
-import { arr, bool, int, method, nul, num, obj, oneOf, opt, remote, type Static, str, union } from "../lib/chord.ts";
+import { arr, bool, int, lit, method, nul, num, obj, oneOf, opt, remote, type Static, str, union } from "../lib/chord.ts";
 import { BrokerHost } from "./hosts.ts";
 
-export const MODIFIERS = ["Alt", "Control", "Meta", "Shift"] as const;
-
 /** While a dialog is open, the page's scripts, the page tools' included, are frozen. */
-export const DialogSchema = obj({
+const DialogSchema = obj({
 	type: oneOf("alert", "confirm", "prompt", "beforeunload"),
 	message: str(),
 	defaultPrompt: opt(str()),
 });
 
-export const RequestSchema = obj({
+const RequestSchema = obj({
 	method: str(),
 	url: str(),
 	status: opt(int()),
@@ -29,57 +27,66 @@ export const TabSchema = obj({
 });
 export type Tab = Static<typeof TabSchema>;
 
+export const HistoryMove = oneOf("back", "forward", "reload");
+export type HistoryMove = Static<typeof HistoryMove>;
+
 export type Dialog = Static<typeof DialogSchema>;
 export type Request = Static<typeof RequestSchema>;
 
+export const MouseButton = oneOf("left", "right", "middle");
+export type MouseButton = Static<typeof MouseButton>;
+export const ClickCount = int({ min: 1, max: 3 });
+export const Modifiers = arr(oneOf("Alt", "Control", "Meta", "Shift"), { max: 4 });
+export type Modifiers = Static<typeof Modifiers>;
+
+const at = { x: num(), y: num() };
+
 /** In top-viewport CSS pixels. A key is pressed and released with `modifiers` held; text is inserted as an input method would. */
-export const InputStep = obj({
-	kind: oneOf("move", "down", "up", "wheel", "key", "text", "pause"),
-	x: opt(num()),
-	y: opt(num()),
-	button: opt(oneOf("left", "right", "middle")),
-	clickCount: opt(int({ min: 1, max: 3 })),
-	deltaX: opt(num()),
-	deltaY: opt(num()),
-	key: opt(str({ max: 32 })),
-	text: opt(str()),
-	/** key: editing commands the key runs, as "selectAll" — the same on every platform, unlike its shortcut. */
-	commands: opt(arr(str({ max: 32 }), { max: 4 })),
-	modifiers: opt(arr(oneOf(...MODIFIERS), { max: MODIFIERS.length })),
-	ms: opt(int({ min: 0, max: 1_000 })),
-});
+export const InputStep = union([
+	obj({ kind: lit("move"), ...at, modifiers: opt(Modifiers) }),
+	obj({ kind: oneOf("down", "up"), ...at, button: MouseButton, clickCount: ClickCount, modifiers: opt(Modifiers) }),
+	obj({ kind: lit("wheel"), ...at, deltaY: num() }),
+	/** `command`: the editing command the key runs — the same on every platform, unlike its shortcut. */
+	obj({ kind: lit("key"), key: str({ max: 32 }), command: opt(lit("selectAll")), modifiers: opt(Modifiers) }),
+	obj({ kind: lit("text"), text: str() }),
+	obj({ kind: lit("pause"), ms: int({ min: 0, max: 1_000 }) }),
+]);
 export type InputStep = Static<typeof InputStep>;
+
+/** What a tab did after an action, as the browser saw it: `alerts` were accepted at once; `dialog` is still open. */
+export const tabEvents = {
+	requests: opt(arr(RequestSchema)),
+	requestsMore: opt(bool()),
+	alerts: opt(arr(str())),
+	dialog: opt(DialogSchema),
+	fileChooser: opt(bool()),
+};
+const TabEvents = obj(tabEvents);
+export type TabEvents = Static<typeof TabEvents>;
 
 /** Why native input is not driving a tab: no debugger here, the user stopped it, or another debugger (DevTools) holds the tab. */
 export const NativeUnavailable = oneOf("unsupported", "declined", "busy", "failed");
 export type NativeUnavailable = Static<typeof NativeUnavailable>;
 
 export const Browser = remote("oshawott.browser", {
-	version: 10,
+	version: 11,
 	params: {},
 	hostAddress: () => BrokerHost(),
 	methods: {
 		listTabs: method(undefined, arr(TabSchema)),
-		activeTab: method(obj({ windowId: opt(int()) }), union([TabSchema, nul()])),
+		activeTab: method(undefined, union([TabSchema, nul()])),
 		getTab: method(obj({ tabId: int() }), union([TabSchema, nul()])),
 		/** `group`: put the new tab in that tab group when it still exists, else in this extension's own group. */
-		openTab: method(obj({ url: str(), active: opt(bool()), group: opt(union([int(), nul()])) }), TabSchema),
-		navigateTab: method(obj({ tabId: int(), url: opt(str()), history: opt(oneOf("back", "forward", "reload")) }), TabSchema),
+		openTab: method(obj({ url: str(), active: opt(bool()), group: opt(int()) }), TabSchema),
+		navigateTab: method(obj({ tabId: int(), to: union([obj({ url: str() }), obj({ history: HistoryMove })]) }), TabSchema),
 		activateTab: method(obj({ tabId: int() }), TabSchema),
 		closeTab: method(obj({ tabId: int() })),
 		/**
 		 * The tab after an action: waits briefly for a navigation the action started and for that load to finish, then —
-		 * with the `cursor` `watch` returned before the action — for the XHR and fetch requests it started. Reports those
-		 * requests and, on a tab native input drives, alerts the page showed (accepted at once) and a dialog left open.
+		 * with the `cursor` `watch` returned before the action — for the XHR and fetch requests it started. Alerts, dialogs and
+		 * file choosers are known only on a tab native input drives.
 		 */
-		settle: method(obj({ tabId: int(), cursor: opt(int()) }), obj({
-			tab: TabSchema,
-			requests: opt(arr(RequestSchema)),
-			requestsMore: opt(bool()),
-			alerts: opt(arr(str())),
-			dialog: opt(DialogSchema),
-			fileChooser: opt(bool()),
-		})),
+		settle: method(obj({ tabId: int(), cursor: opt(int()) }), obj({ tab: TabSchema, ...tabEvents })),
 		/**
 		 * A JPEG of the tab's viewport as a data URL. With `native`, the debugger captures that very tab, in the
 		 * background too when it can; otherwise the tab must be the active one of its window, except where the browser

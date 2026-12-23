@@ -1,0 +1,127 @@
+import { defineTool } from "@earendil-works/pi-durable";
+import { type ExtractArgs, extractArgs, Extraction, type InspectArgs, inspectArgs, type InspectedElement, Inspection, Snapshot, type SnapshotArgs, snapshotArgs } from "../../contracts/page.ts";
+import { LIMITS } from "../../contracts/page-limits.ts";
+import { SNAPSHOT_PREVIEW_ELEMENTS, TOOL_PREVIEW_CHARS, type ToolDetails } from "../../contracts/tool-details.ts";
+import { type Context, int, obj, opt, type Schema } from "../../lib/chord.ts";
+import { clip } from "../../lib/text.ts";
+import { BrowserCall, type BrowserToolsOptions, type PageRef, reply, requirePage } from "./call.ts";
+import { renderInspect, renderSnapshot } from "./render.ts";
+
+const tabId = opt(int());
+
+interface ReadTool<Args, Result> {
+	readonly name: string;
+	readonly description: string;
+	readonly parameters: Schema<Args & { tabId?: number }>;
+	readonly result: Schema<Result>;
+	/** Durable's tool `callers`: by default the model and code mode scripts. */
+	readonly callers?: readonly ("model" | "tools")[];
+	read(page: PageRef, args: Args, context: Context): Promise<Result>;
+	render(result: Result): string;
+	details(result: Result): ToolDetails;
+}
+
+function readTool<Args, Result>(options: BrowserToolsOptions, { name, description, parameters, result, callers, read, render, details }: ReadTool<Args, Result>) {
+	return defineTool({
+		name, description, parameters,
+		structuredOutputSchema: result,
+		replay: "safe",
+		...(callers ? { callers } : {}),
+		execute: async (given, api, context) => {
+			const { tabId: named, ...args } = given;
+			const call = new BrowserCall(options, api, context);
+			const { tab, note } = await call.locate(named);
+			requirePage(tab);
+			const found = await call.read(tab.tabId, (page, context) => read(page, args as Args, context));
+			return { output: reply(note, render(found)), structuredOutput: found as never, details: details(found) };
+		},
+	});
+}
+
+function snapshotDetails({ url, title, text, elements }: Snapshot): ToolDetails {
+	const firstButtonRef = elements.find(({ role }) => role === "button")?.ref;
+	return {
+		kind: "page_snapshot", url, title, text: text.slice(0, TOOL_PREVIEW_CHARS),
+		elements: elements.slice(0, SNAPSHOT_PREVIEW_ELEMENTS), elementCount: elements.length,
+		...(firstButtonRef === undefined ? {} : { firstButtonRef }),
+	};
+}
+
+function inspectDetails({ elements, ...found }: Inspection): ToolDetails {
+	const sectionLimit = Math.floor(TOOL_PREVIEW_CHARS / (3 * Math.max(1, elements.length)));
+	let previewTruncated = false;
+	const preview = (fields: Record<string, string>) => {
+		let remaining = sectionLimit;
+		return Object.fromEntries(Object.entries(fields).filter(([key, value]) => {
+			const size = key.length + value.length;
+			if (size > remaining) {
+				previewTruncated = true;
+				return false;
+			}
+			remaining -= size;
+			return true;
+		}));
+	};
+	const previews = elements.map(({ html, styles, attributes, ...element }): InspectedElement => {
+		previewTruncated ||= html !== undefined && html.length > sectionLimit;
+		return {
+			...element,
+			...(styles ? { styles: preview(styles) } : {}),
+			...(attributes ? { attributes: preview(attributes) } : {}),
+			...(html === undefined ? {} : { html: clip(html, sectionLimit) }),
+		};
+	});
+	return { kind: "page_inspect", ...found, elements: previews, ...(previewTruncated ? { previewTruncated: true } : {}) };
+}
+
+export const pageReads = (options: BrowserToolsOptions) => [
+	readTool<SnapshotArgs, Snapshot>(options, {
+		name: "page_snapshot",
+		description:
+			"Read the page: its URL, title, visible text, and the interactive elements with a `ref` each — " +
+			"reaching into page components and same-origin frames. Refs stay valid for the whole page until it " +
+			"navigates, and a scoped snapshot never invalidates them. `ref` or `selector` (its first match, top " +
+			"document only — selectors never reach into page components or frames, refs do) limits the snapshot to " +
+			"that element's subtree; `structure` adds the visible tables and lists as data; `textOffset` continues a " +
+			"cut page text from that character offset. `offscreen` marks elements outside the viewport: scroll to " +
+			"them before acting. `frames` lists frames from other sites, which no snapshot reads: page_screenshot " +
+			"shows them. A selector that matches nothing is an error.",
+		parameters: obj({ ...snapshotArgs, tabId }),
+		result: Snapshot,
+		read: (page, args, context) => page.snapshot(args, context),
+		render: renderSnapshot,
+		details: snapshotDetails,
+	}),
+	readTool<InspectArgs, Inspection>(options, {
+		name: "page_inspect",
+		description:
+			"Inspect elements by a `ref` from a snapshot or by a CSS `selector`: their outer HTML, attributes, " +
+			"computed styles and bounding box in viewport CSS pixels (the space page_screenshot regions and " +
+			"page_click coordinates use). `include` picks parts (default all); `styles` names CSS properties (default " +
+			"common layout and visibility ones). Each element gets a `ref` usable by the other page tools. A selector " +
+			"matches only the top document — page components and frames are reached through refs — and one that " +
+			"matches nothing is an error.",
+		parameters: obj({ ...inspectArgs, tabId }),
+		result: Inspection,
+		read: (page, args, context) => page.inspect(args, context),
+		render: renderInspect,
+		details: inspectDetails,
+	}),
+	readTool<ExtractArgs, Extraction>(options, {
+		name: "page_extract",
+		description:
+			"Read repeated items — results, cards, rows, comments — as records, for scripts that collect them across " +
+			"pages. Each visible element matching `selector` (top document; within `ref`'s subtree when given) is one " +
+			"record with its own `ref` for the other page tools. `fields` names the values to read in each item: a " +
+			"CSS selector whose first match gives its text (`\"\"` is the item itself), and `selector@attribute` its " +
+			"attribute instead (`a@href`, `img@src` come back as absolute URLs, `input@value` as the current value). " +
+			"A field nothing matches is left out of that record. Without `fields`, each record has the item's text. " +
+			`\`limit\` caps the items (default ${LIMITS.extractItems}). No match is an empty list, not an error.`,
+		parameters: obj({ ...extractArgs, tabId }),
+		result: Extraction,
+		callers: ["tools"],
+		read: (page, args, context) => page.extract(args, context),
+		render: ({ items, matched, truncated, url }) => `Extracted ${items.length} of ${matched} items from ${url}${truncated ? " (truncated)" : ""}.`,
+		details: ({ items, matched, truncated, url }) => ({ kind: "page_extract", url, matched, count: items.length, ...(truncated ? { truncated: true } : {}) }),
+	}),
+];

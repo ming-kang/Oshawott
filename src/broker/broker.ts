@@ -1,428 +1,114 @@
-import { Browser, type Dialog, type Tab } from "../contracts/browser.ts";
+import { Browser, type HistoryMove } from "../contracts/browser.ts";
 import { BrokerHost, type Principal } from "../contracts/hosts.ts";
 import { type Context, createHost, defineFacet, type Host } from "../lib/chord.ts";
-import { Serial } from "../lib/serial.ts";
-import { isFileUrl } from "../platform/patterns.ts";
-import { ext, type TabInfo } from "../platform/webext.ts";
-import { Debuggers, type Observed } from "./cdp.ts";
+import { ext } from "../platform/webext.ts";
+import { Debuggers } from "./cdp.ts";
+import { dialogBlocks } from "./dialogs.ts";
+import { injectPage } from "./inject.ts";
 import { WebRequests } from "./requests.ts";
+import { Screenshots } from "./screenshots.ts";
+import { browserSession } from "./session.ts";
+import { siteAccess } from "./site-access.ts";
+import { groupTab, loadInProgress, loadStartingSoon, loadUnlessDialog, tabOf, waitForLoad } from "./tabs.ts";
+import { armWake } from "./wake.ts";
 
-export const WAKE_ALARM = "oshawott:wake";
-/** Chromium's minimum alarm delay is 30 s. */
-const HEARTBEAT_MS = 60_000;
+const BADGE_COLOR = "#d97706";
 
-const LOAD_TIMEOUT_MS = 15_000;
-/** A navigation an action starts reaches the extension within ~70 ms in Chromium and Firefox. */
-const SETTLE_WINDOW_MS = 200;
-const GROUP_TITLE = "Oshawott";
-const GROUP_COLOR = "purple";
-const SITE_ACCESS_TIMEOUT_MS = 5 * 60_000;
-const SITE_ACCESS_PROBE_MS = 1_000;
-const SITE_ACCESS_REQUIRED = "Oshawott has no access to this site. Ask the user to grant site access in the browser prompt or the browser's extension settings, then retry.";
-const LOCAL_FILE_ACCESS_REQUIRED =
-	"Oshawott cannot read this local page. Ask the user to enable local file access in the browser's extension settings " +
-	"(‘Allow access to file URLs’ in Chromium, or ‘Access local files on your computer’ in Firefox 153+), then retry. " +
-	"The file must already be open as a regular document; built-in PDF viewers are not supported.";
-/** Chromium allows two captureVisibleTab calls a second. */
-const CAPTURE_SPACING_MS = 550;
-const CAPTURE_QUOTA = /MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND/;
-const JPEG = { format: "jpeg", quality: 85 };
-let sessionId: string | undefined;
-let debuggers: Debuggers | undefined;
-let webRequests: WebRequests | undefined;
+const HISTORY: Record<HistoryMove, (tabId: number) => Promise<unknown>> = {
+	back: (tabId) => ext.tabs.goBack(tabId),
+	forward: (tabId) => ext.tabs.goForward(tabId),
+	reload: (tabId) => ext.tabs.reload(tabId),
+};
 
-function tabOf(tab: TabInfo): Tab {
-	return {
-		tabId: tab.id ?? -1,
-		windowId: tab.windowId ?? -1,
-		url: tab.url ?? "",
-		title: tab.title ?? "",
-		active: tab.active ?? false,
-	};
-}
-
-const tabsOf = (tabs: readonly TabInfo[]) => tabs.map(tabOf);
-
-interface LoadWait {
-	trigger?: () => Promise<unknown>;
-	assumeLoading?: boolean;
-	giveUpUnlessStartedMs?: number;
-	closedTabEndsWait?: boolean;
-}
-
-async function waitForLoad(tabId: number, wait: LoadWait = {}): Promise<Tab> {
-	await loadEnded(tabId, wait);
-	return tabOf(await ext.tabs.get(tabId));
-}
-
-async function loadEnded(tabId: number, { trigger, assumeLoading = false, giveUpUnlessStartedMs, closedTabEndsWait = false }: LoadWait): Promise<boolean> {
-	const anyCompleteEndsWait = giveUpUnlessStartedMs !== undefined;
-	let listener: Parameters<typeof ext.tabs.onUpdated.addListener>[0] | undefined;
-	let removed: Parameters<typeof ext.tabs.onRemoved.addListener>[0] | undefined;
-	const timers: ReturnType<typeof setTimeout>[] = [];
-	try {
-		return await new Promise<boolean>((resolve, reject) => {
-			let started = assumeLoading;
-			listener = (id, change) => {
-				if (id !== tabId) return;
-				if (change.status === "loading") started = true;
-				else if (change.status === "complete" && (started || anyCompleteEndsWait)) resolve(true);
-			};
-			removed = (id) => {
-				if (id !== tabId) return;
-				if (closedTabEndsWait) resolve(true);
-				else reject(new Error(`Tab ${tabId} was closed while loading.`));
-			};
-			ext.tabs.onUpdated.addListener(listener);
-			ext.tabs.onRemoved.addListener(removed);
-			timers.push(setTimeout(() => resolve(true), LOAD_TIMEOUT_MS));
-			if (giveUpUnlessStartedMs !== undefined) timers.push(setTimeout(() => { if (!started) resolve(false); }, giveUpUnlessStartedMs));
-			if (trigger) trigger().catch(reject);
-			else {
-				ext.tabs.get(tabId).then((tab) => {
-					if (tab.status === "loading") started = true;
-					else if (tab.status === "complete" && started) resolve(true);
-				}, reject);
-			}
-		});
-	} finally {
-		for (const timer of timers) clearTimeout(timer);
-		if (listener) ext.tabs.onUpdated.removeListener(listener);
-		if (removed) ext.tabs.onRemoved.removeListener(removed);
-	}
-}
-
-const loadStartingSoon = (tabId: number) => loadEnded(tabId, { giveUpUnlessStartedMs: SETTLE_WINDOW_MS, closedTabEndsWait: true });
-const loadInProgress = (tabId: number) => loadEnded(tabId, { assumeLoading: true, closedTabEndsWait: true });
-
-async function groupTab(tabId: number, group: number | null | undefined, windowId: number | undefined): Promise<number | undefined> {
-	const groupApi = ext.tabs.group;
-	if (!groupApi) return undefined;
-	if (group !== null && group !== undefined) {
-		try {
-			return await groupApi.call(ext.tabs, { groupId: group, tabIds: [tabId] });
-		} catch {
-		}
-	}
-	try {
-		const groupId = await groupApi.call(ext.tabs, {
-			tabIds: [tabId],
-			...(windowId === undefined ? {} : { createProperties: { windowId } }),
-		});
-		await ext.tabGroups?.update(groupId, { title: GROUP_TITLE, color: GROUP_COLOR }).catch(() => undefined);
-		return groupId;
-	} catch {
-		return undefined;
-	}
-}
-
-function missingSiteAccess(error: unknown): boolean {
-	const message = error instanceof Error ? error.message : String(error);
-	return /Missing host permission for the tab|Cannot access contents of the page|must request permission to access (?:this|the respective) host/i.test(message);
-}
-
-async function canInject(tabId: number): Promise<boolean> {
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	try {
-		return await Promise.race([
-			ext.scripting.executeScript({ target: { tabId }, func: () => true }).then(() => true, (error: unknown) => {
-				if (missingSiteAccess(error)) return false;
-				throw error;
-			}),
-			new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), SITE_ACCESS_PROBE_MS); }),
-		]);
-	} finally {
-		clearTimeout(timer);
-	}
-}
-
-async function accessRequired(tabId: number, cause: unknown): Promise<Error> {
-	const tab = await ext.tabs.get(tabId).catch(() => undefined);
-	return new Error(isFileUrl(tab?.url) ? LOCAL_FILE_ACCESS_REQUIRED : SITE_ACCESS_REQUIRED, { cause });
-}
-
-async function siteAccess(tabId: number, context: Context): Promise<void> {
-	const tab = await ext.tabs.get(tabId);
-	if (isFileUrl(tab.url)) {
-		// Old Firefox injects file:// pages without a grant the settings API would report (it says false even when
-		// injection works).
-		if (!(await canInject(tabId))) throw new Error(LOCAL_FILE_ACCESS_REQUIRED);
-		return;
-	}
-	await new Promise<void>((resolve, reject) => {
-		const signal = context.abortSignal;
-		let finished = false;
-		const finish = (error?: unknown) => {
-			if (finished) return;
-			finished = true;
-			clearTimeout(timer);
-			ext.permissions.onAdded.removeListener(added);
-			ext.tabs.onRemoved.removeListener(removed);
-			signal?.removeEventListener("abort", aborted);
-			if (error) reject(error);
-			else resolve();
+const browserFacet = defineFacet<Principal>((self) => {
+	const debuggers = new Debuggers();
+	const requests = new WebRequests();
+	const screenshots = new Screenshots(debuggers);
+	const session = browserSession();
+	self.serve(Browser, (_params, principal) => {
+		if (principal.kind !== "engine") throw new Error("Only the Engine uses the browser.");
+		return {
+			listTabs: async () => (await ext.tabs.query({})).map(tabOf),
+			getTab: async ({ tabId }) => {
+				const tab = await ext.tabs.get(tabId).catch(() => undefined);
+				return tab ? tabOf(tab) : null;
+			},
+			activeTab: async () => {
+				const [tab] = await ext.tabs.query({ active: true, lastFocusedWindow: true });
+				return tab ? tabOf(tab) : null;
+			},
+			openTab: async ({ url, active, group }) => {
+				const tab = await ext.tabs.create({ url, active: active ?? true });
+				const groupId = await groupTab(tab.id!, group, tab.windowId);
+				const opened = await waitForLoad(tab.id!, { assumeLoading: true });
+				return { ...opened, ...(groupId === undefined ? {} : { groupId }) };
+			},
+			navigateTab: ({ tabId, to }) => {
+				const loaded = waitForLoad(tabId, { trigger: () => "url" in to ? ext.tabs.update(tabId, { url: to.url }) : HISTORY[to.history](tabId) });
+				return debuggers.attached(tabId) ? loadUnlessDialog(debuggers, tabId, loaded) : loaded;
+			},
+			activateTab: async ({ tabId }) => tabOf(await ext.tabs.update(tabId, { active: true })),
+			closeTab: async ({ tabId }) => {
+				await ext.tabs.remove(tabId);
+				return null;
+			},
+			settle: async ({ tabId, cursor }) => {
+				const begun = Date.now();
+				const loaded = await loadStartingSoon(tabId);
+				const quietSince = loaded ? Date.now() : begun;
+				const events = debuggers.attached(tabId) ? await debuggers.observe(tabId, cursor ?? debuggers.cursor(tabId)!, quietSince)
+					: cursor === undefined ? {} : await requests.observe(tabId, cursor, quietSince);
+				if (!events.dialog) await loadInProgress(tabId);
+				return { tab: tabOf(await ext.tabs.get(tabId)), ...events };
+			},
+			capture: async ({ tabId, native }) => ({ dataUrl: await screenshots.capture(tabId, native === true) }),
+			session,
+			attach: async ({ tabId }) => {
+				await injectPage(tabId);
+				return null;
+			},
+			siteAccess: async ({ tabId }, context) => {
+				const dialog = debuggers.openDialog(tabId);
+				if (dialog) throw new Error(dialogBlocks(dialog));
+				await siteAccess(tabId, context);
+				return null;
+			},
+			armWake: async (wake) => {
+				if (!wake.active) await debuggers.release();
+				await armWake(wake);
+				return null;
+			},
+			watch: async ({ tabId, native }) => {
+				const { reason } = native ? await debuggers.native(tabId) : {};
+				// The debugger sees what webRequest misses: a request a service worker answers.
+				const cursor = debuggers.attached(tabId) ? debuggers.cursor(tabId) : requests.watch(tabId);
+				return { cursor, reason };
+			},
+			input: ({ tabId, steps }) => debuggers.input(tabId, steps),
+			dialog: ({ tabId, waitMs }, context) => debuggers.dialog(tabId, waitMs, context.abortSignal),
+			answerDialog: async ({ tabId, accept, text }) => {
+				await debuggers.answerDialog(tabId, accept, text);
+				return null;
+			},
+			releaseNative: async ({ forget }) => {
+				await debuggers.release({ forget });
+				return null;
+			},
+			badge: async ({ text }) => {
+				await ext.action.setBadgeBackgroundColor({ color: BADGE_COLOR });
+				await ext.action.setBadgeText({ text });
+				return null;
+			},
 		};
-		const aborted = () => finish(new Error(SITE_ACCESS_REQUIRED));
-		const check = (fetched: TabInfo | Promise<TabInfo>) => {
-			void Promise.resolve(fetched).then(async (current) => {
-				if (!current.url || !/^https?:\/\//i.test(current.url)) return true;
-				const { protocol, hostname } = new URL(current.url);
-				const granted = await ext.permissions.contains({ origins: [`${protocol}//${hostname}/*`] });
-				return granted || canInject(tabId);
-			}).then((granted) => {
-				if (granted) finish();
-			}, finish);
-		};
-		const added = () => check(ext.tabs.get(tabId));
-		const removed = (id: number) => {
-			if (id === tabId) finish(new Error(SITE_ACCESS_REQUIRED));
-		};
-		const timer = setTimeout(aborted, SITE_ACCESS_TIMEOUT_MS);
-		ext.permissions.onAdded.addListener(added);
-		ext.tabs.onRemoved.addListener(removed);
-		signal?.addEventListener("abort", aborted, { once: true });
-		if (signal?.aborted) aborted();
-		else check(tab);
 	});
-}
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-function dialogBlocks(dialog: Dialog): string {
-	const asked = dialog.type === "beforeunload" ? "a question whether to leave the page" : `a ${dialog.type} dialog: “${dialog.message}”`;
-	return `The page shows ${asked}. It is frozen until the dialog is answered: answer it with page_dialog first.`;
-}
-
-async function loadUnlessDialog(native: Debuggers, tabId: number, loaded: Promise<Tab>): Promise<Tab> {
-	loaded.catch(() => {});
-	const stop = new AbortController();
-	try {
-		type Outcome = { tab: Tab } | { dialog: Dialog };
-		const arrived = (): Promise<Outcome> => loaded.then((tab) => ({ tab }));
-		const outcome = await Promise.race([
-			arrived(),
-			native.dialog(tabId, LOAD_TIMEOUT_MS, stop.signal).then((dialog): Outcome | Promise<Outcome> => (dialog ? { dialog } : arrived())),
-		]);
-		if ("dialog" in outcome) throw new Error(dialogBlocks(outcome.dialog));
-		return outcome.tab;
-	} finally {
-		stop.abort();
-	}
-}
-
-const captures = new Serial();
-let lastCapture = 0;
-
-/** captureVisibleTab takes a window, not a tab, so a switch during the capture would hand over whatever the user turned to. */
-function captureVisible(tabId: number): Promise<string> {
-	const capture = ext.tabs.captureVisibleTab;
-	if (!capture) return Promise.reject(new Error("This browser cannot capture screenshots."));
-	return captures.run(async () => {
-		await sleep(Math.max(0, lastCapture + CAPTURE_SPACING_MS - Date.now()));
-		let moved = false;
-		let windowId: number | undefined;
-		const activated = (info: { tabId: number; windowId: number }) => {
-			if (info.windowId === windowId && info.tabId !== tabId) moved = true;
-		};
-		const updated = (id: number, change: { status?: string; url?: string }) => {
-			if (id === tabId && (change.url !== undefined || change.status === "loading")) moved = true;
-		};
-		ext.tabs.onActivated.addListener(activated);
-		ext.tabs.onUpdated.addListener(updated);
-		try {
-			const tab = await ext.tabs.get(tabId);
-			windowId = tab.windowId;
-			if (!tab.active || windowId === undefined) {
-				throw new Error(`Tab ${tabId} is not visible: bring it to the front with tab_activate first.`);
-			}
-			let dataUrl: string;
-			try {
-				dataUrl = await capture.call(ext.tabs, windowId, JPEG);
-			} catch (error) {
-				if (!CAPTURE_QUOTA.test(String(error))) throw error;
-				await sleep(1_000);
-				dataUrl = await capture.call(ext.tabs, windowId, JPEG);
-			} finally {
-				lastCapture = Date.now();
-			}
-			const after = await ext.tabs.get(tabId);
-			if (moved || !after.active || after.windowId !== windowId || after.url !== tab.url) {
-				throw new Error(`Tab ${tabId} changed while it was being captured, so the picture was discarded: try again.`);
-			}
-			return dataUrl;
-		} finally {
-			ext.tabs.onActivated.removeListener(activated);
-			ext.tabs.onUpdated.removeListener(updated);
-		}
-	});
-}
-
-async function captureTab(tabId: number, native: boolean): Promise<string> {
-	if (ext.tabs.captureTab) return ext.tabs.captureTab(tabId, JPEG);
-	if (native && debuggers?.supported) {
-		const tab = await ext.tabs.get(tabId);
-		const ready = debuggers.attached(tabId) || (!tab.active && (await debuggers.native(tabId)).reason === undefined);
-		if (ready) {
-			try {
-				return await debuggers.capture(tabId);
-			} catch (error) {
-				if (!tab.active) {
-					throw new Error(`Tab ${tabId} is in the background and gave no picture: bring it to the front with tab_activate first.`, { cause: error });
-				}
-			}
-		}
-	}
-	return captureVisible(tabId);
-}
-
-/** The page's uncaught errors are seen only in its own world; the extension's world never sees them. */
-function watchPageErrors(name: string) {
-	const send = (message: string) => document.dispatchEvent(new CustomEvent(name, { detail: message }));
-	const describe = (value: unknown) => (value instanceof Error ? `${value.name}: ${value.message}` : String(value));
-	addEventListener("error", (event) => send(event.error == null ? event.message : describe(event.error)));
-	addEventListener("unhandledrejection", (event) => send(`Unhandled rejection: ${describe(event.reason)}`));
-}
-
-async function injectPage(tabId: number) {
-	try {
-		const errors = `oshawott-${crypto.randomUUID()}`;
-		const [first] = await ext.scripting.executeScript({
-			target: { tabId },
-			func: ((id: number, name: string) => {
-				const page = globalThis as { __oshawottTabId?: number; __oshawottErrors?: string };
-				page.__oshawottTabId = id;
-				if (page.__oshawottErrors) return false;
-				page.__oshawottErrors = name;
-				return true;
-			}) as (...args: never[]) => unknown,
-			args: [tabId, errors],
-		});
-		await Promise.all([
-			first?.result === true && ext.scripting.executeScript({ target: { tabId }, world: "MAIN", func: watchPageErrors as (...args: never[]) => unknown, args: [errors] })
-				.catch((error: unknown) => console.debug("[oshawott broker] page errors", tabId, error)),
-			ext.scripting.executeScript({ target: { tabId }, files: ["page.js"] }),
-		]);
-	} catch (error) {
-		if (missingSiteAccess(error)) throw await accessRequired(tabId, error);
-		throw error;
-	}
-}
-
-export async function armWake({ active, at }: { active: boolean; at?: number | undefined }) {
-	const heartbeat = active ? Date.now() + HEARTBEAT_MS : undefined;
-	const when = heartbeat === undefined ? at : at === undefined ? heartbeat : Math.min(heartbeat, at);
-	if (when === undefined) await ext.alarms.clear(WAKE_ALARM);
-	else await ext.alarms.create(WAKE_ALARM, { when });
-}
+});
 
 export async function startBroker(context: Context): Promise<Host<Principal>> {
-	const native = debuggers ??= new Debuggers();
-	const requests = webRequests ??= new WebRequests();
 	const host = createHost<Principal>({
 		address: BrokerHost(),
 		principal: { kind: "broker" },
 		onError: (error) => console.debug("[oshawott broker]", error),
 	});
-	await host.load(
-		[
-			{
-				name: "oshawott.broker",
-				facet: defineFacet<Principal>((self) => {
-					self.serve(Browser, (_params, principal) => {
-						if (principal.kind !== "engine") throw new Error("Only the Engine uses the browser.");
-						return {
-							listTabs: async () => tabsOf(await ext.tabs.query({})),
-							getTab: async ({ tabId }) => {
-								const tab = await ext.tabs.get(tabId).catch(() => undefined);
-								return tab ? tabOf(tab) : null;
-							},
-							activeTab: async ({ windowId }) => {
-								const [tab] = await ext.tabs.query(
-									windowId === undefined ? { active: true, lastFocusedWindow: true } : { active: true, windowId },
-								);
-								return tab ? tabOf(tab) : null;
-							},
-							openTab: async ({ url, active, group }) => {
-								const tab = await ext.tabs.create({ url, active: active ?? true });
-								const groupId = await groupTab(tab.id!, group, tab.windowId);
-								const opened = await waitForLoad(tab.id!, { assumeLoading: true });
-								return { ...opened, ...(groupId === undefined ? {} : { groupId }) };
-							},
-							navigateTab: ({ tabId, url, history }) => {
-								const loaded = waitForLoad(tabId, {
-									trigger: () => history === "back" ? ext.tabs.goBack(tabId)
-										: history === "forward" ? ext.tabs.goForward(tabId)
-											: history === "reload" ? ext.tabs.reload(tabId)
-												: ext.tabs.update(tabId, { url: url! }),
-								});
-								return native.attached(tabId) ? loadUnlessDialog(native, tabId, loaded) : loaded;
-							},
-							activateTab: async ({ tabId }) => tabOf(await ext.tabs.update(tabId, { active: true })),
-							closeTab: async ({ tabId }) => {
-								await ext.tabs.remove(tabId);
-								return null;
-							},
-							settle: async ({ tabId, cursor }) => {
-								const begun = Date.now();
-								const loaded = await loadStartingSoon(tabId);
-								const quietSince = loaded ? Date.now() : begun;
-								const observed: Observed = native.attached(tabId) ? await native.observe(tabId, cursor ?? native.cursor(tabId)!, quietSince)
-									: cursor === undefined ? {} : await requests.observe(tabId, cursor, quietSince);
-								if (!observed.dialog) await loadInProgress(tabId);
-								return { tab: tabOf(await ext.tabs.get(tabId)), ...observed };
-							},
-							capture: async ({ tabId, native: wanted }) => ({ dataUrl: await captureTab(tabId, wanted === true) }),
-							session: async () => {
-								const store = ext.storage?.session;
-								if (!store) return sessionId ??= crypto.randomUUID();
-								const stored = await store.get("oshawott-session");
-								if (typeof stored["oshawott-session"] === "string") return stored["oshawott-session"];
-								const id = sessionId = crypto.randomUUID();
-								await store.set({ "oshawott-session": id });
-								return id;
-							},
-							attach: async ({ tabId }) => {
-								await injectPage(tabId);
-								return null;
-							},
-							siteAccess: async ({ tabId }, ctx) => {
-								const dialog = native.openDialog(tabId);
-								if (dialog) throw new Error(dialogBlocks(dialog));
-								await siteAccess(tabId, ctx);
-								return null;
-							},
-							armWake: async (wake) => {
-								if (!wake.active) await native.release();
-								await armWake(wake);
-								return null;
-							},
-							watch: async ({ tabId, native: wanted }) => {
-								const { reason } = wanted ? await native.native(tabId) : {};
-								// The debugger sees what webRequest misses: a request a service worker answers.
-								const cursor = native.attached(tabId) ? native.cursor(tabId) : requests.watch(tabId);
-								return { ...(cursor === undefined ? {} : { cursor }), ...(reason === undefined ? {} : { reason }) };
-							},
-							input: ({ tabId, steps }) => native.input(tabId, steps),
-							dialog: ({ tabId, waitMs }, ctx) => native.dialog(tabId, waitMs, ctx.abortSignal),
-							answerDialog: async ({ tabId, accept, text }) => {
-								await native.answerDialog(tabId, accept, text);
-								return null;
-							},
-							releaseNative: async ({ forget }) => {
-								await native.release({ forget });
-								return null;
-							},
-							badge: async ({ text }) => {
-								await ext.action.setBadgeBackgroundColor({ color: "#d97706" });
-								await ext.action.setBadgeText({ text });
-								return null;
-							},
-						};
-					});
-				}),
-			},
-		],
-		context,
-	);
+	await host.load([{ name: "oshawott.broker", facet: browserFacet }], context);
 	return host;
 }

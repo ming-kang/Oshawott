@@ -1,3 +1,4 @@
+import type { EngineRefs } from "../session.ts";
 import { testAttachmentComposer } from "./attachments.ts";
 import { testLocalFilePage } from "./local-file.ts";
 import { testMarkdown } from "./markdown.ts";
@@ -6,10 +7,9 @@ import { testPanel } from "./panel.ts";
 import { selftest } from "./run.ts";
 import { testToolCards } from "./tool-cards.ts";
 
-type Held = Parameters<typeof testPanel>[0];
 
-export function installSelftest(held: Held) {
-	const panelTests = (origin?: string) => testPanel(held, origin);
+export function installSelftest(engine: EngineRefs) {
+	const panelTests = (origin?: string) => testPanel(engine, origin);
 	(globalThis as { __oshawottTest?: unknown }).__oshawottTest = {
 		toolCards: testToolCards, markdown: testMarkdown, panel: panelTests,
 		attachments: testAttachmentComposer, pageTools: testPageTools, localFile: testLocalFilePage,

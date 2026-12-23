@@ -5,18 +5,17 @@ import {
 import type { ChatStatus } from "../contracts/chat.ts";
 import { BACKGROUND_CONTEXT, type Context } from "../lib/chord.ts";
 import { ApprovalsDoc } from "./approvals.ts";
-import { groupOf, WorkspaceDoc, type WorkspaceChat } from "./docs.ts";
+import { touchVersion } from "./chats.ts";
+import type { ChatRecord } from "./docs.ts";
+import { follow } from "./follow.ts";
 import { Published } from "./published.ts";
 
-type ChatActivity = { id: number; group: number; status: ChatStatus };
-export type ActivitySnapshot = { items: ChatActivity[] };
-type Approvals = { items: readonly unknown[] };
-type Docs = { live?: LiveState; inbox?: InboxState; approvals?: Approvals };
-type Attached = { live?: Observation<Readonly<LiveState>>; inbox?: Observation<Readonly<InboxState>>; approvals?: Observation<Readonly<Approvals>> };
+type VersionActivity = { id: number; chat: number; status: ChatStatus };
+export type ActivitySnapshot = { items: VersionActivity[] };
+type Docs = { live?: Readonly<LiveState>; inbox?: Readonly<InboxState>; approvals?: { readonly items: readonly unknown[] } };
+type Attached = { readonly docs: Docs; readonly observations: { detach(): void }[] };
 
 const MAX_REATTACH = 3;
-
-const asConversation = (id: number): ConversationId => id as ConversationId;
 
 export function chatStatus(docs: Docs | undefined, tasks: readonly TaskGraphNode[]): ChatStatus {
 	if (docs?.approvals?.items.length) return "approval";
@@ -40,13 +39,12 @@ interface ActivityOptions {
 export class ConversationActivity {
 	readonly #options: ActivityOptions;
 	readonly #published = new Published<ActivitySnapshot>({ items: [] });
-	readonly #docs = new Map<number, Docs>();
 	readonly #attached = new Map<number, Attached>();
 	readonly #failures = new Map<number, number>();
 	readonly #statuses = new Map<number, ChatStatus>();
 	#graphObservation: Observation<TaskGraph> | undefined;
 	#graph: TaskGraph = { tasks: {} };
-	#chats: readonly WorkspaceChat[] = [];
+	#versions: readonly { id: number; chat: number }[] = [];
 	#syncTail: Promise<void> = Promise.resolve();
 	#activityTail: Promise<void> = Promise.resolve();
 	#closed = false;
@@ -56,23 +54,19 @@ export class ConversationActivity {
 	}
 
 	async start(context: Context) {
-		let graphRevision = 0;
-		this.#graphObservation = await this.#options.harness.observeTaskGraph({
-			advance: (call, ctx) => {
-				if (call.kind !== "value") return;
-				graphRevision++;
-				this.#graph = call.value;
+		this.#graphObservation = await follow<TaskGraph>(
+			(observer) => this.#options.harness.observeTaskGraph(observer, context),
+			(graph, ctx) => {
+				this.#graph = graph;
 				this.#publish(ctx);
 			},
-			end: (end) => this.#report(end),
-		}, context);
-		if (graphRevision === 0) this.#graph = this.#graphObservation.value;
-		this.#publish(context);
+			(end) => this.#report(end), context,
+		);
 	}
 
-	setChats(chats: readonly WorkspaceChat[], context: Context) {
+	setChats(chats: readonly ChatRecord[], context: Context) {
 		if (this.#closed) return;
-		this.#chats = chats;
+		this.#versions = chats.flatMap((chat) => chat.versions.map(({ id }) => ({ id, chat: chat.id })));
 		this.#publish(context);
 		this.#queueSync();
 	}
@@ -94,27 +88,14 @@ export class ConversationActivity {
 		});
 	}
 
-	#detach(id: number) {
-		const attached = this.#attached.get(id);
-		attached?.live?.detach();
-		attached?.inbox?.detach();
-		attached?.approvals?.detach();
-		this.#attached.delete(id);
-		this.#docs.delete(id);
-	}
-
-	#release(id: number, attached: Attached) {
-		attached.live?.detach();
-		attached.inbox?.detach();
-		attached.approvals?.detach();
-		if (this.#attached.get(id) !== attached) return;
-		this.#attached.delete(id);
-		this.#docs.delete(id);
+	#detach(id: number, attached = this.#attached.get(id)) {
+		for (const observation of attached?.observations.splice(0) ?? []) observation.detach();
+		if (this.#attached.get(id) === attached) this.#attached.delete(id);
 	}
 
 	async #syncConversations() {
 		if (this.#closed) return;
-		const wanted = new Set(this.#chats.map((chat) => chat.id));
+		const wanted = new Set(this.#versions.map((version) => version.id));
 		for (const id of [...this.#attached.keys()]) {
 			if (wanted.has(id)) continue;
 			this.#detach(id);
@@ -134,55 +115,36 @@ export class ConversationActivity {
 	}
 
 	async #attach(id: number) {
-		const attached: Attached = {};
-		const docs: Docs = {};
+		const attached: Attached = { docs: {}, observations: [] };
 		this.#attached.set(id, attached);
-		this.#docs.set(id, docs);
-		const pending = [
-			this.#observe(id, LiveDoc, (value, ctx) => { docs.live = value; this.#publish(ctx); }),
-			this.#observe(id, InboxDoc, (value, ctx) => { docs.inbox = value; this.#publish(ctx); }),
-			this.#observeApprovals(id, (value, ctx) => { docs.approvals = value; this.#publish(ctx); }),
-		] as const;
-		const [live, inbox, approvals] = await Promise.allSettled(pending);
-		attached.live = live.status === "fulfilled" ? live.value : undefined;
-		attached.inbox = inbox.status === "fulfilled" ? inbox.value : undefined;
-		attached.approvals = approvals.status === "fulfilled" ? approvals.value : undefined;
-		const failed = [live, inbox, approvals].filter((result): result is PromiseRejectedResult => result.status === "rejected");
-		if (failed.length > 0) {
-			this.#release(id, attached);
-			this.#publish(BACKGROUND_CONTEXT);
-			if (failed.length === 1) throw failed[0]!.reason;
-			throw new AggregateError(failed.map((result) => result.reason), `Could not observe chat ${id}`);
-		}
-		if (this.#closed || !this.#chats.some((chat) => chat.id === id) || this.#attached.get(id) !== attached) {
-			this.#release(id, attached);
-			return;
-		}
-		this.#failures.delete(id);
-		this.#publish(BACKGROUND_CONTEXT);
-	}
-
-	async #observe<T extends JsonObject>(
-		id: number, token: ConversationDocToken<T>, accept: (value: Readonly<T>, context: Context) => void,
-	): Promise<Observation<Readonly<T>> | undefined> {
-		let revision = 0;
-		const observation = await this.#options.harness.observeDoc(token, asConversation(id), {
-			advance: (call, ctx) => {
-				if (call.kind !== "value") return;
-				revision++;
-				accept(call.value, ctx);
-			},
-			end: (end) => this.#ended(id, end),
-		}, BACKGROUND_CONTEXT);
-		if (observation && revision === 0) accept(observation.value, BACKGROUND_CONTEXT);
-		return observation;
-	}
-
-	async #observeApprovals(id: number, accept: (value: Readonly<Approvals>, context: Context) => void) {
-		const existing = await this.#observe(id, ApprovalsDoc, accept);
-		if (existing) return existing;
-		await this.#options.harness.commit(async (tx) => { await tx.doc(ApprovalsDoc, asConversation(id)); }, BACKGROUND_CONTEXT);
-		return this.#observe(id, ApprovalsDoc, accept);
+		const observe = async <T extends JsonObject>(token: ConversationDocToken<T>, accept: (value: Readonly<T>) => void) => {
+			const observation = await follow<Readonly<T>>(
+				(observer) => this.#options.harness.observeDoc(token, id as ConversationId, observer, BACKGROUND_CONTEXT),
+				(value, ctx) => {
+					accept(value);
+					this.#publish(ctx);
+				},
+				(end) => this.#ended(id, end), BACKGROUND_CONTEXT,
+			);
+			if (observation) attached.observations.push(observation);
+			return observation;
+		};
+		const { docs } = attached;
+		const observeApprovals = async () => {
+			const accept = (value: Docs["approvals"]) => { docs.approvals = value; };
+			if (await observe(ApprovalsDoc, accept)) return;
+			await this.#options.harness.commit(async (tx) => { await tx.doc(ApprovalsDoc, id as ConversationId); }, BACKGROUND_CONTEXT);
+			await observe(ApprovalsDoc, accept);
+		};
+		const results = await Promise.allSettled([
+			observe(LiveDoc, (value) => { docs.live = value; }), observe(InboxDoc, (value) => { docs.inbox = value; }), observeApprovals(),
+		]);
+		const failures = results.flatMap((result) => result.status === "rejected" ? [result.reason as unknown] : []);
+		const stale = this.#closed || this.#attached.get(id) !== attached || !this.#versions.some((version) => version.id === id);
+		if (failures.length || stale) this.#detach(id, attached);
+		if (failures.length === 1) throw failures[0];
+		if (failures.length) throw new AggregateError(failures, `Could not observe chat ${id}`);
+		if (!stale) this.#failures.delete(id);
 	}
 
 	#retry(id: number) {
@@ -201,23 +163,20 @@ export class ConversationActivity {
 
 	#publish(context: Context) {
 		if (this.#closed) return;
-		const tasksByChat = new Map<number, TaskGraphNode[]>();
+		const tasksByVersion = new Map<number, TaskGraphNode[]>();
 		for (const task of Object.values(this.#graph.tasks)) {
-			const list = tasksByChat.get(task.conversationId as number) ?? [];
+			const list = tasksByVersion.get(task.conversationId as number) ?? [];
 			list.push(task);
-			tasksByChat.set(task.conversationId as number, list);
+			tasksByVersion.set(task.conversationId as number, list);
 		}
-		const items = this.#chats.map((chat) => ({
-			id: chat.id, group: groupOf(chat),
-			status: chatStatus(this.#docs.get(chat.id), tasksByChat.get(chat.id) ?? []),
-		}));
+		const items = this.#versions.map(({ id, chat }) => ({ id, chat, status: chatStatus(this.#attached.get(id)?.docs, tasksByVersion.get(id) ?? []) }));
 		for (const { id, status } of items) {
 			const previous = this.#statuses.get(id);
 			this.#statuses.set(id, status);
 			if (previous === "running" && status !== "running") this.#recordActivity(id);
 		}
 		const shown = this.#published.value.items;
-		if (items.length === shown.length && items.every((item, index) => shown[index]?.id === item.id && shown[index].group === item.group && shown[index].status === item.status)) return;
+		if (items.length === shown.length && items.every((item, index) => shown[index]?.id === item.id && shown[index].chat === item.chat && shown[index].status === item.status)) return;
 		this.#published.set({ items }, context);
 	}
 
@@ -225,10 +184,7 @@ export class ConversationActivity {
 		const at = this.#options.now();
 		this.#activityTail = this.#activityTail.then(async () => {
 			if (this.#closed) return;
-			await this.#options.harness.commit(async (tx) => {
-				const current = (await tx.doc(WorkspaceDoc)).chats.find((chat) => chat.id === id);
-				if (current && current.updatedAt < at) current.updatedAt = at;
-			}, BACKGROUND_CONTEXT);
+			await this.#options.harness.commit((tx) => touchVersion(tx, id, at), BACKGROUND_CONTEXT);
 		}).catch((error) => {
 			if (!this.#closed) this.#options.onError(error);
 		});

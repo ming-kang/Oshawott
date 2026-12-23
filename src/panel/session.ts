@@ -1,14 +1,14 @@
 import type { ConversationView } from "@earendil-works/pi-durable";
 import { shallowRef } from "vue";
-import {
-	Chat, type ApprovalView, type ChatConfiguration, type Workspace,
-} from "../contracts/chat.ts";
+import { type ApprovalView, Chat, type Chats } from "../contracts/chat.ts";
+import type { ChatConfiguration, Providers } from "../contracts/providers.ts";
+import type { Settings } from "../contracts/settings.ts";
 import { BACKGROUND_CONTEXT, type Reference } from "../lib/chord.ts";
 import type { PanelHost } from "./connection.ts";
 import { toastError } from "./ui.ts";
 import { watchMember } from "./watch-member.ts";
 
-export type WorkspaceRef = Reference<typeof Workspace>;
+export type EngineRefs = { chats: Reference<typeof Chats>; settings: Reference<typeof Settings>; providers: Reference<typeof Providers> };
 export type ChatRef = Reference<typeof Chat>;
 
 type ChatSessionStatus = "new" | "loading" | "open";
@@ -16,7 +16,7 @@ type ChatSessionStatus = "new" | "loading" | "open";
 export class ChatSession {
 	readonly #host: PanelHost;
 	readonly #viewChanged: () => void;
-	#workspace: WorkspaceRef | undefined;
+	readonly #engine = shallowRef<EngineRefs>();
 	readonly #chat = shallowRef<ChatRef>();
 	readonly #id = shallowRef<number>();
 	readonly #loaded = shallowRef(false);
@@ -30,8 +30,9 @@ export class ChatSession {
 		this.#viewChanged = viewChanged;
 	}
 
-	get workspace() {
-		return this.#workspace;
+	/** Undefined until the panel first reaches the engine. */
+	get engine() {
+		return this.#engine.value;
 	}
 
 	get chat() {
@@ -50,8 +51,8 @@ export class ChatSession {
 		return this.id === undefined ? "new" : this.chat ? "open" : "loading";
 	}
 
-	attachWorkspace(workspace: WorkspaceRef) {
-		this.#workspace = workspace;
+	attach(engine: EngineRefs) {
+		this.#engine.value = engine;
 	}
 
 	markLoaded() {
@@ -124,12 +125,12 @@ export class ChatSession {
 
 	configure(configuration: ChatConfiguration): Promise<void> {
 		if (this.configuring) return this.configuring;
-		const source = this.workspace;
+		const { engine } = this;
 		const id = this.id;
 		const task = (async () => {
 			try {
 				if (id !== undefined) await this.with(id, (target) => target.configure(configuration, BACKGROUND_CONTEXT));
-				else await source?.setDefaultConfiguration(configuration, BACKGROUND_CONTEXT);
+				else await engine?.settings.setDefaultConfiguration(configuration, BACKGROUND_CONTEXT);
 			} catch (error) {
 				toastError(error);
 			}

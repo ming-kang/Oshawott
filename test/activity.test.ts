@@ -6,11 +6,11 @@ import {
 } from "@earendil-works/pi-durable";
 import { type ActivitySnapshot, ConversationActivity } from "../src/engine/activity.ts";
 import { ApprovalsDoc } from "../src/engine/approvals.ts";
-import type { WorkspaceChat } from "../src/engine/docs.ts";
+import type { ChatRecord } from "../src/engine/docs.ts";
 import { BACKGROUND_CONTEXT, type Context } from "../src/lib/chord.ts";
 import { until } from "./support/wait.ts";
 
-const chat = (id: number): WorkspaceChat => ({ id, title: `Chat ${id}`, createdAt: 0, updatedAt: 0, titleSource: "manual" });
+const chat = (id: number): ChatRecord => ({ id, firstInput: null, name: null, current: id, versions: [{ id, createdAt: 0, updatedAt: 0, fork: null }] });
 const busy: LiveState = { run: { taskId: 1 as TaskId, inputs: [], turns: 1 } };
 type Token = typeof LiveDoc | typeof InboxDoc | typeof ApprovalsDoc;
 const docKey = (token: Token, id: number) => `${token === LiveDoc ? "live" : token === InboxDoc ? "inbox" : "approvals"}:${id}`;

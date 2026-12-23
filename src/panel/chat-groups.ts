@@ -1,24 +1,21 @@
-import type { ChatSummary } from "../contracts/chat.ts";
+import type { ChatStatus, ChatSummary } from "../contracts/chat.ts";
 
 export const ATTENTION = ["approval", "failed", "retrying", "running", "waiting"] as const;
 
-export function listedChats(chats: readonly ChatSummary[]): ChatSummary[] {
-	const groups = new Map<number, ChatSummary[]>();
-	for (const chat of chats) {
-		const members = groups.get(chat.group);
-		if (members) members.push(chat);
-		else groups.set(chat.group, [chat]);
-	}
-	return [...groups.values()].map((members) => {
-		const shown = members.find((chat) => chat.shown) ?? members[0]!;
-		if (members.length === 1) return shown;
-		const status = ATTENTION.find((status) => members.some((chat) => chat.status === status)) ?? shown.status;
-		return { ...shown, status, updatedAt: Math.max(...members.map((chat) => chat.updatedAt)) };
-	});
+export const updatedAt = (chat: ChatSummary) => Math.max(...chat.versions.map((version) => version.updatedAt));
+
+const statusOf = (chat: ChatSummary): ChatStatus =>
+	ATTENTION.find((status) => chat.versions.some((version) => version.status === status)) ?? "idle";
+
+/** The next version after the open one that waits for an approval. */
+export function approvalVersion({ versions }: ChatSummary, open: number | undefined): number | undefined {
+	const start = versions.findIndex((version) => version.id === open) + 1;
+	return [...versions.slice(start), ...versions.slice(0, start)].find((version) => version.status === "approval" && version.id !== open)?.id;
 }
 
 type ChatGroupKey = "approval" | "today" | "yesterday" | "week" | "earlier";
-type ChatGroup = { key: ChatGroupKey; chats: ChatSummary[] };
+type ChatItem = { chat: ChatSummary; status: ChatStatus };
+type ChatGroup = { key: ChatGroupKey; items: ChatItem[] };
 type ChatSearch = { query: string; untitled: string };
 
 export function groupChats(chats: readonly ChatSummary[], now: number, search: ChatSearch = { query: "", untitled: "" }): ChatGroup[] {
@@ -30,13 +27,13 @@ export function groupChats(chats: readonly ChatSummary[], now: number, search: C
 	};
 	const bounds: [ChatGroupKey, number][] = [["today", startOfDay(0)], ["yesterday", startOfDay(1)], ["week", startOfDay(7)]];
 	const needle = search.query.trim().toLowerCase();
-	const groups = new Map<ChatGroupKey, ChatSummary[]>();
-	for (const chat of [...chats].sort((a, b) => Number(b.status === "approval") - Number(a.status === "approval") || b.updatedAt - a.updatedAt)) {
-		if (needle && !(chat.title || search.untitled).toLowerCase().includes(needle)) continue;
-		const key = chat.status === "approval" ? "approval" : bounds.find(([, start]) => chat.updatedAt >= start)?.[0] ?? "earlier";
-		const group = groups.get(key);
-		if (group) group.push(chat);
-		else groups.set(key, [chat]);
+	const listed = chats.filter((chat) => !needle || (chat.title || search.untitled).toLowerCase().includes(needle))
+		.map((chat) => ({ chat, status: statusOf(chat), updatedAt: updatedAt(chat) }))
+		.sort((a, b) => Number(b.status === "approval") - Number(a.status === "approval") || b.updatedAt - a.updatedAt);
+	const groups = new Map<ChatGroupKey, ChatItem[]>();
+	for (const { chat, status, updatedAt } of listed) {
+		const key = status === "approval" ? "approval" : bounds.find(([, start]) => updatedAt >= start)?.[0] ?? "earlier";
+		groups.set(key, [...groups.get(key) ?? [], { chat, status }]);
 	}
-	return [...groups].map(([key, items]) => ({ key, chats: items }));
+	return [...groups].map(([key, items]) => ({ key, items }));
 }

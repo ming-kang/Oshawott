@@ -1,5 +1,5 @@
 import { openDatabase, settle } from "../lib/idb.ts";
-import type { Entry, FileBackend, FileTx } from "./files.ts";
+import type { Entry, FileBackend, FileTx } from "./file-store.ts";
 
 const STORES = ["meta", "data"] as const;
 

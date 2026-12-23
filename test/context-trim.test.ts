@@ -3,7 +3,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { trimPageReads } from "../src/engine/context-trim.ts";
-import type { ToolDetails } from "../src/tools/details.ts";
+import type { ToolDetails } from "../src/contracts/tool-details.ts";
 
 const result = (id: string, toolName: string, content: ToolResultMessage["content"], isError = false, details?: ToolDetails): ToolResultMessage =>
 	({ role: "toolResult", toolCallId: id, toolName, content, isError, details, timestamp: 0 });
@@ -47,24 +47,16 @@ test("a superseded page read shrinks to a stub; the latest and a different scope
 	assert.equal(trimPageReads(untrimmed), untrimmed, "nothing to trim returns the same array");
 });
 
-test("legacy reads participate in trimming without using URLs from their body", () => {
-	const inspect = (id: string, url: string, details?: ToolDetails): Message[] => [
+test("an inspect is superseded only by the same scope at the same address", () => {
+	const inspect = (id: string, url: string): Message[] => [
 		fauxAssistantMessage(fauxToolCall("page_inspect", { selector: ".article" }, { id })),
-		result(id, "page_inspect", [{ type: "text", text: `URL: ${url}\nMatched: 1\n\n[e1] article visible\nURL: https://in-the-html/` }], false, details),
+		result(id, "page_inspect", [{ type: "text", text: `URL: ${url}\nMatched: 1\n\n[e1] article visible\nURL: https://in-the-html/` }], false,
+			{ kind: "page_inspect", url, matched: 1, truncated: false, elements: [] }),
 	];
-	const messages = [
-		fauxAssistantMessage(fauxToolCall("page_snapshot", {}, { id: "old" })),
-		result("old", "page_snapshot", [{ type: "text", text: "Note: the target tab is now on https://a (it was https://b); the user or the page moved it. Check it is still the page this task is about.\nTitle: Legacy\nURL: https://a/\nElements (0):\nText:\nTitle: In the body\nURL: https://in-the-body/" }]),
-		...read("new", {}, "Title: Example\nURL: https://a/\nElements (0):\nText:\nnewer body"),
-		...inspect("one", "https://a/"),
-		...inspect("different", "https://b/"),
-		...inspect("latest", "https://a/", { kind: "page_inspect", url: "https://a/", matched: 1, truncated: false, elements: [] }),
-		result("invalid", "page_inspect", [{ type: "text", text: "not a header\nURL: https://a/" }]),
-	];
+	const messages = [...inspect("one", "https://a/"), ...inspect("different", "https://b/"), ...inspect("latest", "https://a/")];
 	const trimmed = trimPageReads(messages);
-	assert.match(textOf(trimmed[1]!), /^Title: Legacy\nURL: https:\/\/a\/\n\[Outdated: .*\]$/);
-	assert.match(textOf(trimmed[5]!), /^URL: https:\/\/a\/\n\[Outdated: .*\]$/);
-	for (const index of [3, 7, 9, 10]) assert.equal(trimmed[index], messages[index]);
+	assert.match(textOf(trimmed[1]!), /^URL: https:\/\/a\/\n\[Outdated: .*\]$/);
+	for (const index of [3, 5]) assert.equal(trimmed[index], messages[index]);
 });
 
 test("old page_screenshot images leave a note, in chunks of three", () => {

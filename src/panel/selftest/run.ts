@@ -2,6 +2,7 @@ import { ext } from "../../platform/webext.ts";
 import { testAttachmentComposer } from "./attachments.ts";
 import { click, until } from "./dom.ts";
 import { testLocalFilePage } from "./local-file.ts";
+import { type PageCall, pageActions } from "./page-call.ts";
 import { testPageTools } from "./page-tools.ts";
 import { testToolCards } from "./tool-cards.ts";
 import { testMarkdown } from "./markdown.ts";
@@ -40,15 +41,17 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 
 		const background = (await (ext.runtime as unknown as { getBackgroundPage(): Promise<Window> }).getBackgroundPage()) as Window & {
 			oshawott: {
-				page(tabId: number, tool: string, args: object): Promise<any>;
+				page: PageCall;
 				browser(method: string, args: object): Promise<any>;
 				codemode(code: string): Promise<{ ok: boolean; value?: unknown; output?: { text?: string }[] }>;
 			};
 		};
 		const target = (await ext.tabs.query({})).find((t) => t.url?.startsWith(origin));
 		const chip = await until(() => document.querySelector("#tab-chip .name")?.textContent);
-		const page = (tool: string, args: object) => background.oshawott.page(target!.id!, tool, args);
-		const snap = await page("page_snapshot", {});
+		const { page: call } = background.oshawott;
+		const page = (method: string, args: object) => call(target!.id!, method, args);
+		const act = pageActions(page);
+		const snap = await page("snapshot", {});
 		const input = snap.elements.find((e: { role: string }) => e.role.startsWith("input"));
 		const button = snap.elements.find((e: { name: string }) => e.name === "Go");
 		step(
@@ -56,9 +59,9 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 			snap.title === "Oshawott test page" && !!input && !!button,
 			`${snap.elements.length} elements; panel targets “${chip}”`,
 		);
-		await page("page_type", { ref: input.ref, text: "otters" });
-		await page("page_click", { ref: button.ref });
-		const after = await page("page_snapshot", {});
+		await act.type(input.ref, "otters");
+		await act.click(button.ref);
+		const after = await page("snapshot", {});
 		step("page_type + page_click act on the page", after.text.includes("searched: otters"), after.text.split("\n").at(-1));
 		const active = (await ext.tabs.get(target!.id!)).active;
 		const { dataUrl } = await background.oshawott.browser("capture", { tabId: target!.id! });
@@ -71,17 +74,17 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 				const now = await ext.tabs.get(saving.id!);
 				return now.url === native && now.status === "complete";
 			});
-			const save = (await background.oshawott.page(saving.id!, "page_snapshot", {})).elements.find((e: { name: string }) => e.name === "Save").ref;
+			const save = (await call(saving.id!, "snapshot", {})).elements.find((e: { name: string }) => e.name === "Save").ref;
 			const { cursor } = await background.oshawott.browser("watch", { tabId: saving.id! });
-			await background.oshawott.page(saving.id!, "page_click", { ref: save });
+			await pageActions((method, args) => call(saving.id!, method, args)).click(save);
 			const { requests } = await background.oshawott.browser("settle", { tabId: saving.id!, cursor });
 			step("webRequest reports the request an action started", requests?.length === 1 && requests[0].status === 500, JSON.stringify(requests));
 		} finally {
 			await ext.tabs.remove(saving.id!);
 		}
 
-		steps.push(...await testPageTools(origin, (tabId, tool, args) => background.oshawott.page(tabId, tool, args)));
-		steps.push(...await testLocalFilePage(origin, (tabId, tool, args) => background.oshawott.page(tabId, tool, args)));
+		steps.push(...await testPageTools(origin, call));
+		steps.push(...await testLocalFilePage(origin, call));
 
 		const run = await background.oshawott.codemode("text('hi from QuickJS'); return [1, 2, 3].map((n) => n * n)");
 		step("code mode runs in a Worker", run.ok && JSON.stringify(run.value) === "[1,4,9]", `${JSON.stringify(run.value)} ${run.output?.[0]?.text ?? ""}`);

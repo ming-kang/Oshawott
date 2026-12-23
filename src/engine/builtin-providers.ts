@@ -1,6 +1,6 @@
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import type { Provider } from "@earendil-works/pi-ai";
-import { isHttpUrl } from "../platform/patterns.ts";
+import { isHttpUrl } from "../lib/urls.ts";
 import type { OAuthSetups } from "./oauth.ts";
 
 /** The Pi-AI sign-ins that need no loopback callback server. */

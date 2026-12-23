@@ -1,4 +1,4 @@
-import { THINKING_LEVELS, type ModelRef, type ModelSummary, type ProviderSummary, type ThinkingLevel } from "../contracts/chat.ts";
+import { THINKING_LEVELS, type ModelRef, type ModelSummary, type ProviderSummary, type ThinkingLevel } from "../contracts/providers.ts";
 
 export const configuredProviders = (providers: readonly ProviderSummary[]) => providers.filter((provider) => provider.configured);
 

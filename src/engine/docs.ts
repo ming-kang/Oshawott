@@ -1,71 +1,51 @@
 import { defineDoc } from "@earendil-works/pi-durable";
-import {
-	type ChatFork, DEFAULT_BUSY_MODE, type BusyMode, type ModelRef, PREFERENCE_DEFAULTS, type Preferences, type ProviderProfile, type ThinkingLevel,
-} from "../contracts/chat.ts";
+import type { ChatFork } from "../contracts/chat.ts";
+import type { ModelRef, ProviderProfile, ThinkingLevel } from "../contracts/providers.ts";
+import { type BusyMode, DEFAULT_BUSY_MODE, PREFERENCE_DEFAULTS, type Preferences } from "../contracts/settings.ts";
 
-type TitleSource = "fallback" | "manual" | "auto";
-export type WorkspaceChat = {
+/** `id` is the version's Durable conversation. */
+export type VersionRecord = {
 	id: number;
-	title: string;
 	createdAt: number;
 	updatedAt: number;
-	fallbackTitle?: string;
-	titleSource: TitleSource;
-	titleInitialized?: boolean;
-	forkRequestId?: string;
-	group?: number;
-	fork?: ChatFork;
-	shown?: number;
+	fork: (ChatFork & { requestId: string }) | null;
 };
 
-export const groupOf = (chat: WorkspaceChat) => chat.group ?? chat.id;
+/** `name` hides `firstInput`; a blank one keeps showing it but still counts as the user's decision. */
+export type ChatRecord = {
+	id: number;
+	firstInput: string | null;
+	name: { by: "user" | "model"; text: string } | null;
+	current: number;
+	versions: VersionRecord[];
+};
 
-export type WorkspaceState = {
-	chats: WorkspaceChat[];
+export type ChatsState = { chats: ChatRecord[] };
+
+export const ChatsDoc = defineDoc<ChatsState>({
+	kind: "oshawott.chats",
+	version: 1,
+	scope: "session",
+	initial: () => ({ chats: [] }),
+	checkpointWhen: () => true,
+});
+
+export type SettingsState = {
 	defaultModel: ModelRef | null;
 	defaultThinkingLevel: ThinkingLevel;
 	busyMode: BusyMode;
 	preferences: Preferences;
-	instructions?: string;
+	/** Null means the built-in instructions. */
+	instructions: string | null;
 };
 
-export type LegacyWorkspaceState = WorkspaceState & { pendingFileDeletes?: number[] };
-
-type WorkspaceV1 = Omit<WorkspaceState, "chats" | "defaultThinkingLevel" | "busyMode" | "preferences"> & Partial<Preferences> & {
-	chats: (Omit<WorkspaceChat, "updatedAt" | "titleSource"> & { updatedAt?: number; titleSource?: TitleSource })[];
-	defaultThinkingLevel?: ThinkingLevel;
-	busyMode?: BusyMode;
-};
-
-export const WorkspaceDoc = defineDoc<WorkspaceState>({
-	kind: "oshawott.workspace",
-	version: 3,
+export const SettingsDoc = defineDoc<SettingsState>({
+	kind: "oshawott.settings",
+	version: 1,
 	scope: "session",
 	initial: () => ({
-		chats: [], defaultModel: null, defaultThinkingLevel: "off", busyMode: DEFAULT_BUSY_MODE, preferences: { ...PREFERENCE_DEFAULTS },
+		defaultModel: null, defaultThinkingLevel: "off", busyMode: DEFAULT_BUSY_MODE, preferences: { ...PREFERENCE_DEFAULTS }, instructions: null,
 	}),
-	migrate: (value, fromVersion) => {
-		if (fromVersion >= 2) {
-			const current = value as unknown as WorkspaceState;
-			return { ...current, preferences: { ...PREFERENCE_DEFAULTS, ...current.preferences } };
-		}
-		const { autoTitle, autoCompaction, autoRetry, confirmActions, chats, defaultThinkingLevel, busyMode, ...rest } = value as unknown as WorkspaceV1;
-		return {
-			...rest,
-			chats: chats.map((chat) => ({
-				...chat, updatedAt: chat.updatedAt ?? chat.createdAt, titleSource: chat.titleSource ?? (chat.title ? "manual" : "fallback"),
-			})),
-			defaultThinkingLevel: defaultThinkingLevel ?? "off",
-			busyMode: busyMode ?? DEFAULT_BUSY_MODE,
-			preferences: {
-				...PREFERENCE_DEFAULTS,
-				autoTitle: autoTitle ?? PREFERENCE_DEFAULTS.autoTitle,
-				autoCompaction: autoCompaction ?? PREFERENCE_DEFAULTS.autoCompaction,
-				autoRetry: autoRetry ?? PREFERENCE_DEFAULTS.autoRetry,
-				confirmActions: confirmActions ?? PREFERENCE_DEFAULTS.confirmActions,
-			},
-		};
-	},
 	checkpointWhen: () => true,
 });
 
@@ -77,12 +57,13 @@ export const ProvidersDoc = defineDoc<{ custom: ProviderProfile[] }>({
 	checkpointWhen: () => true,
 });
 
-export type FileDelete = { id: string; chat: number; paths?: string[] };
-
-const LEGACY_FILE_DELETES_KIND = "oshawott.attachment-deletes";
+/** `conversation` is a chat version's id, which also names its files. */
+export type FileDelete =
+	| { kind: "conversation"; id: string; conversation: number }
+	| { kind: "attachments"; id: string; conversation: number; paths: string[] };
 
 export const FileDeletesDoc = defineDoc<{ pending: FileDelete[] }>({
-	kind: LEGACY_FILE_DELETES_KIND,
+	kind: "oshawott.file-deletes",
 	version: 1,
 	scope: "session",
 	initial: () => ({ pending: [] }),

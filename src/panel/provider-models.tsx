@@ -1,5 +1,5 @@
 import { computed, defineComponent, ref, shallowRef, watch, type PropType } from "vue";
-import { THINKING_LEVELS, type ModelConfig, type ProviderSummary } from "../contracts/chat.ts";
+import { THINKING_LEVELS, type ModelConfig, type ProviderSummary } from "../contracts/providers.ts";
 import { type BuiltinCandidate, type BuiltinFieldChange, computeBuiltinChanges, matchBuiltinModels } from "./builtin-match.ts";
 import { Icon } from "./components.tsx";
 import { t } from "./i18n/index.ts";

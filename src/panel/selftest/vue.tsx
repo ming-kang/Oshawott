@@ -1,13 +1,13 @@
-import { createApp, defineComponent, h as vueH, nextTick } from "vue";
+import { createApp, defineComponent, h as vueH, nextTick, shallowRef } from "vue";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { type ConversationView, type EntryId, type EntryRecord, type LiveState, ROOT_CONVERSATION_ID, type RunFailure, type SubmissionId, type TaskId } from "@earendil-works/pi-durable";
 import { StopConfirmMenu } from "../menus.tsx";
 import { Overlays } from "../overlay.ts";
 import { OverlayHost } from "../overlay-host.tsx";
-import type { ProviderSummary } from "../../contracts/chat.ts";
+import type { ProviderSummary } from "../../contracts/providers.ts";
 import { PanelController } from "../controller.ts";
 import { createPanelHost } from "../connection.ts";
-import type { WorkspaceRef } from "../session.ts";
+import type { EngineRefs } from "../session.ts";
 import { Composer } from "../composer.tsx";
 import { t } from "../i18n/index.ts";
 import { h } from "../ui.ts";
@@ -23,11 +23,11 @@ export async function testFirstConnection(fixture: HTMLElement, step: Step, demo
 	const provider = { ...demo, configured: false, auth: null, apiKey: true, models: [] };
 	store.providers.value = [provider];
 	let saved = false;
-	const workspace: Partial<WorkspaceRef> = {
+	const providers: Partial<EngineRefs["providers"]> = {
 		setApiKey: async () => { saved = true; return null; },
 		refreshProvider: async () => { store.providers.value = [demo]; return null; },
 	};
-	session.attachWorkspace(workspace as WorkspaceRef);
+	session.attach({ providers } as unknown as EngineRefs);
 	session.markLoaded();
 	const host = h("div");
 	fixture.append(host);
@@ -48,12 +48,12 @@ export async function testFirstConnection(fixture: HTMLElement, step: Step, demo
 		await until(() => !overlays.current.value && document.activeElement === composer.prompt.value);
 		step("first send connects a provider and returns to the intact unsent draft", !overlays.current.value && composer.prompt.value?.value === "First draft"
 			&& host.querySelector(".attachment-name")?.textContent === "draft.txt" && !composer.sendButton.value!.disabled);
-		store.providers.value = [{ ...demo, models: [], discoveryError: "Discovery failed" }];
+		store.providers.value = [{ ...demo, models: [], discoveryFailed: true }];
 		await nextTick();
 		composer.modelButton.value!.click();
 		await nextTick();
 		step("a configured provider without models explains the failure and keeps sending blocked", composer.sendButton.value!.disabled
-			&& !!host.querySelector("#model-menu")?.textContent.includes("Discovery failed") && !!host.querySelector("#manage-providers"));
+			&& !!host.querySelector("#model-menu")?.textContent.includes(t("settings.discoveryFailed")) && !!host.querySelector("#manage-providers"));
 		host.querySelector<HTMLButtonElement>("#manage-providers")!.click();
 		const retry = await until(() => host.querySelector<HTMLButtonElement>(".provider-notice button"));
 		retry.click();
@@ -271,12 +271,15 @@ export async function testVueComponents(fixture: HTMLElement, step: Step, escape
 		step("confirmed discard clears the last local queue edit", queue.count === 0 && !overlays.hasEdits());
 		queue.dispose();
 
-		const menuController = { overlays: { close: () => {} } } as unknown as PanelController;
-
 		let stopConfirmed = false;
+		const stopController = {
+			overlays: { close: () => {} },
+			store: { busy: shallowRef(true), queue: shallowRef([1, 2]) },
+			session: { opened: { abort: async () => { stopConfirmed = true; } } },
+		} as unknown as PanelController;
 		const stopHost = h("div");
 		fixture.append(stopHost);
-		const stopApp = createApp({ render: () => vueH(StopConfirmMenu, { controller: menuController, count: 2, confirm: () => { stopConfirmed = true; } }) });
+		const stopApp = createApp({ render: () => vueH(StopConfirmMenu, { controller: stopController }) });
 		stopApp.mount(stopHost);
 		await nextTick();
 		const safeFocus = document.activeElement === stopHost.querySelector(".queue-stop-cancel");

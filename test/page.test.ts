@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clip, cut, shapeGrid, take, takeWhere } from "../src/page/limits.ts";
-import { LIMITS } from "../src/tools/page-limits.ts";
-import { readback } from "../src/page/act.ts";
-import { pageUrl, RefTable } from "../src/page/refs.ts";
-import { renderSnapshot } from "../src/tools/render.ts";
+import { clip, cut } from "../src/lib/text.ts";
+import { withoutHash } from "../src/lib/urls.ts";
+import { shapeGrid, take, takeWhere } from "../src/page/shape.ts";
+import { LIMITS } from "../src/contracts/page-limits.ts";
+import { readback } from "../src/page/fields.ts";
+import { RefTable } from "../src/page/refs.ts";
+import { renderSnapshot } from "../src/engine/browser-tools/render.ts";
 
 const URL_A = "https://example.com/a";
 const node = () => ({ isConnected: true });
@@ -37,7 +39,7 @@ test("same-document navigation invalidates refs; a fragment change does not", ()
 	const ref = refs.add(a, URL_A);
 	assert.equal(refs.resolve(ref, `${URL_A}#part`), a);
 	assert.throws(() => refs.resolve(ref, "https://example.com/b"), /navigated/);
-	assert.equal(pageUrl(`${URL_A}#part`), URL_A);
+	assert.equal(withoutHash(`${URL_A}#part`), URL_A);
 });
 
 test("returning to an earlier URL does not revive its refs, and numbering keeps counting", () => {
@@ -98,8 +100,8 @@ test("cut and clip stay inside the bound and keep surrogate pairs whole", () => 
 	assert.deepEqual(cut("short", 10), ["short", false]);
 	assert.deepEqual(cut("abcdef", 3), ["abc", true]);
 	assert.deepEqual(cut("ab😀", 3), ["ab", true]);
-	assert.deepEqual(clip("abcdef", 4), ["abc…", true]);
-	assert.deepEqual(clip("abcd", 4), ["abcd", false]);
+	assert.equal(clip("abcdef", 4), "abc…");
+	assert.equal(clip("abcd", 4), "abcd");
 	assert.deepEqual(take([1, 2, 3], 2), [[1, 2], true]);
 });
 

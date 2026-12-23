@@ -1,0 +1,90 @@
+import { defineComponent, nextTick, onBeforeUnmount, shallowRef, watch, type PropType } from "vue";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { ToolResultEntry, type EntryId, type EntryRecord } from "@earendil-works/pi-durable";
+import { AssistantView } from "./assistant-view.ts";
+import { CopyButton, Icon, NativeView } from "./components.tsx";
+import type { PanelController } from "./controller.ts";
+import { t } from "./i18n/index.ts";
+import { ErrorNotice } from "./notices.tsx";
+import { ToolCard } from "./tool-card.ts";
+import type { ErrorNoticeSpec, TranscriptItem } from "./transcript-model.ts";
+import { h } from "./ui.ts";
+
+export const AssistantRow = defineComponent({
+	props: {
+		controller: { type: Object as PropType<PanelController>, required: true }, item: { type: Object as PropType<TranscriptItem>, required: true },
+		cards: { type: Object as PropType<Map<string, ToolCard>>, required: true }, syncCards: { type: Function as PropType<() => void>, required: true },
+		notice: { type: Object as PropType<ErrorNoticeSpec> },
+		forkFrom: Number,
+		disabled: Boolean,
+	},
+	setup(props) {
+		const assistant = new AssistantView();
+		const registered = new Set<string>();
+		const presentation = shallowRef({ live: false, toolsOnly: false, copy: "" });
+		watch(() => props.item, (item) => {
+			let message: AssistantMessage | undefined;
+			let live = false;
+			if (item.kind === "live") { message = item.message; live = true; }
+			else if (item.kind === "entry" && item.entry.kind === "pi.assistant") {
+				const candidate = item.entry.model?.[0];
+				if (candidate?.role === "assistant") message = candidate;
+			}
+			if (!message) return;
+			const toolsOnly = assistant.update(message, live);
+			for (const [id, card] of assistant.cards) { props.cards.set(id, card); registered.add(id); }
+			const copy = live || message.content.some((block) => block.type === "toolCall") ? ""
+				: message.content.filter((block) => block.type === "text").map((block) => block.text).join("\n\n").trim();
+			presentation.value = { live, toolsOnly, copy };
+			void nextTick(props.syncCards);
+		}, { immediate: true });
+		onBeforeUnmount(() => {
+			const owned = assistant.cards;
+			assistant.dispose();
+			for (const id of registered) if (props.cards.get(id) === owned.get(id)) props.cards.delete(id);
+		});
+		return () => (
+			<>
+				<div class="msg assistant" data-live={presentation.value.live ? "" : undefined}
+					data-tools-only={presentation.value.toolsOnly ? "" : undefined}>
+					<NativeView element={assistant.element} />
+					{presentation.value.copy && <div class="msg-actions">
+						<CopyButton text={presentation.value.copy} />
+						{props.forkFrom !== undefined && <button class="icon-btn small" type="button" data-action="regenerate"
+							title={t("msg.regenerate")} aria-label={t("msg.regenerate")} disabled={props.disabled}
+							onClick={() => void props.controller.fork(props.forkFrom as EntryId)}><Icon name="refresh" size={14} /></button>}
+					</div>}
+				</div>
+				{props.notice && props.notice.mode !== "suppressed" && (
+					<ErrorNotice controller={props.controller} tone={props.notice.mode === "retrying" ? "warn" : "error"} raw={props.notice.raw}
+						raws={props.notice.mode === "recovered" ? props.notice.raws : undefined}
+						retryAt={props.notice.mode === "retrying" ? props.notice.at : undefined} recovered={props.notice.mode === "recovered"} />
+				)}
+			</>
+		);
+	},
+});
+
+export const ToolResultRow = defineComponent({
+	props: {
+		entry: { type: Object as PropType<EntryRecord>, required: true },
+		cards: { type: Object as PropType<Map<string, ToolCard>>, required: true },
+	},
+	setup(props) {
+		const message = props.entry.model?.[0];
+		if (message?.role !== "toolResult") return () => null;
+		const text = message.content.map((block) => block.type === "text" ? block.text : "").join("");
+		const diagnostics = ToolResultEntry.is(props.entry) ? props.entry.data?.diagnostics : undefined;
+		let orphan: ToolCard | undefined;
+		const element = h("div", { class: "msg assistant", "data-tools-only": "" }, h("div", { class: "tools" }));
+		watch(() => props.cards.get(message.toolCallId), (card) => {
+			if (card) card.setResult(text, message.isError, message.details, diagnostics);
+			else if (!orphan) {
+				orphan = new ToolCard(message.toolName, {});
+				orphan.setResult(text, message.isError, message.details, diagnostics);
+				element.firstElementChild?.append(orphan.element);
+			}
+		}, { immediate: true });
+		return () => props.cards.get(message.toolCallId) ? null : <NativeView element={element} />;
+	},
+});

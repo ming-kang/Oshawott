@@ -1,4 +1,5 @@
-import { startBroker, WAKE_ALARM } from "../broker/broker.ts";
+import { startBroker } from "../broker/broker.ts";
+import { WAKE_ALARM } from "../broker/wake.ts";
 import { MESSAGES, PORTS, type Principal } from "../contracts/hosts.ts";
 import { BACKGROUND_CONTEXT, type Host } from "../lib/chord.ts";
 import { type PortLink, portLink } from "../link/port-link.ts";

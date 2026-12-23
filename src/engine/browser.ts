@@ -3,14 +3,10 @@
 import { createModels } from "@earendil-works/pi-ai";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { IndexedDbStorage } from "@earendil-works/pi-durable/storage/indexeddb";
-import { Browser } from "../contracts/browser.ts";
 import { PORTS } from "../contracts/hosts.ts";
-import type { ActArgs } from "../contracts/page.ts";
 import { BACKGROUND_CONTEXT, type Context, type Link } from "../lib/chord.ts";
 import { type PortLink, portLink } from "../link/port-link.ts";
 import { ext, type RuntimePort } from "../platform/webext.ts";
-import type { PageToolName } from "../tools/page-tools.ts";
-
 import { Arrivals } from "./arrivals.ts";
 import { BROWSER_OAUTH, browserBuiltinProviders } from "./builtin-providers.ts";
 import { workerCodemodeSandbox } from "./codemode.ts";
@@ -19,10 +15,9 @@ import { IndexedDbModelsStore } from "./models-store.ts";
 import { type Engine, startEngine } from "./engine.ts";
 import { ChatFiles } from "./files.ts";
 import { IndexedDbFileBackend } from "./files-idb.ts";
-import { using, withPage } from "./tools.ts";
+import { withBrowser, withPage } from "./remotes.ts";
 
 const ATTACH_TIMEOUT_MS = 10_000;
-const DEV_ACTIONS = ["click", "type", "select", "press", "hover", "drag", "scroll"] as const;
 const pageLate = (tabId: number) => `The page in tab ${tabId} did not take Oshawott's page script within ${ATTACH_TIMEOUT_MS / 1000} s: ` +
 	"it may still be loading, or show a dialog (an alert, confirm or prompt) waiting on an answer. page_dialog answers a " +
 	"dialog or says it cannot; otherwise retry shortly, or ask the user to look at the tab.";
@@ -99,7 +94,7 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 			broker: (ctx) => options.broker(ctx, brokers),
 			tab: (tabId, ctx) =>
 				tabs.obtain(tabId, ATTACH_TIMEOUT_MS, ctx, () =>
-					using(engine!.host, Browser, {}, ctx, (browser) => browser.attach({ tabId }, ctx)), pageLate(tabId)),
+					withBrowser(engine!.host, ctx, (browser) => browser.attach({ tabId }, ctx)), pageLate(tabId)),
 			extensions: [createCodemodeExtension({ sandbox })],
 		},
 		context,
@@ -107,22 +102,18 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 	for (const panel of panels.splice(0)) engine.acceptPanel(panel.link, panel.instance);
 
 	if (__OSHAWOTT_DEV__) {
-		const started = engine;
+		const { host } = engine;
+		const invoke = (remote: object, method: string, args: unknown) =>
+			(remote as Record<string, (args: unknown, context: Context) => Promise<unknown>>)[method]!.call(remote, args, context);
 		(globalThis as { oshawott?: unknown }).oshawott = {
-			engine: started,
+			engine,
 			codemode: (code: string) => sandbox.execute(code),
 			files: (chat: number) => new ChatFiles(files, chat),
-			page: (tabId: number, tool: PageToolName | "upload" | "act" | "field", args: Record<string, unknown>) => {
-				if (tool === "upload")
-					for (const file of (args as { files: { data: unknown }[] }).files)
-						file.data = file.data instanceof Uint8Array ? file.data : new Uint8Array(Array.isArray(file.data) ? file.data : Object.values(file.data as object));
-				const action = DEV_ACTIONS.find((each) => tool === `page_${each}`);
-				return withPage(started.host, tabId, context, async (page) => action
-					? (await page.act({ ...args, action } as ActArgs, context)).done
-					: (page[tool as keyof typeof page] as unknown as (args: unknown, context: Context) => Promise<unknown>).call(page, args, context));
+			page: (tabId: number, method: string, args: { files?: { data: unknown }[] }) => {
+				for (const file of args.files ?? []) file.data = new Uint8Array(Object.values(file.data as object));
+				return withPage(host, tabId, context, (page) => invoke(page, method, args));
 			},
-			browser: (method: string, args: Record<string, unknown>) => using(started.host, Browser, {}, context, (browser) =>
-				((browser as unknown as Record<string, (args: unknown, context: Context) => Promise<unknown>>)[method]!).call(browser, args, context)),
+			browser: (method: string, args: object) => withBrowser(host, context, (browser) => invoke(browser, method, args)),
 		};
 	}
 	return engine;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ModelConfig, ModelSummary, ProviderSummary } from "../src/contracts/chat.ts";
+import type { ModelConfig, ModelSummary, ProviderSummary } from "../src/contracts/providers.ts";
 import { computeBuiltinChanges, matchBuiltinModels } from "../src/panel/builtin-match.ts";
 
 const modelSummary = (overrides: Partial<ModelSummary> & Pick<ModelSummary, "id">): ModelSummary => ({
@@ -14,7 +14,7 @@ const modelSummary = (overrides: Partial<ModelSummary> & Pick<ModelSummary, "id"
 
 const builtinProvider = (id: string, name: string, models: ModelSummary[]): ProviderSummary => ({
 	id, name, kind: "builtin", baseUrl: "https://example.test/v1", api: null,
-	configured: false, auth: null, apiKey: true, oauth: null, models, refreshing: false, discoveryError: null,
+	configured: false, auth: null, apiKey: true, oauth: null, models, refreshing: false, discoveryFailed: false,
 });
 
 const providers: ProviderSummary[] = [

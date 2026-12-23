@@ -10,7 +10,7 @@ export const Composer = defineComponent({
 	props: { controller: { type: Object as PropType<PanelController>, required: true } },
 	setup(props) {
 		const { controller } = props;
-		const { composer, store } = controller;
+		const { composer, store, session, tabs } = controller;
 		const root = shallowRef<HTMLElement>();
 		const composing = shallowRef(false);
 		const working = shallowRef<{ id: number; title?: string }>();
@@ -22,9 +22,9 @@ export const Composer = defineComponent({
 
 		watch(store.busy, (busy) => { document.body.dataset.busy = String(busy); }, { immediate: true });
 		watch(() => composer.text, () => void nextTick(() => composer.resize()));
-		watch(() => controller.tab.value?.url, () => { faviconFailed.value = false; });
-		watch([store.busy, store.target, controller.tab], ([busy, target]) => {
-			const id = busy && target !== null && target !== controller.tab.value?.id ? target : null;
+		watch(() => tabs.current.value?.url, () => { faviconFailed.value = false; });
+		watch([store.busy, session.target, tabs.current], ([busy, target]) => {
+			const id = busy && target !== null && target !== tabs.current.value?.id ? target : null;
 			if (id === working.value?.id || (id === null && !working.value)) return;
 			working.value = id === null ? undefined : { id };
 			if (id !== null) {
@@ -35,7 +35,7 @@ export const Composer = defineComponent({
 		}, { immediate: true });
 
 		const context = () => {
-			const tab = controller.tab.value;
+			const tab = tabs.current.value;
 			const workingLabel = working.value?.title && t("tab.working", working.value.title);
 			const workingChip = workingLabel ? (
 				<button class="tab-chip working" id="working-tab" type="button" title={workingLabel}
@@ -65,7 +65,7 @@ export const Composer = defineComponent({
 			const hasContent = composer.hasContent.value;
 			const ref = store.model.value;
 			const ready = store.ready.value;
-			const loading = !store.loaded.value || store.status.value === "loading";
+			const loading = !session.loaded || session.status === "loading";
 			const modelLabel = loading ? t("connecting") : ref ? modelName(store.providers.value, ref)
 				: store.hasModels.value ? t("model.choose") : store.connected.value.length ? t("model.empty") : t("model.connect");
 			const thinkingLabel = t(`thinking.level.${store.thinking.value}`);
@@ -122,12 +122,12 @@ export const Composer = defineComponent({
 					<div class="composer-bar">
 						<button class="model-btn" id="model" type="button" title={modelLabel} hidden={store.needsSetup.value}
 							aria-haspopup={store.connected.value.length ? "listbox" : "dialog"} data-attention={String(!ready)}
-							disabled={loading || store.configuring.value} ref={composer.modelButton} onClick={() => controller.openModelMenu()}>
+							disabled={loading || session.configuring !== undefined} ref={composer.modelButton} onClick={() => controller.openModelMenu()}>
 							<span class="model-name">{modelLabel}</span><Icon name="chevron" size={12} />
 						</button>
 						<button class="model-btn thinking-btn" id="thinking" type="button" aria-haspopup="listbox" data-level={store.thinking.value}
 							hidden={!ready || !ref || thinkingLevels.value.length < 2}
-							disabled={store.configuring.value} title={`${t("thinking.menuTitle")}: ${thinkingLabel}`} aria-label={`${t("thinking.menuTitle")}: ${thinkingLabel}`}
+							disabled={session.configuring !== undefined} title={`${t("thinking.menuTitle")}: ${thinkingLabel}`} aria-label={`${t("thinking.menuTitle")}: ${thinkingLabel}`}
 							ref={composer.thinkingButton} onClick={() => controller.openThinkingMenu()}>
 							<Icon name="bulb" size={14} /><span class="model-name">{thinkingLabel}</span><Icon name="chevron" size={12} />
 						</button>

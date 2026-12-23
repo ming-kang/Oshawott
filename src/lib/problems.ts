@@ -30,6 +30,7 @@ export const problems = {
 	"problem.customProvider": "Unknown custom provider {0}.",
 	"problem.otherProvider": "Choose a model from another provider.",
 	"problem.replacement": "The replacement model is unavailable.",
+	"problem.usageChanged": "Model usage changed. Cancel and try again.",
 	"problem.protocol": "The provider URL must use HTTP or HTTPS.",
 	"problem.credentials": "The provider URL cannot contain credentials.",
 	"problem.query": "The provider URL cannot contain a query or fragment.",

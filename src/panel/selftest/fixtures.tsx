@@ -4,6 +4,7 @@ import type { PanelController } from "../controller.ts";
 import type { PanelStore } from "../store.ts";
 import { Overlays } from "../overlay.ts";
 import { MessageQueue } from "../queue.tsx";
+import { ThreadScroll } from "../thread-scroll.ts";
 import { Transcript } from "../transcript.tsx";
 import { h as dom } from "../ui.ts";
 
@@ -20,7 +21,6 @@ export class TranscriptFixture {
 	readonly controller: PanelController;
 	readonly #transcript = shallowRef<TranscriptView | null>(null);
 	readonly #status = shallowRef<"new" | "loading" | "open">("open");
-	readonly #loaded = shallowRef(true);
 	readonly #ready = shallowRef(true);
 	readonly #live = computed(() => this.#transcript.value?.docs["pi.live"] as LiveState | undefined);
 	readonly #busy = computed(() => Boolean(this.#live.value?.run));
@@ -29,14 +29,15 @@ export class TranscriptFixture {
 
 	constructor(actions: TranscriptFixtureActions) {
 		const store = {
-			transcript: this.#transcript, status: this.#status, loaded: this.#loaded, ready: this.#ready, needsSetup: shallowRef(true),
-			live: this.#live, busy: this.#busy, forking: shallowRef(false), chats: shallowRef([]), id: shallowRef(),
+			transcript: this.#transcript, ready: this.#ready, needsSetup: shallowRef(true),
+			live: this.#live, busy: this.#busy, forking: shallowRef(false), chat: shallowRef(),
 			loadEarlier: async () => undefined, fillGap: async () => undefined,
 		} satisfies StoreFake;
+		const status = this.#status;
 		this.controller = {
 			overlays: new Overlays(), store,
-			scroller: shallowRef(),
-			session: { opened: { readFile: ({ path }: { path: string }) => actions.readFile(path) } },
+			scroll: new ThreadScroll(),
+			session: { loaded: true, get status() { return status.value; }, opened: { readFile: ({ path }: { path: string }) => actions.readFile(path) } },
 			retry: actions.retry,
 			openSettings: actions.openSettings, openModelMenu: actions.chooseModel,
 			send: (text?: string) => text === undefined ? Promise.resolve() : actions.suggest(text),
@@ -79,8 +80,8 @@ export class QueueFixture {
 	}) {
 		const controller = {
 			overlays, retry: actions.continue,
-			store: { id: shallowRef(1), forking: shallowRef(false), ready: shallowRef(true), queue: this.#queue, live: this.#live, transcript: this.#view } satisfies StoreFake,
-			session: { opened: {
+			store: { forking: shallowRef(false), ready: shallowRef(true), queue: this.#queue, live: this.#live, transcript: this.#view } satisfies StoreFake,
+			session: { id: 1, opened: {
 				updateQueued: ({ id, ...change }: { id: number }) => actions.update(id, change),
 				cancelQueued: ({ id }: { id: number }) => actions.cancel(id),
 			} },

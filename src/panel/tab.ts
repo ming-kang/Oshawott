@@ -1,7 +1,8 @@
-import { isFileUrl, isHttpUrl } from "../platform/patterns.ts";
+import { shallowRef } from "vue";
+import { isFileUrl, isHttpUrl } from "../lib/urls.ts";
 import { ext, type TabInfo } from "../platform/webext.ts";
 
-export interface TargetTab {
+interface TargetTab {
 	readonly id: number;
 	readonly title: string;
 	readonly url: string;
@@ -30,23 +31,14 @@ function describe(tab: TabInfo): TargetTab {
 }
 
 export class TabTracker {
-	#current: TargetTab | undefined;
-	#listeners = new Set<(tab: TargetTab | undefined) => void>();
+	readonly current = shallowRef<TargetTab>();
 	#pending = 0;
-
-	get current() {
-		return this.#current;
-	}
-
-	onChange(listener: (tab: TargetTab | undefined) => void) {
-		this.#listeners.add(listener);
-	}
 
 	start() {
 		const refresh = () => void this.refresh();
 		ext.tabs.onActivated.addListener(refresh);
 		ext.tabs.onUpdated.addListener((tabId, change) => {
-			if (tabId === this.#current?.id || change.status === "complete") refresh();
+			if (tabId === this.current.value?.id || change.status === "complete") refresh();
 		});
 		ext.tabs.onRemoved.addListener(refresh);
 		addEventListener("focus", refresh);
@@ -56,9 +48,6 @@ export class TabTracker {
 	async refresh() {
 		const ticket = ++this.#pending;
 		const tab = await pick().catch(() => undefined);
-		const next = tab?.id === undefined ? undefined : describe(tab);
-		if (ticket !== this.#pending) return;
-		this.#current = next;
-		for (const listener of this.#listeners) listener(next);
+		if (ticket === this.#pending) this.current.value = tab?.id === undefined ? undefined : describe(tab);
 	}
 }

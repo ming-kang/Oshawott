@@ -5,7 +5,7 @@ import { test } from "node:test";
 import {
 	createModels, fauxProvider, InMemoryCredentialStore, type AuthEvent, type MutableModels, type OAuthAuth, type OAuthCredential, type Provider,
 } from "@earendil-works/pi-ai";
-import type { LoginView } from "../src/contracts/chat.ts";
+import type { LoginView } from "../src/contracts/providers.ts";
 import { BROWSER_OAUTH, browserBuiltinProviders } from "../src/engine/builtin-providers.ts";
 import { IndexedDbCredentialStore } from "../src/engine/credentials.ts";
 import { loginFailure, LoginSessions, type OAuthSetups } from "../src/engine/oauth.ts";
@@ -143,8 +143,8 @@ async function engineWith(models: MutableModels, credentials: InMemoryCredential
 	const engine = await openEngine(broker, { models, credentials, oauth });
 	const open = async () => {
 		const panel = await connectPanel(engine);
-		await until(() => panel.workspace.providers.value.length > 0, "the provider list");
-		return { workspace: panel.workspace, close: () => panel.close() };
+		await until(() => panel.providers.providers.value.length > 0, "the provider list");
+		return panel;
 	};
 	return { engine, open, close: async () => { await engine.close(); await broker.close(context); } };
 }
@@ -158,33 +158,33 @@ test("a panel signs in through the Engine, sees only the account's models, and s
 	}));
 	const { open, close } = await engineWith(models, credentials, { acct: {} });
 	const first = await open();
-	const summary = (workspace: typeof first.workspace) => workspace.providers.value.find((provider) => provider.id === "acct")!;
-	assert.deepEqual([summary(first.workspace).oauth, summary(first.workspace).apiKey, summary(first.workspace).auth],
+	const summary = ({ providers }: typeof first) => providers.providers.value.find((provider) => provider.id === "acct")!;
+	assert.deepEqual([summary(first).oauth, summary(first).apiKey, summary(first).auth],
 		[{ label: "Sign in with Account" }, false, null]);
-	assert.equal(summary(first.workspace).models.length, 2);
+	assert.equal(summary(first).models.length, 2);
 
-	const id = await first.workspace.startLogin({ provider: "acct" }, context);
-	await until(() => first.workspace.logins.value[0]?.prompt);
+	const id = await first.providers.startLogin({ provider: "acct" }, context);
+	await until(() => first.providers.logins.value[0]?.prompt);
 	await first.close();
 	const second = await open();
-	const { workspace } = second;
-	const pending = await until(() => workspace.logins.value.find((login) => login.id === id));
-	assert.equal(await workspace.startLogin({ provider: "acct" }, context), id);
-	await assert.rejects(workspace.answerLogin({ id, promptId: "stale", value: "pasted-code" }, context), /no longer waiting/);
-	await workspace.answerLogin({ id, promptId: pending.prompt!.id, value: "pasted-code" }, context);
-	await until(() => summary(workspace).auth === "oauth");
-	assert.deepEqual(summary(workspace).models.map((model) => model.id), ["two"], "the model list follows the signed-in account");
-	assert.ok(!SECRETS.test(JSON.stringify([workspace.providers.value, workspace.logins.value])));
-	await workspace.dismissLogin({ id }, context);
-	await until(() => workspace.logins.value.length === 0);
+	const { providers } = second;
+	const pending = await until(() => providers.logins.value.find((login) => login.id === id));
+	assert.equal(await providers.startLogin({ provider: "acct" }, context), id);
+	await assert.rejects(providers.answerLogin({ id, promptId: "stale", value: "pasted-code" }, context), /no longer waiting/);
+	await providers.answerLogin({ id, promptId: pending.prompt!.id, value: "pasted-code" }, context);
+	await until(() => summary(second).auth === "oauth");
+	assert.deepEqual(summary(second).models.map((model) => model.id), ["two"], "the model list follows the signed-in account");
+	assert.ok(!SECRETS.test(JSON.stringify([providers.providers.value, providers.logins.value])));
+	await providers.dismissLogin({ id }, context);
+	await until(() => providers.logins.value.length === 0);
 
-	const retry = await workspace.startLogin({ provider: "acct" }, context);
-	await until(() => workspace.logins.value.find((login) => login.id === retry)?.prompt);
-	await workspace.removeCredential({ provider: "acct" }, context);
-	await until(() => workspace.logins.value.find((login) => login.id === retry)?.status === "cancelled");
+	const retry = await providers.startLogin({ provider: "acct" }, context);
+	await until(() => providers.logins.value.find((login) => login.id === retry)?.prompt);
+	await providers.removeCredential({ provider: "acct", expected: { defaultModel: null, versions: [] } }, context);
+	await until(() => providers.logins.value.find((login) => login.id === retry)?.status === "cancelled");
 	assert.equal(await credentials.read("acct"), undefined);
-	assert.deepEqual([summary(workspace).configured, summary(workspace).models.length], [false, 2]);
-	await assert.rejects(workspace.startLogin({ provider: "missing" }, context), /no account sign-in/);
+	assert.deepEqual([summary(second).configured, summary(second).models.length], [false, 2]);
+	await assert.rejects(providers.startLogin({ provider: "missing" }, context), /no account sign-in/);
 	await second.close();
 	await close();
 });

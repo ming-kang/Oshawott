@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ProviderProfile } from "../src/contracts/chat.ts";
+import type { ProviderProfile } from "../src/contracts/providers.ts";
 import { modelFromConfig, normalizeBaseUrl, normalizeProfile, probeProviderModels } from "../src/engine/provider-discovery.ts";
 
 const base: ProviderProfile = {

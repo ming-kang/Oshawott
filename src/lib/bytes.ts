@@ -14,3 +14,29 @@ export function formatBytes(bytes: number): string {
  * `new Uint8Array` first is a full extra copy of the bytes.
  */
 export const blobPart = (bytes: Uint8Array): BlobPart => bytes as unknown as BlobPart;
+
+export async function readBody(
+	response: Response, limit: number, tooLarge = () => new Error(`The response is larger than ${limit / 1024 / 1024} MiB.`),
+): Promise<Uint8Array> {
+	if (!response.body) return new Uint8Array();
+	const reader = response.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		size += value.length;
+		if (size > limit) {
+			await reader.cancel().catch(() => undefined);
+			throw tooLarge();
+		}
+		chunks.push(value);
+	}
+	const body = new Uint8Array(size);
+	let at = 0;
+	for (const chunk of chunks) {
+		body.set(chunk, at);
+		at += chunk.length;
+	}
+	return body;
+}

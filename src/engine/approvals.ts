@@ -2,9 +2,9 @@ import { type ConversationId, defineDoc, defineSignal, type Harness, InboxDoc, t
 import { bool, obj } from "@earendil-works/pi-schema";
 import type { ApprovalDecision, ApprovalView } from "../contracts/chat.ts";
 import type { Context } from "../lib/chord.ts";
-import { isHttpUrl } from "../platform/patterns.ts";
 
-type ApprovalRequest = Omit<ApprovalView, "id" | "origin"> & { url?: string };
+/** With `origin`, the user may allow it for that whole site. */
+type ApprovalRequest = Omit<ApprovalView, "id">;
 type ApprovalItem = ApprovalView & { taskId: number };
 
 export const DECLINED = "The user declined this action. Do not retry it or reach the same result another way; ask what they want instead.";
@@ -26,9 +26,8 @@ const hasQueuedUserMessage = async (tx: Tx, conversationId: ConversationId) =>
 	(await tx.doc(InboxDoc, conversationId)).items.some((item) => item.mode !== "write");
 
 /** Once the signal arrives, Durable runs `execute()` again from the top to here. */
-export async function approval(api: ToolExecutionApi, ask: boolean, { url, ...request }: ApprovalRequest, context: Context, note?: string): Promise<ToolPark | undefined> {
+export async function approval(api: ToolExecutionApi, ask: boolean, { origin, ...request }: ApprovalRequest, context: Context, note?: string): Promise<ToolPark | undefined> {
 	if (!ask && api.wake === undefined) return undefined;
-	const origin = request.tool !== "tab_close" && url && isHttpUrl(url) ? new URL(url).origin : undefined;
 	const answer = await api.readSignal(Answer, ANSWER, context);
 	if (answer?.kind === "value") {
 		const parked = api.checkpoint as { origin?: string } | undefined;
@@ -64,11 +63,11 @@ export async function decideApproval(harness: Harness, conversationId: Conversat
 		granted = await harness.commit(async (tx) => {
 			const doc = await tx.doc(ApprovalsDoc, conversationId);
 			if (scope && !doc.origins?.includes(scope)) return;
-			const item = scope ? doc.items.find((each) => each.origin === scope && each.tool !== "tab_close")
+			const item = scope ? doc.items.find((each) => each.origin === scope)
 				: doc.items.find((each) => each.id === id);
 			if (!item) return;
 			const origin = decision === "allowSite" ? item.origin : undefined;
-			if (decision === "allowSite" && (!origin || !isHttpUrl(origin) || new URL(origin).origin !== origin || item.tool === "tab_close")) return;
+			if (decision === "allowSite" && !origin) return;
 			const result = await tx.signal(item.taskId as TaskId, Answer, ANSWER, { allow: decision !== "deny" });
 			doc.items = doc.items.filter((each) => each.id !== item.id);
 			if (scope || result !== "delivered" || !origin) return scope;

@@ -1,7 +1,6 @@
 import { computed, defineComponent, nextTick, reactive, shallowRef, watch, type PropType } from "vue";
-import type { ModelApi, ModelConfig, ProviderProfile, ProviderUsage } from "../contracts/chat.ts";
-import { PROVIDER_USAGE_CHANGED } from "../contracts/chat.ts";
-import { BACKGROUND_CONTEXT, PluginError } from "../lib/chord.ts";
+import type { ModelApi, ModelConfig, ProviderProfile, ProviderUsage } from "../contracts/providers.ts";
+import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { Icon, Segmented } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { t } from "./i18n/index.ts";
@@ -66,9 +65,9 @@ export const ProviderEditorSheet = defineComponent({
 		};
 		const readUsage = async (provider: string, expected?: ProviderUsage) => {
 			let result: ProviderUsage;
-			try { result = await controller.requireWorkspace().providerUsage({ provider }, context); }
+			try { result = await controller.engine.providers.providerUsage({ provider }, context); }
 			catch { throw new Error(t("settings.usageFailed")); }
-			if (expected && JSON.stringify(result) !== JSON.stringify(expected)) throw new Error(t("settings.usageChanged"));
+			if (expected && JSON.stringify(result) !== JSON.stringify(expected)) throw new Error(t("problem.usageChanged"));
 			return result;
 		};
 		const modelKeys = new WeakMap<object, string>();
@@ -150,7 +149,7 @@ export const ProviderEditorSheet = defineComponent({
 				fetchChecked.value = new Set();
 				fetchSearch.value = "";
 				try {
-					const result = await controller.requireWorkspace().probeModels({
+					const result = await controller.engine.providers.probeModels({
 						...(summary() ? { provider: id } : {}), baseUrl, api: draft.api, ...(key.value.trim() ? { key: key.value.trim() } : {}),
 					}, context);
 					fetchState.value = { kind: "results", models: result.models, truncated: result.truncated };
@@ -181,7 +180,7 @@ export const ProviderEditorSheet = defineComponent({
 			if (keyMissing.value) return refuse("save");
 			checked.value = undefined;
 			const input = { profile, ...(key.value.trim() ? { key: key.value.trim() } : {}) };
-			const persist = () => controller.requireWorkspace().saveProvider(input, context);
+			const persist = () => controller.engine.providers.saveProvider(input, context);
 			const saved = () => {
 				kindLocked.value = true;
 				finish(profile.id);
@@ -217,7 +216,7 @@ export const ProviderEditorSheet = defineComponent({
 				return;
 			}
 			await saving.run(async () => {
-				await controller.requireWorkspace().setApiKey({ provider: provider.id, key: key.value.trim() }, context);
+				await controller.engine.providers.setApiKey({ provider: provider.id, key: key.value.trim() }, context);
 				finish(provider.id);
 			});
 		};
@@ -225,7 +224,7 @@ export const ProviderEditorSheet = defineComponent({
 			const provider = currentSummary.value;
 			if (!provider || busy.value || kind.value !== "builtin") return;
 			await refreshing.run(async () => {
-				await controller.requireWorkspace().refreshProvider({ provider: provider.id }, context);
+				await controller.engine.providers.refreshProvider({ provider: provider.id }, context);
 				connection.refreshed(provider);
 			});
 		};
@@ -239,14 +238,9 @@ export const ProviderEditorSheet = defineComponent({
 				subject: signOut ? t("login.signOutTitle", provider.name) : t("deleteTitle", custom ? provider.name : `${provider.name} API Key`),
 				action: t(signOut ? "login.signOut" : "delete"), disabled: options.disabled, content: options.content,
 				run: async () => {
-					const source = controller.requireWorkspace();
-					try {
-						if (custom) await source.deleteProvider(options.input(), context);
-						else await source.removeCredential(options.input(), context);
-					} catch (error) {
-						if (error instanceof PluginError && error.code === PROVIDER_USAGE_CHANGED) throw new Error(t("settings.usageChanged"));
-						throw error;
-					}
+					const source = controller.engine.providers;
+					if (custom) await source.deleteProvider(options.input(), context);
+					else await source.removeCredential(options.input(), context);
 				},
 				onSuccess: () => { if (!signOut) finish(); },
 			});
@@ -320,7 +314,7 @@ export const ProviderEditorSheet = defineComponent({
 						{currentSummary.value.models.length > 0 && <div class="card provider-models" id="provider-discovered-models">
 							{currentSummary.value.models.map((model) => <div class="discovered-model" data-model={model.id} title={model.id} key={model.id}>{model.name}</div>)}
 						</div>}
-						{!currentSummary.value.refreshing && notice.value && <p class="provider-status" id="provider-discovery-status" role="status" data-error={String(!!currentSummary.value.discoveryError)}>
+						{!currentSummary.value.refreshing && notice.value && <p class="provider-status" id="provider-discovery-status" role="status" data-error={String(currentSummary.value.discoveryFailed)}>
 							{notice.value}</p>}
 					</section>}
 					{kind.value === "custom" && <section id="provider-custom-models">

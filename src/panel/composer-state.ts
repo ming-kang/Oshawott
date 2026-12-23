@@ -1,5 +1,5 @@
 import { computed, shallowRef } from "vue";
-import type { AttachmentInput } from "../lib/attachments.ts";
+import type { AttachmentInput } from "../contracts/chat.ts";
 import { AttachmentPicker, pendingInput } from "./attachments.ts";
 import type { ComposerDraft } from "./drafts.ts";
 import type { DraftSource } from "./draft-session.ts";

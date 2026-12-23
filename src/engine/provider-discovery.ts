@@ -1,7 +1,7 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, THINKING_LEVELS, type ModelApi, type ModelConfig, type ProbeModelsResult, type ProviderProfile, type ThinkingLevel } from "../contracts/chat.ts";
+import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, THINKING_LEVELS, type ModelApi, type ModelConfig, type ProbeModelsResult, type ProviderProfile, type ThinkingLevel } from "../contracts/providers.ts";
+import { readBody } from "../lib/bytes.ts";
 import { problem } from "../lib/problems.ts";
-import { readBody } from "./files-tools.ts";
 
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const MAX_DISCOVERY_RESPONSE = 4 * 1024 * 1024;

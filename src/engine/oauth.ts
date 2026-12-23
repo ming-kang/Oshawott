@@ -1,5 +1,6 @@
 import type { AuthEvent, AuthPrompt, Models } from "@earendil-works/pi-ai";
-import type { LoginError, LoginView } from "../contracts/chat.ts";
+import type { LoginError, LoginView } from "../contracts/providers.ts";
+import { invalid } from "./errors.ts";
 import { Published } from "./published.ts";
 
 interface OAuthSetup {
@@ -16,6 +17,7 @@ interface LoginSessionsOptions {
 	readonly now?: () => number;
 	readonly timeoutMs?: number;
 	readonly settledMs?: number;
+	readonly signedIn?: (provider: string) => void;
 }
 
 const LOGIN_TIMEOUT_MS = 15 * 60_000;
@@ -55,6 +57,7 @@ export class LoginSessions {
 	readonly #now: () => number;
 	readonly #timeoutMs: number;
 	readonly #settledMs: number;
+	readonly #signedIn: (provider: string) => void;
 	readonly #sessions = new Map<string, Session>();
 	readonly #published = new Published<LoginSnapshot>({ items: [] });
 	#closed = false;
@@ -67,11 +70,12 @@ export class LoginSessions {
 		this.#now = options.now ?? Date.now;
 		this.#timeoutMs = options.timeoutMs ?? LOGIN_TIMEOUT_MS;
 		this.#settledMs = options.settledMs ?? SETTLED_MS;
+		this.#signedIn = options.signedIn ?? (() => {});
 	}
 
 	start(provider: string): string {
-		if (this.#closed) throw new Error("The Engine is closing.");
-		if (!this.#models.getProvider(provider)?.auth.oauth) throw new Error(`${provider} has no account sign-in.`);
+		if (this.#closed) invalid("The Engine is closing.");
+		if (!this.#models.getProvider(provider)?.auth.oauth) invalid(`${provider} has no account sign-in.`);
 		for (const [id, session] of this.#sessions) {
 			if (session.view.provider !== provider) continue;
 			if (session.view.status === "pending") return id;
@@ -93,7 +97,10 @@ export class LoginSessions {
 			notify: (event) => this.#notify(session, event),
 			prompt: (prompt) => this.#prompt(session, prompt),
 		}, { agentName: "Oshawott" }).then(
-			() => this.#settle(session, { status: "done" }),
+			() => {
+				this.#settle(session, { status: "done" });
+				this.#signedIn(provider);
+			},
 			(error: unknown) => this.#settle(session, session.ended === "cancelled"
 				? { status: "cancelled" }
 				: { status: "failed", ...(session.ended === "timeout" ? { error: "timeout" as const, httpStatus: null } : loginFailure(error)) }),
@@ -103,7 +110,7 @@ export class LoginSessions {
 
 	answer(id: string, promptId: string, value: string) {
 		const session = this.#sessions.get(id);
-		if (!session?.answer || session.view.prompt?.id !== promptId) throw new Error("This sign-in step is no longer waiting for an answer.");
+		if (!session?.answer || session.view.prompt?.id !== promptId) return invalid("This sign-in step is no longer waiting for an answer.");
 		session.answer(value);
 	}
 

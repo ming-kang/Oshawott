@@ -1,6 +1,6 @@
 import { ext } from "../../platform/webext.ts";
 import { until } from "./dom.ts";
-import type { PageCall } from "./page-tools.ts";
+import type { PageCall } from "./page-call.ts";
 
 type Step = { name: string; ok: boolean; detail?: string };
 const TITLE = "Oshawott local document";
@@ -18,8 +18,8 @@ export async function testLocalFilePage(origin: string, call: PageCall): Promise
 		panel = tabs.find((tab) => tab.url?.startsWith(ext.runtime.getURL("panel.html")))?.id;
 		if (local?.id === undefined || !local.url) throw new Error("No already-open file:// tab");
 		await ext.tabs.update(local.id, { active: true });
-		const snapshot = await call(local.id, "page_snapshot", {});
-		const inspected = await call(local.id, "page_inspect", { selector: "main", include: ["html"] });
+		const snapshot = await call(local.id, "snapshot", {});
+		const inspected = await call(local.id, "inspect", { selector: "main", include: ["html"] });
 		step(
 			"an already-open file:// document supports snapshot and inspect",
 			snapshot.url === local.url && snapshot.title === TITLE && snapshot.text.includes(TEXT)

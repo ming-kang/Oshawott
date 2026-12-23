@@ -1,6 +1,6 @@
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai";
 import type { FauxResponseFactory, OAuthCredential, Provider, ToolResultMessage } from "@earendil-works/pi-ai";
-import { readToolDetails, type ToolDetails } from "../tools/details.ts";
+import { readToolDetails, type ToolDetails } from "../contracts/tool-details.ts";
 
 const DEMO_PROVIDER = "demo";
 

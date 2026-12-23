@@ -1,4 +1,4 @@
-import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, THINKING_LEVELS, type ModelConfig, type ModelSummary, type ProviderSummary, type ThinkingLevel } from "../contracts/chat.ts";
+import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, THINKING_LEVELS, type ModelConfig, type ModelSummary, type ProviderSummary, type ThinkingLevel } from "../contracts/providers.ts";
 import { compactTokens } from "./models.ts";
 
 type MatchTier = "exact" | "normalized" | "fuzzy";

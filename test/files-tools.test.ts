@@ -3,11 +3,11 @@ import { createServer } from "node:http";
 import { test } from "node:test";
 import type { ToolExecutionApi, ToolExecutionResult, ToolPark } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
-import { MAX_FILE_BYTES } from "../src/contracts/chat.ts";
 import { ChatFiles } from "../src/engine/files.ts";
 import { filesExtension, MAX_READ_CHARS, redirectGuesses } from "../src/engine/files-tools.ts";
 import { type Context } from "../src/lib/chord.ts";
-import { readToolDetails } from "../src/tools/details.ts";
+import { readToolDetails } from "../src/contracts/tool-details.ts";
+import { MAX_FILE_BYTES } from "../src/lib/file-limits.ts";
 import { openFiles } from "./support/files.ts";
 import { context } from "./support/world.ts";
 

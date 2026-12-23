@@ -4,12 +4,13 @@ import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, InMemor
 import { defineExtension, defineTool, type Extension } from "@earendil-works/pi-durable";
 import { type ExecutionEnv, getOrThrow } from "@earendil-works/pi-durable/env";
 import { obj } from "@earendil-works/pi-schema";
-import { MAX_FILE_BYTES } from "../src/contracts/chat.ts";
-import { MAX_CHAT_FILE_BYTES } from "../src/lib/attachments.ts";
-import { FileDeletesDoc, type LegacyWorkspaceState, WorkspaceDoc } from "../src/engine/docs.ts";
+import { FileDeletesDoc } from "../src/engine/docs.ts";
 import type { Engine } from "../src/engine/engine.ts";
-import { ChatFiles, type FileBackend } from "../src/engine/files.ts";
+import type { FileBackend } from "../src/engine/file-store.ts";
+import { ChatFiles } from "../src/engine/files.ts";
+import { MAX_CHAT_FILE_BYTES, MAX_FILE_BYTES } from "../src/lib/file-limits.ts";
 import { openFiles } from "./support/files.ts";
+import { until } from "./support/wait.ts";
 import { connectPanel, context, openEngine, type Panel, persistentStorage, serveBrowser, useModel } from "./support/world.ts";
 
 type World = { engine(): Engine; panel(): Promise<Panel>; restart(): Promise<void>; faux: ReturnType<typeof fauxProvider> };
@@ -36,7 +37,7 @@ async function withWorld(files: FileBackend, use: (world: World) => Promise<void
 			panel: async () => {
 				const panel = await connectPanel(engine);
 				panels.add(panel);
-				await useModel(panel.workspace, faux);
+				await useModel(panel.settings, faux);
 				return panel;
 			},
 		});
@@ -50,7 +51,7 @@ test("panel uploads are exclusive, share workspace quota with attachments, and d
 	const files = await openFiles();
 	await withWorld(files, async (world) => {
 		const panel = await world.panel();
-		const id = await panel.workspace.createChat({}, context);
+		const id = await panel.chats.createChat({}, context);
 		const chat = await panel.chat(id);
 		const upload = (name: string, data = new Uint8Array([0, 255])) => chat.uploadFile({ name, data }, context);
 		for (const name of [".", "..", "../outside", "nested/../alias", "/workspace/x", "..\\escape", "attachments", "attachments/x", "a\0b"]) {
@@ -98,14 +99,13 @@ for (const when of ["before", "after"] as const) {
 		};
 		await withWorld(files, async (world) => {
 			const panel = await world.panel();
-			const id = await panel.workspace.createChat({}, context);
-			const other = await panel.workspace.createChat({}, context);
+			const id = await panel.chats.createChat({}, context);
+			const other = await panel.chats.createChat({}, context);
 			getOrThrow(await new ChatFiles(files, id).writeFile("notes.txt", "removed", context));
 			getOrThrow(await new ChatFiles(files, other).writeFile("notes.txt", "kept", context));
-			await assert.rejects(panel.workspace.deleteChat({ id }, context), /simulated interruption/);
-			const pending = await world.engine().harness.snapshot(WorkspaceDoc, context);
-			assert.equal(pending!.chats.some((chat) => chat.id === id), false);
-			assert.deepEqual((await world.engine().harness.snapshot(FileDeletesDoc, context))!.pending.map((intent) => intent.chat), [id]);
+			await assert.rejects(panel.chats.deleteChat({ id }, context), /simulated interruption/);
+			await until(() => panel.chats.chats.value.every((chat) => chat.id !== id), "the chat leaving the list");
+			assert.deepEqual((await world.engine().harness.snapshot(FileDeletesDoc, context))!.pending.map((intent) => intent.conversation), [id]);
 			await world.restart();
 			assert.deepEqual((await world.engine().harness.snapshot(FileDeletesDoc, context))!.pending, []);
 			assert.deepEqual(getOrThrow(await new ChatFiles(files, id).workspaceFiles(context)), []);
@@ -113,29 +113,6 @@ for (const when of ["before", "after"] as const) {
 		});
 	});
 }
-
-test("startup clears files from a chat deleted by an older version", async () => {
-	const inner = await openFiles();
-	const files: FileBackend = {
-		transact: (chat, mode, fn) => inner.transact(chat, mode, fn),
-		clear: (chat) => inner.clear(chat),
-	};
-	await withWorld(files, async (world) => {
-		const panel = await world.panel();
-		const id = await panel.workspace.createChat({}, context);
-		const chatFiles = new ChatFiles(files, id);
-		getOrThrow(await chatFiles.writeFile("notes.txt", "legacy pending delete", context));
-		await world.engine().harness.commit(async (tx) => {
-			const doc: LegacyWorkspaceState = await tx.doc(WorkspaceDoc);
-			doc.chats = doc.chats.filter((chat) => chat.id !== id);
-			doc.pendingFileDeletes = [id];
-		}, context);
-		await world.restart();
-		assert.deepEqual(getOrThrow(await chatFiles.workspaceFiles(context)), []);
-		const workspace: Readonly<LegacyWorkspaceState> | undefined = await world.engine().harness.snapshot(WorkspaceDoc, context);
-		assert.equal(workspace?.pendingFileDeletes, undefined);
-	});
-});
 
 test("deleted chats cannot submit or read files through old/new references or write through an old environment", async () => {
 	const files = await openFiles();
@@ -147,7 +124,7 @@ test("deleted chats cannot submit or read files through old/new references or wr
 	await withWorld(files, async (world) => {
 		world.faux.setResponses([fauxAssistantMessage(fauxToolCall("capture_env", {}), { stopReason: "toolUse" }), fauxAssistantMessage("Done.")]);
 		const panel = await world.panel();
-		const id = await panel.workspace.createChat({}, context);
+		const id = await panel.chats.createChat({}, context);
 		const held = await panel.chat(id);
 		await held.send({ text: "Capture.", requestId: "capture" }, context);
 		const deadline = Date.now() + 5000;
@@ -155,7 +132,7 @@ test("deleted chats cannot submit or read files through old/new references or wr
 			if (Date.now() > deadline) throw new Error("no environment");
 			await new Promise((resolve) => setTimeout(resolve, 10));
 		}
-		await panel.workspace.deleteChat({ id }, context);
+		await panel.chats.deleteChat({ id }, context);
 		await assert.rejects(held.send({ text: "Recreate files.", requestId: "old" }, context), /No chat/);
 		await assert.rejects(held.files(context), /No chat/);
 		await assert.rejects(held.uploadFile({ name: "ghost.txt", data: new Uint8Array([1]) }, context), /No chat/);
@@ -189,16 +166,16 @@ test("deleting a running tool cancels it and rejects a late write through its ca
 	await withWorld(files, async (world) => {
 		world.faux.setResponses([fauxAssistantMessage(fauxToolCall("wait_for_abort", {}), { stopReason: "toolUse" })]);
 		const panel = await world.panel();
-		const id = await panel.workspace.createChat({}, context);
+		const id = await panel.chats.createChat({}, context);
 		await (await panel.chat(id)).send({ text: "Wait.", requestId: "wait" }, context);
 		await started.promise;
-		await panel.workspace.deleteChat({ id }, context);
+		await panel.chats.deleteChat({ id }, context);
 		assert.deepEqual(await attempted.promise, { ok: false, code: "permission_denied" });
 		assert.deepEqual(getOrThrow(await new ChatFiles(files, id).workspaceFiles(context)), []);
 	}, [extension]);
 });
 
-test("chat deletion waits for an in-flight attachment write before clearing the files", async () => {
+test("chat deletion waits for an attachment write in flight on any of its versions before clearing the files", async () => {
 	const inner = await openFiles();
 	const writing = Promise.withResolvers<void>();
 	const proceed = Promise.withResolvers<void>();
@@ -212,15 +189,20 @@ test("chat deletion waits for an in-flight attachment write before clearing the 
 		async clear(chat) { cleared = true; await inner.clear(chat); },
 	};
 	await withWorld(files, async (world) => {
+		world.faux.setResponses([fauxAssistantMessage("Original."), fauxAssistantMessage("Edited.")]);
 		const panel = await world.panel();
-		const id = await panel.workspace.createChat({}, context);
-		const held = await panel.chat(id);
+		const id = await panel.chats.createChat({}, context);
+		const original = await panel.chat(id);
+		await original.send({ text: "First.", requestId: "first" }, context);
+		const entry = await until(() => original.view.value?.entries.find((item) => item.kind === "pi.user")?.id, "the first input");
+		const version = await panel.chats.forkChat({ version: id, entry, text: "Edited.", requestId: "fork" }, context);
+		const held = await panel.chat(version);
 		pause = true;
 		const sending = held.send({ text: "Race.", requestId: "pending-write", attachments: [
 			{ id: "notes", name: "notes.txt", mimeType: "text/plain", data: new TextEncoder().encode("notes") },
 		] }, context);
 		await writing.promise;
-		const removing = panel.workspace.deleteChat({ id }, context);
+		const removing = panel.chats.deleteChat({ id }, context);
 		try {
 			await Promise.race([removing, new Promise((resolve) => setTimeout(resolve, 100))]);
 			assert.equal(cleared, false, "the deletion cannot clear files ahead of the admitted write");
@@ -230,7 +212,7 @@ test("chat deletion waits for an in-flight attachment write before clearing the 
 		}
 		await sending;
 		await removing;
-		assert.deepEqual(getOrThrow(await new ChatFiles(files, id).workspaceFiles(context)), []);
+		assert.deepEqual(getOrThrow(await new ChatFiles(files, version).workspaceFiles(context)), []);
 	});
 });
 
@@ -244,13 +226,13 @@ test("another panel cannot admit input while file deletion is pending", async ()
 	};
 	await withWorld(files, async (world) => {
 		const first = await world.panel();
-		const id = await first.workspace.createChat({}, context);
+		const id = await first.chats.createChat({}, context);
 		const second = await world.panel();
 		const held = await second.chat(id);
-		const deleting = first.workspace.deleteChat({ id }, context);
+		const deleting = first.chats.deleteChat({ id }, context);
 		try {
 			await started.promise;
-			assert.deepEqual((await world.engine().harness.snapshot(FileDeletesDoc, context))!.pending.map((intent) => intent.chat), [id]);
+			assert.deepEqual((await world.engine().harness.snapshot(FileDeletesDoc, context))!.pending.map((intent) => intent.conversation), [id]);
 			await assert.rejects(held.files(context), /No chat/);
 			const sending = held.send({ text: "Race.", requestId: "race" }, context);
 			const rejected = assert.rejects(sending, /No chat/);

@@ -1,5 +1,6 @@
 import { defineComponent, onBeforeUnmount, shallowRef, watch, type PropType } from "vue";
-import { ATTACHMENT_ACCEPT, type AttachmentPicker } from "./attachments.ts";
+import { ATTACHMENT_ACCEPT } from "../lib/attachments.ts";
+import type { AttachmentPicker } from "./attachments.ts";
 import { t } from "./i18n/index.ts";
 import { copyText, iconShapes, type IconName, toast } from "./ui.ts";
 

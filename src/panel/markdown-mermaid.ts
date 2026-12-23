@@ -2,6 +2,7 @@ import type { Mermaid } from "mermaid";
 import { Serial } from "../lib/serial.ts";
 import { type FenceEnricher, type FenceHost, registerFence } from "./markdown-fences.ts";
 import { t } from "./i18n/index.ts";
+import { darkTheme } from "./theme.ts";
 import { h } from "./ui.ts";
 
 const MAX_SOURCE = 20_000;
@@ -24,16 +25,10 @@ function renderDiagram(id: string, source: string) {
 			securityLevel: "strict",
 			suppressErrorRendering: true,
 			htmlLabels: false,
-			theme: resolvedTheme(),
+			theme: darkTheme() ? "dark" : "default",
 		});
 		return mermaid.render(id, source);
 	});
-}
-
-function resolvedTheme(): "dark" | "default" {
-	const preference = document.documentElement.dataset.theme;
-	const dark = preference === "dark" || (preference !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
-	return dark ? "dark" : "default";
 }
 
 function safeDiagram(svg: string): Element {

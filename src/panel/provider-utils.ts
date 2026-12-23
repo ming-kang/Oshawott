@@ -1,7 +1,7 @@
 import { shallowRef, watchEffect } from "vue";
 import type { PanelController } from "./controller.ts";
-import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS } from "../contracts/chat.ts";
-import type { ModelApi, ModelConfig, ProviderSummary } from "../contracts/chat.ts";
+import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS } from "../contracts/providers.ts";
+import type { ModelApi, ModelConfig, ProviderSummary } from "../contracts/providers.ts";
 import { t } from "./i18n/index.ts";
 
 export function useFirstConnection(controller: PanelController) {
@@ -17,7 +17,7 @@ export function useFirstConnection(controller: PanelController) {
 		if (!provider || original.includes(provider) || provider === request.previous || provider.refreshing) return;
 		waiting.value = undefined;
 		if (overlays.current.value?.key !== sheet.key || overlays.confirmation.value || sheet.guard?.dirty()) return;
-		if (!provider.models.length || provider.discoveryError) {
+		if (!provider.models.length || provider.discoveryFailed) {
 			if (!request.previous) controller.openSettings();
 			return;
 		}
@@ -33,16 +33,7 @@ export function useFirstConnection(controller: PanelController) {
 
 export function providerNotice(provider: ProviderSummary) {
 	if (provider.refreshing) return t("settings.discovering");
-	const error = provider.discoveryError;
-	if (error) {
-		const status = /^Model discovery failed with HTTP (\d{3})/.exec(error);
-		if (status) return t("problem.http", status[1]!);
-		if (error.startsWith("Model discovery could not reach")) return t("problem.network");
-		if (error === "The provider returned an invalid model list.") return t("problem.list");
-		if (error === "The model discovery response is too large.") return t("settings.discoveryTooLarge");
-		if (error.startsWith("Model discovery failed.")) return t("settings.discoveryFailed");
-		return error;
-	}
+	if (provider.discoveryFailed) return t("settings.discoveryFailed");
 	if (provider.configured && !provider.models.length) return t(provider.kind === "custom" ? "settings.noModels" : "settings.emptyCatalog");
 	return "";
 }

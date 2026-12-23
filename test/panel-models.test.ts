@@ -4,7 +4,7 @@ import { registerHooks } from "node:module";
 import { test } from "node:test";
 import { transformSync } from "esbuild";
 import { createModels, fauxAssistantMessage, fauxProvider, InMemoryCredentialStore } from "@earendil-works/pi-ai";
-import type { ProviderSummary } from "../src/contracts/chat.ts";
+import type { ProviderSummary } from "../src/contracts/providers.ts";
 import { clampThinking, newChatModel, supportedThinkingLevels } from "../src/panel/models.ts";
 import { endpointUrl } from "../src/panel/provider-utils.ts";
 import { deferred, until } from "./support/wait.ts";
@@ -13,7 +13,7 @@ const model = (id: string, name: string, vision: boolean): ProviderSummary["mode
 	id, name, vision, contextWindow: 128_000, maxTokens: 16_384, thinkingLevels: ["off"],
 });
 const provider = (id: string, name: string, configured: boolean, models: ProviderSummary["models"]): ProviderSummary => ({
-	id, name, kind: "builtin", baseUrl: "https://example.test/v1", api: null, configured, auth: configured ? "api_key" : null, apiKey: true, oauth: null, models, refreshing: false, discoveryError: null,
+	id, name, kind: "builtin", baseUrl: "https://example.test/v1", api: null, configured, auth: configured ? "api_key" : null, apiKey: true, oauth: null, models, refreshing: false, discoveryFailed: false,
 });
 const providers: ProviderSummary[] = [
 	provider("offline", "Offline", false, [model("unavailable", "Unavailable", false)]),
@@ -105,11 +105,11 @@ test("panel sends request missing access synchronously only for usable models an
 	const engine = await openEngine(broker, { models });
 	const panel = await connectPanel(engine);
 	try {
-		await useModel(panel.workspace, faux);
-		await panel.workspace.setPreference({ key: "autoTitle", enabled: false }, context);
+		await useModel(panel.settings, faux);
+		await panel.settings.setPreference({ key: "autoTitle", enabled: false }, context);
 		const controller = new PanelController(panel.host);
-		controller.session.attachWorkspace(panel.workspace);
-		await controller.store.attachWorkspace(panel.workspace, async () => {});
+		controller.session.attach(panel);
+		await controller.store.attach(panel, async () => {});
 		void controller.start();
 		await starting.promise;
 		controller.composer.text = "Before load";

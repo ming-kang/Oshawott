@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, InMemoryCredentialStore, type FauxResponseStep, type Message, type UserMessage } from "@earendil-works/pi-ai";
 import { defineExtension, defineTool, type InboxItem, type InboxState, type Storage, type SubmissionId } from "@earendil-works/pi-durable";
-import { USER_ENTRY, userInput } from "../src/lib/attachments.ts";
+import { USER_ENTRY, userInput } from "../src/lib/user-message.ts";
 import { fromBase64, toBase64 } from "../src/lib/base64.ts";
 import { FileDeletesDoc } from "../src/engine/docs.ts";
-import { completeAttachmentDeletes } from "../src/engine/files-lifecycle.ts";
-import type { FileBackend, FileTx } from "../src/engine/files.ts";
+import { FileDeletes } from "../src/engine/file-deletes.ts";
+import type { FileBackend, FileTx } from "../src/engine/file-store.ts";
 import { obj } from "../src/lib/chord.ts";
 import { openFiles } from "./support/files.ts";
 import { deferred, until } from "./support/wait.ts";
@@ -63,12 +63,12 @@ async function fixture(responses: FauxResponseStep[], options: { storage?: Stora
 		onError,
 	});
 	const panel = await connectPanel(engine, { pair: portPair, onError });
-	const { workspace } = panel;
-	await useModel(workspace, faux);
-	const id = options.chatId ?? await workspace.createChat({}, context);
+	const { chats, settings, providers } = panel;
+	await useModel(settings, faux);
+	const id = options.chatId ?? await chats.createChat({}, context);
 	const chat = await panel.chat(id);
 	return {
-		chat, workspace, engine, id, started, release, faux, credentials,
+		chat, chats, settings, providers, engine, id, started, release, faux, credentials,
 		async connectChat() {
 			const other = await connectPanel(engine, { pair: portPair, onError });
 			return { chat: await other.chat(id), close: () => other.close() };
@@ -220,8 +220,8 @@ test("queued submissions and their IDs survive an Engine restart", async () => {
 	const first = await fixture([hanging], { storage });
 	const queuedId = await (async () => {
 		try {
-			assert.equal(first.workspace.busyMode.value, "steer");
-			await first.workspace.setBusyMode("followUp", context);
+			assert.equal(first.settings.busyMode.value, "steer");
+			await first.settings.setBusyMode("followUp", context);
 			await first.chat.send({ text: "Start", requestId: "start" }, context);
 			await until(() => first.faux.state.callCount === 1 || undefined, "the hanging model request");
 			return await first.chat.send({ text: "Survives restart", requestId: "persistent", whenBusy: "followUp" }, context);
@@ -232,7 +232,7 @@ test("queued submissions and their IDs survive an Engine restart", async () => {
 	const second = await fixture([hanging], { storage, chatId: first.id });
 	try {
 		await until(() => queued(second.chat).length === 1 || undefined, "the persisted inbox on the next Engine");
-		assert.equal(second.workspace.busyMode.value, "followUp", "the delivery preference also survives restart");
+		assert.equal(second.settings.busyMode.value, "followUp", "the delivery preference also survives restart");
 		assert.equal(queued(second.chat)[0]?.id, queuedId);
 		assert.equal(queued(second.chat)[0]?.content, "Survives restart");
 		const submission = await second.engine.harness.submission(queuedId as SubmissionId, context);
@@ -272,7 +272,7 @@ test("image and text attachments reach the model and the same bytes are download
 		assert.equal(files.length, 2);
 		const imageFile = files.find((file) => file.path.endsWith("pixel.png"));
 		assert.deepEqual(await f.chat.readFile({ path: imageFile!.path }, context), PNG);
-		assert.equal(f.workspace.chats.value.find((chat) => chat.id === f.id)?.title, "pixel.png, notes.txt");
+		assert.equal(f.chats.chats.value.find((chat) => chat.id === f.id)?.title, "pixel.png, notes.txt");
 		const duplicate = await f.chat.send({ text: "Not admitted twice", requestId: "attachments", attachments: [
 			{ id: "new-id", name: "orphan.txt", mimeType: "text/plain", data: utf8.encode("must not persist") },
 		] }, context);
@@ -353,9 +353,9 @@ test("post-commit cleanup failure preserves new files and retries only the remov
 		const paths = (await f.chat.files(context)).map((file) => file.path);
 		assert.ok(paths.some((path) => path.endsWith("new.txt")), "the committed attachment is never rolled back by cleanup");
 		const intents = (await f.engine.harness.snapshot(FileDeletesDoc, context))?.pending ?? [];
-		assert.deepEqual(intents.map((intent) => intent.paths), [[oldPath]], "the edit's own commit recorded the deletion");
+		assert.deepEqual(intents.map((intent) => intent.kind === "attachments" && intent.paths), [[oldPath]], "the edit's own commit recorded the deletion");
 		files.failures.delete(oldPath);
-		await completeAttachmentDeletes(f.engine.harness, files, f.id, context, (error) => { throw error; });
+		await new FileDeletes({ harness: f.engine.harness, files, onError: (error) => { throw error; } }).finishAttachments(f.id, context);
 		assert.deepEqual((await f.engine.harness.snapshot(FileDeletesDoc, context))?.pending, []);
 		const remaining = await f.chat.files(context);
 		assert.ok(!remaining.some((file) => file.path === oldPath.slice("/workspace/".length)));
@@ -391,17 +391,17 @@ test("edits and model changes re-check every queued image, not only newly added 
 		await until(() => queued(f.chat).length === 1 || undefined, "the queued image");
 		const model = f.faux.getModel() as unknown as { provider: string; id: string; input: ("text" | "image")[] };
 		const replacement = { provider: "custom-text", modelId: "text" };
-		await f.workspace.saveProvider({ key: "target", profile: {
+		await f.providers.saveProvider({ key: "target", profile: {
 			id: replacement.provider, name: "Text", api: "openai-responses", baseUrl: "https://models.test/v1",
 			models: [{ id: "text", name: "Text", contextWindow: 8192, maxTokens: 1024, vision: false, thinkingLevels: ["off"] }],
 		} }, context);
 		const credential = { type: "api_key" as const, key: "original" };
 		await f.credentials.modify(model.provider, async () => credential);
-		const other = await f.workspace.createChat({}, context);
-		const expected = { defaultModel: model.id, chats: [f.id, other].map((id) => ({ id, modelId: model.id })) };
-		await assert.rejects(f.workspace.removeCredential({ provider: model.provider, replacement, expected }, context), /cannot process images/);
+		const other = await f.chats.createChat({}, context);
+		const expected = { defaultModel: model.id, versions: [f.id, other].map((id) => ({ id, modelId: model.id })) };
+		await assert.rejects(f.providers.removeCredential({ provider: model.provider, replacement, expected }, context), /cannot process images/);
 		assert.deepEqual(await f.credentials.read(model.provider), credential);
-		const usage = await f.workspace.providerUsage({ provider: model.provider }, context);
+		const usage = await f.providers.providerUsage({ provider: model.provider }, context);
 		assert.equal(usage.defaultModel, model.id);
 		assert.deepEqual(new Set(usage.chats.map((item) => item.id)), new Set([f.id, other]));
 		model.input = ["text"];

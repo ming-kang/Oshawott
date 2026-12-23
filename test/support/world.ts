@@ -1,9 +1,11 @@
 import { createModels, type fauxProvider, InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { Browser } from "../../src/contracts/browser.ts";
-import { Chat, Workspace } from "../../src/contracts/chat.ts";
+import { Chat, Chats } from "../../src/contracts/chat.ts";
 import { BrokerHost, type Principal, TabHost } from "../../src/contracts/hosts.ts";
 import { Page } from "../../src/contracts/page.ts";
+import { Providers } from "../../src/contracts/providers.ts";
+import { Settings } from "../../src/contracts/settings.ts";
 import { type Engine, type EngineOptions, startEngine } from "../../src/engine/engine.ts";
 import {
 	BACKGROUND_CONTEXT, createHost, defineFacet, type Host, type Implementation, type Link, memoryLinkPair, type Reference,
@@ -18,7 +20,9 @@ export const ignore = () => {};
 type OnError = (error: unknown) => void;
 export type BrowserMembers = Implementation<typeof Browser>;
 export type PageMembers = Implementation<typeof Page>;
-export type WorkspaceRef = Reference<typeof Workspace>;
+export type ChatsRef = Reference<typeof Chats>;
+export type SettingsRef = Reference<typeof Settings>;
+export type ProvidersRef = Reference<typeof Providers>;
 export type ChatRef = Reference<typeof Chat>;
 
 const unused = async (): Promise<never> => {
@@ -33,6 +37,26 @@ export function fakeBrowser(overrides: Partial<BrowserMembers> = {}): BrowserMem
 		attach: async () => null, siteAccess: async () => null, armWake: async () => null,
 		watch: async ({ native }) => (native ? { reason: "unsupported" as const } : {}), input: unused, dialog: async () => null,
 		answerDialog: unused, releaseNative: async () => null, badge: async () => null,
+		...overrides,
+	};
+}
+
+export const blankPage = { url: "https://example.com/", title: "Example" };
+
+/** Performs every action with page events. */
+export function fakePage(overrides: Partial<PageMembers> = {}): PageMembers {
+	const performed = async () => ({ detail: "" });
+	const done = async () => ({ done: { detail: "" } });
+	return {
+		snapshot: async () => ({ ...blankPage, text: "", truncated: false, textOffset: 0, totalChars: 0, elements: [], elementsTruncated: false }),
+		inspect: async () => ({ url: blankPage.url, matched: 0, truncated: false, elements: [] }),
+		extract: async () => ({ url: blankPage.url, matched: 0, truncated: false, items: [] }),
+		describe: async () => ({ role: "button", name: "Buy now" }),
+		viewport: async () => ({ width: 1280, height: 800, dpr: 1 }),
+		wait: async () => ({ ok: true, detail: "" }),
+		click: done, hover: done, type: done, press: done, drag: done, scroll: done, select: performed, upload: performed,
+		field: async () => ({}),
+		changes: async () => ({ ...blankPage, opened: [] }),
 		...overrides,
 	};
 }
@@ -92,7 +116,9 @@ export async function openEngine(broker: Host<Principal>, options: Partial<Engin
 
 export interface Panel {
 	readonly host: Host<Principal>;
-	readonly workspace: WorkspaceRef;
+	readonly chats: ChatsRef;
+	readonly settings: SettingsRef;
+	readonly providers: ProvidersRef;
 	chat(id: number): Promise<ChatRef>;
 	close(): Promise<void>;
 }
@@ -103,24 +129,36 @@ export async function connectPanel(engine: Engine, options: { pair?: LinkPair; o
 	engine.acceptPanel(engineEnd, crypto.randomUUID());
 	host.connect(panelEnd, { principal: { kind: "engine" } }, context);
 	await host.load([], context);
-	const workspace = await host.get(Workspace, {}, context);
-	const chats = new Set<ChatRef>();
+	const [chats, settings, providers] = [
+		await host.get(Chats, {}, context), await host.get(Settings, {}, context), await host.get(Providers, {}, context),
+	];
+	const open = new Set<ChatRef>();
 	return {
-		host, workspace,
+		host, chats, settings, providers,
 		async chat(id) {
 			const chat = await host.get(Chat, { id }, context);
-			chats.add(chat);
+			open.add(chat);
 			return chat;
 		},
 		async close() {
-			for (const chat of chats) chat.release();
-			workspace.release();
+			for (const reference of [...open, chats, settings, providers]) reference.release();
 			await host.close(context);
 		},
 	};
 }
 
-export async function useModel(workspace: WorkspaceRef, faux: ReturnType<typeof fauxProvider>): Promise<void> {
+export async function useModel(settings: SettingsRef, faux: ReturnType<typeof fauxProvider>): Promise<void> {
 	const model = faux.getModel();
-	await workspace.setDefaultConfiguration({ model: { provider: model.provider, modelId: model.id } }, context);
+	await settings.setDefaultConfiguration({ model: { provider: model.provider, modelId: model.id } }, context);
+}
+
+export async function createNamedChat(chats: ChatsRef, title: string): Promise<number> {
+	const id = await chats.createChat({}, context);
+	await chats.renameChat({ id, title }, context);
+	return id;
+}
+
+export function versionSummary(chats: ChatsRef, id: number) {
+	const chat = chats.chats.value.find((chat) => chat.versions.some((version) => version.id === id));
+	return chat && { ...chat.versions.find((version) => version.id === id)!, title: chat.title, chat };
 }

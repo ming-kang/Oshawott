@@ -1,7 +1,8 @@
 import { computed, defineComponent, nextTick, onBeforeUnmount, shallowRef, watch, type PropType } from "vue";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
-import type { BusyMode } from "../contracts/chat.ts";
-import { type AttachmentRef, userInput } from "../lib/attachments.ts";
+import type { BusyMode } from "../contracts/settings.ts";
+import type { AttachmentRef } from "../lib/attachments.ts";
+import { userInput } from "../lib/user-message.ts";
 import { AttachmentPicker, pendingInput } from "./attachments.ts";
 import { AttachmentButton, AttachmentTray, Icon } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
@@ -39,7 +40,7 @@ export const MessageQueue = defineComponent({
 			closeEditor();
 			void nextTick(() => row?.querySelector<HTMLButtonElement>(".queue-edit")?.focus());
 		});
-		watch(controller.store.id, closeEditor);
+		watch(() => controller.session.id, closeEditor);
 		const missing = computed(() => {
 			const draft = editing.value;
 			return draft && !controller.store.queue.value.some((item) => item.id === draft.item.id) ? draft.item : undefined;
@@ -52,10 +53,10 @@ export const MessageQueue = defineComponent({
 		onBeforeUnmount(closeEditor);
 
 		const edit = (id: number) => {
-			const chat = controller.store.id.value;
+			const chat = controller.session.id;
 			void controller.overlays.leave(dirty(), () => {
 				const item = controller.store.queue.value.find((row) => row.id === id);
-				if (!item || controller.store.id.value !== chat) return;
+				if (!item || controller.session.id !== chat) return;
 				closeEditor();
 				const { text, attachments } = inputOf(item);
 				editing.value = {

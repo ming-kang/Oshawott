@@ -1,5 +1,6 @@
-import { LIMITS } from "../tools/page-limits.ts";
-import { clip, squash } from "./limits.ts";
+import type { PageElement } from "../contracts/page.ts";
+import { LIMITS } from "../contracts/page-limits.ts";
+import { clip, squash } from "../lib/text.ts";
 import { RefTable } from "./refs.ts";
 
 export const INTERACTIVE = [
@@ -55,7 +56,7 @@ export function nameOf(element: Element): string {
 	];
 	for (const source of sources) {
 		const text = squash(source ?? "");
-		if (text) return clip(text, LIMITS.name)[0];
+		if (text) return clip(text, LIMITS.name);
 	}
 	return "";
 }
@@ -77,24 +78,24 @@ function stateOf(element: Element) {
 	const expanded = ariaFlag(element, "aria-expanded");
 	const href = isAnchor(element) ? element.href : "";
 	return {
-		...(value ? { value: clip(value, LIMITS.name)[0] } : {}),
+		...(value ? { value: clip(value, LIMITS.name) } : {}),
 		...(checked !== undefined ? { checked } : {}),
 		...(isDisabled(element) ? { disabled: true } : {}),
 		...(expanded !== undefined ? { expanded } : {}),
-		...(href ? { href: clip(href, LIMITS.href)[0] } : {}),
+		...(href ? { href: clip(href, LIMITS.href) } : {}),
 	};
 }
 
 export function roleOf(element: Element): string {
 	const explicit = element.getAttribute("role");
-	if (explicit) return clip(explicit, LIMITS.name)[0];
+	if (explicit) return clip(explicit, LIMITS.name);
 	const tag = element.tagName.toLowerCase();
 	if (tag === "a") return "link";
 	if (isInput(element)) return `input:${element.type || "text"}`;
-	return clip(tag, LIMITS.name)[0];
+	return clip(tag, LIMITS.name);
 }
 
-export const tagOf = (element: Element) => clip(element.tagName.toLowerCase(), LIMITS.name)[0];
+export const tagOf = (element: Element) => clip(element.tagName.toLowerCase(), LIMITS.name);
 
 export const textOf = (element: Element) => (isHtml(element) ? element.innerText : element.textContent) ?? "";
 
@@ -193,7 +194,7 @@ export function topRect(element: Element) {
 export const onscreen = (box: { x: number; y: number; width: number; height: number }) =>
 	box.x + box.width > 0 && box.y + box.height > 0 && box.x < innerWidth && box.y < innerHeight;
 
-export function lineOf(element: Element) {
+export function lineOf(element: Element): PageElement {
 	return {
 		ref: ref(element), role: roleOf(element), name: nameOf(element), ...stateOf(element),
 		...(onscreen(topRect(element)) ? {} : { offscreen: true }),

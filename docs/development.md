@@ -17,5 +17,5 @@
 ## 调试
 
 - 在 Chromium 的 `chrome://extensions`“检查视图”或 Firefox 的 `about:debugging` 中检查 Engine（`engine.html`）和 Broker（Service Worker）
-- Engine 暴露全局对象 `oshawott`（`src/engine/browser.ts`），可以在控制台调用页面工具、Code Mode 和文件环境，例如 `await oshawott.page(tabId, "page_snapshot", {})`
+- Engine 暴露全局对象 `oshawott`（`src/engine/browser.ts`），可以在控制台调用页面工具、Code Mode 和文件环境，例如 `await oshawott.page(tabId, "snapshot", {})`
 - 日志以 `[oshawott <组件>]` 开头

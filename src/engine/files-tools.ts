@@ -1,12 +1,12 @@
-import { defineExtension, defineTool, type Extension, section, type ToolExecutionApi } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, type Extension, section } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
 import { arr, bool, int, map, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
-import { MAX_FILE_BYTES } from "../contracts/chat.ts";
-import { hostOf } from "../platform/patterns.ts";
-import { TOOL_PREVIEW_CHARS, type ToolDetails } from "../tools/details.ts";
+import { TOOL_PREVIEW_CHARS, type ToolDetails } from "../contracts/tool-details.ts";
+import { readBody } from "../lib/bytes.ts";
+import { MAX_FILE_BYTES } from "../lib/file-limits.ts";
 import { approval, withdrawApproval } from "./approvals.ts";
-import { ChatFiles } from "./files.ts";
+import { chatFiles } from "./files.ts";
 
 const FETCH_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_CHARS = 20_000;
@@ -18,11 +18,6 @@ const text = (value: string) => [{ type: "text" as const, text: value }];
 const encoder = new TextEncoder();
 const byteLength = (value: string) => encoder.encode(value).length;
 
-export function envOf(api: ToolExecutionApi): ChatFiles {
-	if (!(api.env instanceof ChatFiles)) throw new Error("This chat has no files.");
-	return api.env;
-}
-
 const lsTool = defineTool({
 	name: "ls",
 	description:
@@ -31,7 +26,7 @@ const lsTool = defineTool({
 	structuredOutputSchema: arr(obj({ path: str(), kind: oneOf(["file", "directory"]), size: int() })),
 	replay: "safe",
 	execute: async (args, api, context) => {
-		const env = envOf(api);
+		const env = chatFiles(api);
 		const root = getOrThrow(await env.absolutePath(args.path ?? ".", context));
 		const listed = getOrThrow(await env.listTree(root, context)).slice(0, MAX_LISTED)
 			.map(({ path, kind, size }) => ({ path, kind, size }));
@@ -67,7 +62,7 @@ const readTextTool = defineTool({
 	callers: ["tools"],
 	replay: "safe",
 	execute: async (args, api, context) => {
-		const bytes = getOrThrow(await envOf(api).readBinaryFile(args.path, context));
+		const bytes = getOrThrow(await chatFiles(api).readBinaryFile(args.path, context));
 		const source = new TextDecoder(args.encoding ?? "utf-8", { fatal: true }).decode(bytes);
 		const start = Math.min(args.offset ?? 0, source.length);
 		const end = Math.min(start + (args.maxChars ?? MAX_READ_CHARS), source.length);
@@ -95,32 +90,6 @@ function decodeBody(contentType: string, body: Uint8Array): string | undefined {
 	} catch {
 		return undefined;
 	}
-}
-
-export async function readBody(
-	response: Response, limit: number, tooLarge = () => new Error(`The response is larger than ${limit / 1024 / 1024} MiB.`),
-): Promise<Uint8Array> {
-	if (!response.body) return new Uint8Array();
-	const reader = response.body.getReader();
-	const chunks: Uint8Array[] = [];
-	let size = 0;
-	for (;;) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		size += value.length;
-		if (size > limit) {
-			await reader.cancel().catch(() => undefined);
-			throw tooLarge();
-		}
-		chunks.push(value);
-	}
-	const body = new Uint8Array(size);
-	let at = 0;
-	for (const chunk of chunks) {
-		body.set(chunk, at);
-		at += chunk.length;
-	}
-	return body;
 }
 
 export function redirectGuesses(url: URL): string[] {
@@ -187,7 +156,7 @@ function fetchTool({ fetch: request, confirmActions }: FilesToolsOptions) {
 			if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("Only http and https URLs can be fetched.");
 			const method = args.method ?? "GET";
 			if (method !== "GET" && method !== "HEAD") {
-				const park = await approval(api, confirmActions?.() === true, { tool: "fetch", target: `${method} ${url.href}`, site: hostOf(url.href), url: url.href }, context);
+				const park = await approval(api, confirmActions?.() === true, { tool: "fetch", target: `${method} ${url.href}`, site: url.host, origin: url.origin }, context);
 				if (park) return park;
 			}
 			const signal = AbortSignal.any([AbortSignal.timeout(FETCH_TIMEOUT_MS), ...(context.abortSignal ? [context.abortSignal] : [])]);
@@ -246,7 +215,7 @@ function fetchTool({ fetch: request, confirmActions }: FilesToolsOptions) {
 			});
 
 			if (args.saveTo !== undefined) {
-				const env = envOf(api);
+				const env = chatFiles(api);
 				const path = getOrThrow(await env.absolutePath(args.saveTo, context));
 				getOrThrow(await env.writeFile(path, body, context));
 				const note = `Saved the body to ${path}.`;

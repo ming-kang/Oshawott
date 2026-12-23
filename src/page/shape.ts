@@ -1,16 +1,5 @@
-import { LIMITS } from "../tools/page-limits.ts";
-
-export const squash = (text: string) => text.replace(/\s+/g, " ").trim();
-
-export function cut(text: string, max: number): [string, boolean] {
-	if (text.length <= max) return [text, false];
-	const end = /[\uD800-\uDBFF]/.test(text[max - 1] ?? "") ? max - 1 : max;
-	return [text.slice(0, end), true];
-}
-
-export function clip(text: string, max: number): [string, boolean] {
-	return text.length <= max ? [text, false] : [`${cut(text, max - 1)[0]}…`, true];
-}
+import { LIMITS } from "../contracts/page-limits.ts";
+import { clip, squash } from "../lib/text.ts";
 
 export function take<T>(items: readonly T[], max: number): [T[], boolean] {
 	return [items.slice(0, max), items.length > max];
@@ -46,9 +35,9 @@ export function shapeGrid(raw: readonly RawRow[]): Grid {
 		const [kept, more] = take(row.cells, LIMITS.columns);
 		truncated ||= more;
 		return kept.map((cell) => {
-			const [text, clipped] = clip(squash(cell), LIMITS.cell);
-			truncated ||= clipped;
-			return text;
+			const text = squash(cell);
+			truncated ||= text.length > LIMITS.cell;
+			return clip(text, LIMITS.cell);
 		});
 	};
 	const [first, ...rest] = raw;

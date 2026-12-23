@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseCodemodeResult, toolLook, toolViewFor } from "../src/panel/tool-views.ts";
+import { parseCodemodeResult } from "../src/panel/tool-views/codemode.ts";
+import { toolLook, toolViewFor } from "../src/panel/tool-views/index.ts";
 
 test("an unknown tool falls back to its raw name and the generic icon", () => {
 	const look = toolLook("some_future_tool", { anything: 1 });
@@ -12,18 +13,17 @@ test("an unknown tool falls back to its raw name and the generic icon", () => {
 });
 
 test("an action names the element it touched and keeps its input", () => {
-	const element = { element: { role: "textbox", name: "Email" } };
-	assert.equal(toolViewFor("page_click")?.resultMeta?.(element, "p1.e4"), "Email (textbox)");
-	assert.equal(toolViewFor("page_type")?.resultMeta?.(element, "“a@b.c”"), "Email (textbox) · “a@b.c”");
-	assert.equal(toolViewFor("page_click")?.resultMeta?.({ element: { role: "button", name: "" } }, "p1.e4"), "button");
-	assert.equal(toolViewFor("page_scroll")?.resultMeta?.(undefined, "300px"), undefined, "without an element the card keeps the argument summary");
+	const touched = (role: string, name: string) => ({ text: "Done.", isError: false, details: { kind: "page_action", element: { role, name } } });
+	const email = touched("textbox", "Email");
+	assert.equal(toolViewFor("page_click")?.resultMeta?.(email, "p1.e4"), "Email (textbox)");
+	assert.equal(toolViewFor("page_type")?.resultMeta?.(email, "“a@b.c”"), "Email (textbox) · “a@b.c”");
+	assert.equal(toolViewFor("page_click")?.resultMeta?.(touched("button", ""), "p1.e4"), "button");
+	assert.equal(toolViewFor("page_scroll")?.resultMeta?.({ text: "Done.", isError: false }, "300px"), undefined, "without an element the card keeps the argument summary");
 });
 
 test("the wait result stays readable after the target tab changes sites", () => {
-	const details = { kind: "page_wait", ok: true };
-	const result = { text: 'The target tab changed sites.\n{"ok":true}', isError: false, details };
-	const view = toolViewFor("page_wait");
-	assert.notEqual(view?.resultMeta?.(details, "#ready", result), undefined);
+	const result = { text: 'The target tab changed sites.\n{"ok":true}', isError: false, details: { kind: "page_wait", ok: true, detail: "" } };
+	assert.notEqual(toolViewFor("page_wait")?.resultMeta?.(result, "#ready"), undefined);
 });
 
 test("the codemode result header parses into status and output", () => {

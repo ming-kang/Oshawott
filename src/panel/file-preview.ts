@@ -1,8 +1,5 @@
-const IMAGE_MIME: Record<string, string> = {
-	png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
-	webp: "image/webp", avif: "image/avif", bmp: "image/bmp", svg: "image/svg+xml",
-};
-const TEXT_EXTENSIONS = new Set("txt md json jsonl csv tsv log js mjs ts tsx py css html xml yaml yml sh sql toml ini".split(" "));
+import { extensionOf, mimeForPath, TEXT_EXTENSIONS } from "../lib/mime.ts";
+
 const LANGUAGES: Record<string, string> = {
 	json: "json", jsonl: "json",
 	js: "javascript", mjs: "javascript", ts: "typescript", tsx: "typescript", py: "python",
@@ -39,14 +36,12 @@ function sniffText(bytes: Uint8Array): boolean {
 }
 
 export function languageForPath(path: string): string | undefined {
-	const extension = path.split(".").at(-1)?.toLowerCase() ?? "";
-	return LANGUAGES[extension];
+	return LANGUAGES[extensionOf(path)];
 }
 
 export function previewKind(path: string, bytes: Uint8Array): PreviewKind {
-	const extension = path.split(".").at(-1)?.toLowerCase() ?? "";
-	const mime = IMAGE_MIME[extension];
-	if (mime) return { type: "image", mime };
-	if (TEXT_EXTENSIONS.has(extension)) return { type: "text", language: languageForPath(path) };
+	const mime = mimeForPath(path);
+	if (mime.startsWith("image/")) return { type: "image", mime };
+	if (TEXT_EXTENSIONS.has(extensionOf(path))) return { type: "text", language: languageForPath(path) };
 	return sniffText(bytes) ? { type: "text" } : { type: "binary" };
 }

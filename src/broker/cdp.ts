@@ -1,8 +1,10 @@
-import type { Dialog, InputStep, NativeUnavailable } from "../contracts/browser.ts";
+import type { Dialog, InputStep, Modifiers, MouseButton, NativeUnavailable, TabEvents } from "../contracts/browser.ts";
 import { keyDefinition, type KeyDefinition } from "../lib/keys.ts";
 import { KeyedSerial } from "../lib/serial.ts";
+import { clip } from "../lib/text.ts";
+import { sleep, within } from "../lib/time.ts";
 import { type Debuggee, ext } from "../platform/webext.ts";
-import { type Listed, RequestLog } from "./requests.ts";
+import { RequestLog } from "./requests.ts";
 
 type DebuggerApi = NonNullable<typeof ext.debugger>;
 
@@ -16,50 +18,39 @@ const DECLINED_KEY = "oshawott-native-declined";
 const MAX_MESSAGE = 500;
 const TRACKED = new Set(["XHR", "Fetch"]);
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	return Promise.race([
-		promise,
-		new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); }),
-	]).finally(() => clearTimeout(timer));
-}
+const MODIFIER_BITS: Record<Modifiers[number], number> = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
+const BUTTON_BITS: Record<MouseButton, number> = { left: 1, right: 2, middle: 4 };
 
-const MODIFIER_BITS: Record<string, number> = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
-const BUTTON_BITS = { left: 1, right: 2, middle: 4 } as const;
-type Button = keyof typeof BUTTON_BITS;
+const modifierMask = (modifiers: Modifiers = []) => modifiers.reduce((mask, name) => mask | MODIFIER_BITS[name], 0);
 
-const modifierMask = (modifiers: readonly string[] = []) => modifiers.reduce((mask, name) => mask | (MODIFIER_BITS[name] ?? 0), 0);
-
-function keyEvent(type: string, definition: KeyDefinition, modifiers: number, text?: string, commands?: readonly string[]) {
+function keyEvent(type: string, definition: KeyDefinition, modifiers: number, text?: string, command?: string) {
 	return {
 		type, modifiers, key: definition.key, code: definition.code,
 		windowsVirtualKeyCode: definition.keyCode, nativeVirtualKeyCode: definition.keyCode,
 		location: definition.location ?? 0,
 		...(text === undefined ? {} : { text, unmodifiedText: text }),
-		...(commands?.length ? { commands } : {}),
+		...(command === undefined ? {} : { commands: [command] }),
 	};
 }
 
-function keyCommands(name: string, modifiers: readonly string[] = [], editing?: readonly string[]): [string, object][] {
+function keyCommands(name: string, modifiers: Modifiers = [], editing?: string): [string, object][] {
 	const definition = keyDefinition(name);
 	const commands: [string, object][] = [];
 	let held = 0;
 	for (const modifier of modifiers) {
-		held |= MODIFIER_BITS[modifier] ?? 0;
+		held |= MODIFIER_BITS[modifier];
 		commands.push(["Input.dispatchKeyEvent", keyEvent("rawKeyDown", keyDefinition(modifier), held)]);
 	}
-	const shortcut = (held & (MODIFIER_BITS.Control! | MODIFIER_BITS.Meta!)) !== 0 || Boolean(editing?.length);
-	const shifted = (held & MODIFIER_BITS.Shift!) !== 0 && definition.text !== undefined && /^[a-z]$/.test(definition.text);
+	const shortcut = (held & (MODIFIER_BITS.Control | MODIFIER_BITS.Meta)) !== 0 || editing !== undefined;
+	const shifted = (held & MODIFIER_BITS.Shift) !== 0 && definition.text !== undefined && /^[a-z]$/.test(definition.text);
 	const text = shortcut ? undefined : shifted ? definition.text!.toUpperCase() : definition.text;
 	const pressed = shifted ? { ...definition, key: definition.key.toUpperCase() } : definition;
 	commands.push(["Input.dispatchKeyEvent", keyEvent(text === undefined ? "rawKeyDown" : "keyDown", pressed, held, text, editing)]);
 	commands.push(["Input.dispatchKeyEvent", keyEvent("keyUp", pressed, held)]);
 	for (const modifier of [...modifiers].reverse()) {
-		held &= ~(MODIFIER_BITS[modifier] ?? 0);
+		held &= ~MODIFIER_BITS[modifier];
 		commands.push(["Input.dispatchKeyEvent", keyEvent("keyUp", keyDefinition(modifier), held)]);
 	}
 	return commands;
@@ -70,19 +61,13 @@ class TabState extends RequestLog {
 	alerts: string[] = [];
 	fileChooser = false;
 	buttons = 0;
-	button: Button | "none" = "none";
+	button: MouseButton | "none" = "none";
 	at = { x: 0, y: 0 };
 }
 
-export interface Observed extends Listed {
-	alerts?: string[];
-	dialog?: Dialog;
-	fileChooser?: boolean;
-}
-
 function stuckButtonReleases({ buttons, at }: TabState): InputStep[] {
-	const stuck = (Object.keys(BUTTON_BITS) as Button[]).filter((button) => buttons & BUTTON_BITS[button]);
-	return stuck.map((button) => ({ kind: "up", ...at, button }));
+	const stuck = (Object.keys(BUTTON_BITS) as MouseButton[]).filter((button) => buttons & BUTTON_BITS[button]);
+	return stuck.map((button) => ({ kind: "up", ...at, button, clickCount: 1 }));
 }
 
 export class Debuggers {
@@ -131,7 +116,7 @@ export class Debuggers {
 			for (const step of [...stuckButtonReleases(state), ...steps]) {
 				if (state.dialog) return { dialog: state.dialog };
 				if (step.kind === "pause") {
-					await sleep(step.ms ?? 50);
+					await sleep(step.ms);
 					continue;
 				}
 				for (const [method, params] of this.#commands(state, step)) {
@@ -171,7 +156,7 @@ export class Debuggers {
 		return this.#tabs.get(tabId)?.seq;
 	}
 
-	async observe(tabId: number, cursor: number, quietSince?: number): Promise<Observed> {
+	async observe(tabId: number, cursor: number, quietSince?: number): Promise<TabEvents> {
 		const state = this.#tabs.get(tabId);
 		if (!state) return {};
 		const listed = await state.settle(cursor, () => state.dialog !== undefined || this.#tabs.get(tabId) !== state, quietSince);
@@ -271,34 +256,32 @@ export class Debuggers {
 	}
 
 	#send(tabId: number, method: string, params?: object, ms = COMMAND_TIMEOUT_MS): Promise<unknown> {
-		return withTimeout(this.#api!.sendCommand({ tabId }, method, params), ms, `The page did not answer ${method} within ${ms / 1000} s.`);
+		return within(ms, this.#api!.sendCommand({ tabId }, method, params), () => { throw new Error(`The page did not answer ${method} within ${ms / 1000} s.`); });
 	}
 
-	#commands(state: TabState, step: InputStep): [string, object][] {
-		const modifiers = modifierMask(step.modifiers);
-		const point = { x: step.x ?? state.at.x, y: step.y ?? state.at.y };
-		if (step.kind !== "key" && step.kind !== "text") state.at = point;
-		const button: Button = step.button ?? "left";
+	#commands(state: TabState, step: Exclude<InputStep, { kind: "pause" }>): [string, object][] {
+		if (step.kind === "key") return keyCommands(step.key, step.modifiers, step.command);
+		if (step.kind === "text") return [["Input.insertText", { text: step.text }]];
+		const { x, y } = step;
+		state.at = { x, y };
+		const mouse = (event: object): [string, object][] => [["Input.dispatchMouseEvent", { x, y, ...event }]];
 		switch (step.kind) {
 			case "move":
-				return [["Input.dispatchMouseEvent", { type: "mouseMoved", ...point, button: state.button, buttons: state.buttons, modifiers }]];
-			case "down":
-				state.buttons |= BUTTON_BITS[button];
-				state.button = button;
-				return [["Input.dispatchMouseEvent", { type: "mousePressed", ...point, button, buttons: state.buttons, clickCount: step.clickCount ?? 1, modifiers }]];
-			case "up":
-				state.buttons &= ~BUTTON_BITS[button];
-				state.button = state.buttons === 0 ? "none" : state.button;
-				return [["Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button, buttons: state.buttons, clickCount: step.clickCount ?? 1, modifiers }]];
+				return mouse({ type: "mouseMoved", button: state.button, buttons: state.buttons, modifiers: modifierMask(step.modifiers) });
 			case "wheel":
-				return [["Input.dispatchMouseEvent", { type: "mouseWheel", ...point, button: "none", deltaX: step.deltaX ?? 0, deltaY: step.deltaY ?? 0, modifiers }]];
-			case "key":
-				return keyCommands(step.key ?? "", step.modifiers, step.commands);
-			case "text":
-				return [["Input.insertText", { text: step.text ?? "" }]];
-			default:
-				return [];
+				return mouse({ type: "mouseWheel", button: "none", deltaX: 0, deltaY: step.deltaY });
+			case "down":
+				state.buttons |= BUTTON_BITS[step.button];
+				state.button = step.button;
+				break;
+			case "up":
+				state.buttons &= ~BUTTON_BITS[step.button];
+				if (state.buttons === 0) state.button = "none";
 		}
+		return mouse({
+			type: step.kind === "down" ? "mousePressed" : "mouseReleased",
+			button: step.button, buttons: state.buttons, clickCount: step.clickCount, modifiers: modifierMask(step.modifiers),
+		});
 	}
 
 	#event({ tabId }: Debuggee, method: string, params: unknown) {

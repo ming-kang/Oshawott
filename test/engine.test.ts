@@ -3,9 +3,9 @@ import { test } from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { Chat } from "../src/contracts/chat.ts";
 import { Page } from "../src/contracts/page.ts";
-import { USER_ENTRY, userInput } from "../src/lib/attachments.ts";
+import { USER_ENTRY, userInput } from "../src/lib/user-message.ts";
 import { until } from "./support/wait.ts";
-import { type ChatRef, connectPanel, context, fakeBrowser, linkTo, openEngine, portPair, serveBrowser, servePage, useModel } from "./support/world.ts";
+import { type ChatRef, connectPanel, context, createNamedChat, fakeBrowser, fakePage, linkTo, openEngine, portPair, serveBrowser, servePage, useModel } from "./support/world.ts";
 
 test("a panel's prompt runs a page tool on its tab and the answer reaches the panel", async () => {
 	const errors: unknown[] = [];
@@ -21,9 +21,8 @@ test("a panel's prompt runs a page tool on its tab and the answer reaches the pa
 	}), onError);
 
 	const snapshots: number[] = [];
-	const done = async () => ({ ok: true });
-	const page = await servePage(7, {
-		page_snapshot: async () => {
+	const page = await servePage(7, fakePage({
+		snapshot: async () => {
 			snapshots.push(Date.now());
 			return {
 				url: "https://example.com/",
@@ -36,14 +35,7 @@ test("a panel's prompt runs a page tool on its tab and the answer reaches the pa
 				elementsTruncated: false,
 			};
 		},
-		page_inspect: async () => ({ url: "https://example.com/", matched: 0, truncated: false, elements: [] }),
-		page_extract: async () => ({ url: "https://example.com/", matched: 0, truncated: false, items: [] }),
-		page_wait: done, act: async () => ({ done: { ok: true } }), field: async () => ({}),
-		describe: async () => ({ role: "link", name: "More information" }),
-		settled: async () => ({ url: "https://example.com/", title: "Example Domain", opened: [], appeared: [], appearedMore: false }),
-		viewport: async () => ({ width: 1280, height: 800, dpr: 1 }),
-		upload: async () => ({ ok: true }),
-	}, onError);
+	}), onError);
 
 	const tabResolves: number[] = [];
 	const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux" }] });
@@ -68,14 +60,14 @@ test("a panel's prompt runs a page tool on its tab and the answer reaches the pa
 		now: () => 1_700_000_000_000,
 		onError,
 	});
-	const { host: panel, workspace } = await connectPanel(engine, { pair: portPair, onError });
+	const { host: panel, chats, settings, providers } = await connectPanel(engine, { pair: portPair, onError });
 
-	await useModel(workspace, faux);
+	await useModel(settings, faux);
 	const model = faux.getModel();
-	const id = await workspace.createChat({ title: "First" }, context);
-	await until(() => (workspace.chats.value.length === 1 ? true : undefined), "the chat in the workspace");
-	assert.equal(workspace.chats.value[0]?.title, "First");
-	assert.deepEqual(workspace.defaultModel.value, { provider: model.provider, modelId: model.id });
+	const id = await createNamedChat(chats, "First");
+	await until(() => (chats.chats.value.length === 1 ? true : undefined), "the chat in the workspace");
+	assert.equal(chats.chats.value[0]?.title, "First");
+	assert.deepEqual(settings.defaultModel.value, { provider: model.provider, modelId: model.id });
 
 	const chat = await panel.get(Chat, { id }, context);
 	await chat.send({ text: "What is this page?", requestId: "r1", tabId: 7 }, context);
@@ -122,20 +114,20 @@ test("a panel's prompt runs a page tool on its tab and the answer reaches the pa
 	assert.ok(wakes.some((wake) => wake.active), "the Broker was asked for a recovery wakeup while the run was active");
 
 	faux.appendResponses([fauxAssistantMessage("Hello.")]);
-	const second = await workspace.createChat({}, context);
+	const second = await chats.createChat({}, context);
 	const secondChat = await panel.get(Chat, { id: second }, context);
 	await secondChat.send({ text: "  Say hello\nto the   whole page, please  ", requestId: "r2" }, context);
-	const title = await until(() => workspace.chats.value.find((c) => c.id === second)?.title || undefined, "the second chat's title");
+	const title = await until(() => chats.chats.value.find((c) => c.id === second)?.title || undefined, "the second chat's title");
 	assert.equal(title, "Say hello");
 	await until(() => (secondChat.view.value?.docs["pi.live"] as { run?: unknown } | undefined)?.run === undefined || undefined, "the second run's end");
-	await workspace.deleteChat({ id: second }, context);
-	await until(() => (workspace.chats.value.length === 1 ? true : undefined), "the second chat removed");
+	await chats.deleteChat({ id: second }, context);
+	await until(() => (chats.chats.value.length === 1 ? true : undefined), "the second chat removed");
 	secondChat.release();
 
 	await assert.rejects(panel.get(Page, { tabId: 7 }, context, { readyTimeout: 500 }), /forbidden|refus|not/i);
 
 	chat.release();
-	workspace.release();
+	for (const reference of [chats, settings, providers]) reference.release();
 	await panel.close(context);
 	await engine.close();
 	await page.close(context);
@@ -174,7 +166,7 @@ test("forkChat makes an edit a new version of the chat and leaves the original u
 	models.setProvider(faux.provider);
 	const engine = await openEngine(broker, { models, onError: (error) => errors.push(error) });
 	const panel = await connectPanel(engine);
-	await useModel(panel.workspace, faux);
+	await useModel(panel.settings, faux);
 
 	const userEntries = (chat: ChatRef) => (chat.view.value?.entries ?? []).filter((entry) => entry.kind === "pi.user" || entry.kind === USER_ENTRY);
 	const userTexts = (chat: ChatRef) => userEntries(chat).flatMap((entry) => {
@@ -184,7 +176,7 @@ test("forkChat makes an edit a new version of the chat and leaves the original u
 	const settled = (chat: ChatRef, users: number) =>
 		userEntries(chat).length === users && (chat.view.value?.docs["pi.live"] as { run?: unknown } | undefined)?.run === undefined ? true : undefined;
 
-	const id = await panel.workspace.createChat({}, context);
+	const id = await panel.chats.createChat({}, context);
 	const chat = await panel.chat(id);
 	await chat.send({ text: "first question", requestId: "r1" }, context);
 	await until(() => settled(chat, 1), "the first answer");
@@ -193,9 +185,8 @@ test("forkChat makes an edit a new version of the chat and leaves the original u
 	const parentTexts = userTexts(chat);
 	assert.deepEqual(parentTexts, ["first question", "second question"]);
 
-	const before = panel.workspace.chats.value.length;
 	const secondUser = userEntries(chat)[1]!.id;
-	const branchId = await panel.workspace.forkChat({ id, entry: secondUser, text: "edited second", requestId: "f1" }, context);
+	const branchId = await panel.chats.forkChat({ version: id, entry: secondUser, text: "edited second", requestId: "f1" }, context);
 	assert.notEqual(branchId, id);
 	const branch = await panel.chat(branchId);
 	const branchTexts = await until(() => {
@@ -210,31 +201,29 @@ test("forkChat makes an edit a new version of the chat and leaves the original u
 	});
 	assert.ok(branchEntries.slice(0, editedAt).some((entry) => entry.kind === "pi.assistant"), "the first turn's answer came along");
 	assert.deepEqual(userTexts(chat), parentTexts, "the parent's history is unchanged");
-	await until(() => panel.workspace.chats.value.length === before + 1 || undefined, "the branch in the chat list");
-	const summary = (chatId: number) => panel.workspace.chats.value.find((item) => item.id === chatId);
-	await until(() => summary(branchId)?.shown || undefined, "the branch shown");
-	assert.deepEqual([summary(branchId)?.group, summary(branchId)?.title, summary(id)?.shown], [id, summary(id)?.title, false]);
-	assert.deepEqual(summary(branchId)?.fork?.slot, { chat: id, entry: secondUser });
+	const summary = () => panel.chats.chats.value.find((item) => item.id === id);
+	const version = (versionId: number) => summary()?.versions.find((item) => item.id === versionId);
+	await until(() => summary()?.current === branchId, "the new version shown");
+	assert.deepEqual(summary()?.versions.map((item) => item.id), [id, branchId]);
+	assert.deepEqual(version(branchId)?.fork?.slot, { version: id, entry: secondUser });
 	const resentInput = userEntries(branch)[1]!.id;
-	const thirdId = await panel.workspace.forkChat({ id: branchId, entry: resentInput, text: "edited again", requestId: "f4" }, context);
-	await until(() => summary(thirdId)?.shown || undefined, "the third version shown");
-	assert.deepEqual(summary(thirdId)?.fork, { parent: branchId, at: summary(branchId)?.fork?.at, slot: { chat: id, entry: secondUser } });
-	await panel.workspace.showVersion({ id }, context);
-	await until(() => summary(id)?.shown || undefined, "the original shown again");
-	await panel.workspace.renameChat({ id: thirdId, title: "Renamed" }, context);
-	await until(() => [id, branchId, thirdId].every((version) => summary(version)?.title === "Renamed") || undefined, "the group renamed");
+	const thirdId = await panel.chats.forkChat({ version: branchId, entry: resentInput, text: "edited again", requestId: "f4" }, context);
+	await until(() => summary()?.current === thirdId, "the third version shown");
+	assert.deepEqual(version(thirdId)?.fork, { parent: branchId, at: version(branchId)?.fork?.at, slot: { version: id, entry: secondUser } });
+	await panel.chats.showVersion({ version: id }, context);
+	await until(() => summary()?.current === id, "the original shown again");
 
-	const again = await panel.workspace.forkChat({ id, entry: secondUser, text: "edited second", requestId: "f1" }, context);
+	const again = await panel.chats.forkChat({ version: id, entry: secondUser, text: "edited second", requestId: "f1" }, context);
 	assert.equal(again, branchId);
-	assert.equal(panel.workspace.chats.value.length, before + 2);
+	assert.equal(summary()?.versions.length, 3);
 
 	const firstUser = userEntries(chat)[0]!.id;
-	const emptyId = await panel.workspace.forkChat({ id, entry: firstUser, requestId: "f2" }, context);
+	const emptyId = await panel.chats.forkChat({ version: id, entry: firstUser, requestId: "f2" }, context);
 	const empty = await panel.chat(emptyId);
 	const emptyTexts = await until(() => (userTexts(empty).length ? userTexts(empty) : undefined), "the resent first input");
 	assert.deepEqual(emptyTexts, ["first question"]);
 
-	const fileId = await panel.workspace.createChat({}, context);
+	const fileId = await panel.chats.createChat({}, context);
 	const fileChat = await panel.chat(fileId);
 	await fileChat.send({ text: "plain first", requestId: "r3" }, context);
 	await until(() => settled(fileChat, 1), "the file chat's first answer");
@@ -244,7 +233,7 @@ test("forkChat makes an edit a new version of the chat and leaves the original u
 	const attachMessage = attachEntry.model?.find((item) => item.role === "user");
 	const attachPath = attachMessage?.role === "user" ? userInput(attachEntry, attachMessage.content).attachments[0]?.path : undefined;
 	assert.ok(attachPath);
-	const filesId = await panel.workspace.forkChat({ id: fileId, entry: attachEntry.id, text: "kept file", requestId: "f3" }, context);
+	const filesId = await panel.chats.forkChat({ version: fileId, entry: attachEntry.id, text: "kept file", requestId: "f3" }, context);
 	const filesBranch = await panel.chat(filesId);
 	const resent = await until(() => {
 		const entries = userEntries(filesBranch);
@@ -265,11 +254,11 @@ test("forkChat makes an edit a new version of the chat and leaves the original u
 	assert.deepEqual(await filesBranch.files(context), []);
 	assert.deepEqual(new Uint8Array(await fileChat.readFile({ path: relative }, context)), bytes);
 
-	const deletion = panel.workspace.deleteChat({ id: thirdId }, context);
-	const racingFork = panel.workspace.forkChat({ id: branchId, entry: resentInput, requestId: "concurrent" }, context);
+	const deletion = panel.chats.deleteChat({ id }, context);
+	const racingFork = panel.chats.forkChat({ version: branchId, entry: resentInput, requestId: "concurrent" }, context);
 	await Promise.all([deletion, assert.rejects(racingFork, /No chat/)]);
-	await until(() => !panel.workspace.chats.value.some((item) => item.group === id) || undefined, "every version deleted");
-	assert.deepEqual(panel.workspace.chats.value.map((item) => item.group).sort(), [fileId, fileId]);
+	await until(() => !summary(), "every version deleted");
+	assert.deepEqual(panel.chats.chats.value.map((item) => item.versions.map((version) => version.id)), [[fileId, filesId]]);
 
 	await panel.close();
 	await engine.close();

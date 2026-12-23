@@ -1,23 +1,23 @@
 import {
-	clampThinkingLevel, createProvider, getSupportedThinkingLevels, type Api, type CredentialStore, type Model, type ModelsStore,
-	type MutableModels, type Provider, type ProviderStreams,
+	createProvider, getSupportedThinkingLevels, type Api, type CredentialStore, type Model, type ModelsStore, type MutableModels, type Provider,
+	type ProviderStreams,
 } from "@earendil-works/pi-ai";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
-import { AgentDoc, configure as configureAgent, type ConversationId, type Harness, InboxDoc, type Tx } from "@earendil-works/pi-durable";
+import { AgentDoc, type Conversation, type ConversationId, type Harness } from "@earendil-works/pi-durable";
 import type {
-	ChatConfiguration, ModelApi, ProbeModelsResult, ProviderProfile, ProviderRemoval, ProviderSummary, ProviderUsage, ThinkingLevel,
-} from "../contracts/chat.ts";
-import { PROVIDER_USAGE_CHANGED } from "../contracts/chat.ts";
-import { type Context, PluginError } from "../lib/chord.ts";
+	ChatConfiguration, ModelApi, ProbeModelsResult, ProviderProfile, ProviderRemoval, ProviderSummary, ProviderUsage,
+} from "../contracts/providers.ts";
+import { BACKGROUND_CONTEXT, type Context } from "../lib/chord.ts";
 import { problem } from "../lib/problems.ts";
 import { KeyedSerial, Serial } from "../lib/serial.ts";
-import { requireContentVision } from "./attachments.ts";
-import { groupOf, ProvidersDoc, WorkspaceDoc } from "./docs.ts";
+import { configureChat, configureDefault } from "./configuration.ts";
+import { ChatsDoc, ProvidersDoc, SettingsDoc } from "./docs.ts";
 import type { LoginSessions } from "./oauth.ts";
-import { Published } from "./published.ts";
 import { modelFromConfig, normalizeProfile, probeProviderModels } from "./provider-discovery.ts";
+import { providerUsage, sameUsage } from "./provider-usage.ts";
+import { Published } from "./published.ts";
 
 interface ProvidersServices {
 	readonly harness: Harness;
@@ -53,21 +53,10 @@ function customProvider(profile: ProviderProfile): Provider {
 	});
 }
 
-function safeDiscoveryError(error: unknown): string {
-	const message = error instanceof Error ? error.message : "";
-	if (/^Model discovery (could not reach|failed with HTTP \d{3})/.test(message)) return message;
-	if (message === "The provider returned an invalid model list." || message === "The model discovery response is too large.") return message;
-	return "Model discovery failed. Check the provider configuration and try again.";
-}
-
 function apiKey(key: string): string {
 	const trimmed = key.trim();
 	if (!trimmed) throw problem("problem.key");
 	return trimmed;
-}
-
-function usageChanged(): never {
-	throw new PluginError(PROVIDER_USAGE_CHANGED, "Provider usage changed. Review the affected chats again.");
 }
 
 type ProviderSnapshot = { list: ProviderSummary[] };
@@ -76,9 +65,9 @@ export class Providers {
 	readonly #services: ProvidersServices;
 	readonly #profiles = new Map<string, ProviderProfile>();
 	readonly #refreshing = new Set<string>();
-	readonly #errors = new Map<string, string>();
-	readonly #line = new Serial();
-	readonly #lines = new KeyedSerial<string>();
+	readonly #undiscovered = new Set<string>();
+	readonly #changes = new Serial();
+	readonly #discoveries = new KeyedSerial<string>();
 	readonly #published = new Published<ProviderSnapshot>({ list: [] });
 	#revision = 0;
 
@@ -92,35 +81,10 @@ export class Providers {
 		this.#published.close();
 	}
 
-	serialize<T>(operation: () => Promise<T>): Promise<T> {
-		return this.#line.run(operation);
-	}
-
-	configuration(input: ChatConfiguration, previous: ThinkingLevel = "off"): Required<ChatConfiguration> {
-		const model = this.#services.models.getModel(input.model.provider, input.model.modelId);
-		if (!model) throw problem("problem.model", input.model.modelId);
-		const thinkingLevel = input.thinkingLevel ?? clampThinkingLevel(model, previous);
-		if (!getSupportedThinkingLevels(model).includes(thinkingLevel)) throw problem("problem.thinking", model.name, thinkingLevel);
-		return { model: { ...input.model }, thinkingLevel };
-	}
-
-	async configureChat(tx: Tx, id: ConversationId, input: ChatConfiguration) {
-		const agent = await tx.doc(AgentDoc, id);
-		const configuration = this.configuration(input, agent.thinkingLevel ?? "off");
-		const inbox = await tx.doc(InboxDoc, id);
-		for (const item of inbox.items) {
-			if (item.mode !== "write") requireContentVision(this.#services.models, configuration.model, item.content, true);
-		}
-		await configureAgent(tx, id, configuration);
-	}
-
-	async restore(inputs: readonly ProviderProfile[]): Promise<void> {
-		const { models, modelsStore } = this.#services;
-		const profiles = inputs.map(normalizeProfile);
-		const ids = new Set(profiles.map((profile) => profile.id));
-		for (const id of this.#profiles.keys()) if (!ids.has(id)) models.deleteProvider(id);
-		this.#profiles.clear();
-		for (const profile of profiles) {
+	async restore(): Promise<void> {
+		const { harness, models, modelsStore } = this.#services;
+		for (const stored of (await harness.snapshot(ProvidersDoc, BACKGROUND_CONTEXT))?.custom ?? []) {
+			const profile = normalizeProfile(stored);
 			await modelsStore?.delete(profile.id);
 			this.#profiles.set(profile.id, profile);
 			models.setProvider(customProvider(profile));
@@ -129,22 +93,18 @@ export class Providers {
 		void this.#publish();
 	}
 
+	configure(target: Conversation, input: ChatConfiguration, ctx: Context) {
+		return this.#changes.run(() => target.commit((tx) => configureChat(tx, this.#services.models, target.id, input), ctx));
+	}
+
 	setDefault(input: ChatConfiguration, ctx: Context) {
-		const { harness } = this.#services;
-		return this.serialize(async () => {
-			const workspace = await harness.snapshot(WorkspaceDoc, ctx);
-			const configuration = this.configuration(input, workspace?.defaultThinkingLevel);
-			await harness.commit(async (tx) => {
-				const doc = await tx.doc(WorkspaceDoc);
-				doc.defaultModel = configuration.model;
-				doc.defaultThinkingLevel = configuration.thinkingLevel;
-			}, ctx);
-		});
+		const { harness, models } = this.#services;
+		return this.#changes.run(() => harness.commit(async (tx) => configureDefault(await tx.doc(SettingsDoc), models, input), ctx));
 	}
 
 	setApiKey(provider: string, key: string) {
 		const { models, credentials, logins } = this.#services;
-		return this.serialize(async () => {
+		return this.#changes.run(async () => {
 			if (!models.getProvider(provider)) throw problem("problem.provider", provider);
 			logins.cancelProvider(provider);
 			await credentials.modify(provider, async () => ({ type: "api_key", key: apiKey(key) }));
@@ -158,20 +118,12 @@ export class Providers {
 
 	async usage(provider: string, ctx: Context): Promise<ProviderUsage> {
 		const { harness } = this.#services;
-		const workspace = await harness.snapshot(WorkspaceDoc, ctx);
-		const chats: ProviderUsage["chats"] = [];
-		for (const chat of workspace?.chats ?? []) {
-			const model = (await harness.snapshot(AgentDoc, chat.id as ConversationId, ctx))?.model;
-			if (model?.provider !== provider) continue;
-			const root = workspace!.chats.find((item) => item.id === groupOf(chat)) ?? chat;
-			chats.push({ id: chat.id, group: root.id, title: root.title, modelId: model.modelId });
-		}
-		const model = workspace?.defaultModel;
-		return { defaultModel: model?.provider === provider ? model.modelId : null, chats };
+		const [chats, settings] = await Promise.all([harness.snapshot(ChatsDoc, ctx), harness.snapshot(SettingsDoc, ctx)]);
+		return providerUsage(provider, chats!, settings!, async (id) => (await harness.snapshot(AgentDoc, id, ctx))?.model);
 	}
 
 	refresh(provider: string) {
-		return this.serialize(() => this.#discover(provider));
+		return this.#changes.run(() => this.#discover(provider));
 	}
 
 	async discoverMissing() {
@@ -190,7 +142,7 @@ export class Providers {
 
 	save(input: ProviderProfile, key: string | undefined, ctx: Context) {
 		const { harness, models, credentials, modelsStore, onError } = this.#services;
-		return this.serialize(async () => {
+		return this.#changes.run(async () => {
 			const profile = normalizeProfile(input);
 			if (!this.#profiles.has(profile.id) && models.getProvider(profile.id)) throw problem("problem.providerId", profile.id);
 			const provider = customProvider(profile);
@@ -202,8 +154,8 @@ export class Providers {
 			}
 			try {
 				await harness.commit(async (tx) => {
-					const workspace = await tx.doc(WorkspaceDoc);
-					if (workspace.defaultModel?.provider === profile.id && !available.has(workspace.defaultModel.modelId)) workspace.defaultModel = null;
+					const settings = await tx.doc(SettingsDoc);
+					if (settings.defaultModel?.provider === profile.id && !available.has(settings.defaultModel.modelId)) settings.defaultModel = null;
 					const doc = await tx.doc(ProvidersDoc);
 					doc.custom = [...doc.custom.filter((item) => item.id !== profile.id), profile];
 				}, ctx);
@@ -215,7 +167,6 @@ export class Providers {
 				throw error;
 			}
 			this.#profiles.set(profile.id, profile);
-			this.#errors.delete(profile.id);
 			models.setProvider(provider);
 			await modelsStore?.delete(profile.id).catch(onError);
 			await this.#publish();
@@ -228,59 +179,39 @@ export class Providers {
 
 	#disconnect({ provider: id, replacement, expected }: ProviderRemoval, deleteProfile: boolean, ctx: Context) {
 		const { harness, models, credentials, modelsStore, logins, onError } = this.#services;
-		return this.serialize(async () => {
+		return this.#changes.run(async () => {
 			if (deleteProfile && !this.#profiles.has(id)) throw problem("problem.customProvider", id);
 			if (replacement) {
-				if (!expected) usageChanged();
 				if (replacement.provider === id) throw problem("problem.otherProvider");
 				const available = await models.getAvailable(replacement.provider);
 				if (!available.some((model) => model.id === replacement.modelId)) throw problem("problem.replacement");
 			}
 			const previous = await credentials.read(id);
-			let loggingOut = false;
-			const logoutOrAbortCommit = async () => {
-				loggingOut = true;
-				await models.logout(id);
-			};
-			const restoreCredentialAfterLogout = async () => {
-				if (loggingOut && previous) await credentials.modify(id, async (current) => current ? undefined : previous);
-			};
 			try {
 				await harness.commit(async (tx) => {
-					const workspace = await tx.doc(WorkspaceDoc);
-					const defaultId = workspace.defaultModel?.provider === id ? workspace.defaultModel.modelId : null;
-					if (expected) {
-						const remaining = new Map(expected.chats.map((chat) => [chat.id, chat.modelId]));
-						if (expected.defaultModel !== defaultId || remaining.size !== expected.chats.length) usageChanged();
-						for (const chat of workspace.chats) {
-							const { model } = await tx.doc(AgentDoc, chat.id as ConversationId);
-							if (model?.provider !== id) continue;
-							if (remaining.get(chat.id) !== model.modelId) usageChanged();
-							remaining.delete(chat.id);
-						}
-						if (remaining.size) usageChanged();
-						if (replacement) {
-							for (const chat of expected.chats) await this.configureChat(tx, chat.id as ConversationId, { model: replacement });
-						}
+					const settings = await tx.doc(SettingsDoc);
+					const usage = await providerUsage(id, await tx.doc(ChatsDoc), settings, async (chat) => (await tx.doc(AgentDoc, chat)).model);
+					if (!sameUsage(expected, usage)) throw problem("problem.usageChanged");
+					if (replacement) {
+						for (const version of expected.versions) await configureChat(tx, models, version.id as ConversationId, { model: replacement });
 					}
-					if (defaultId !== null) {
-						workspace.defaultModel = replacement ?? null;
-						if (replacement) workspace.defaultThinkingLevel = this.configuration({ model: replacement }, workspace.defaultThinkingLevel).thinkingLevel;
+					if (usage.defaultModel !== null) {
+						if (replacement) configureDefault(settings, models, { model: replacement });
+						else settings.defaultModel = null;
 					}
 					if (deleteProfile) {
 						const doc = await tx.doc(ProvidersDoc);
 						doc.custom = doc.custom.filter((item) => item.id !== id);
 					}
 					logins.cancelProvider(id);
-					await logoutOrAbortCommit();
+					await models.logout(id);
 				}, ctx);
 			} catch (error) {
-				await restoreCredentialAfterLogout();
+				if (previous) await credentials.modify(id, async (current) => current ? undefined : previous);
 				throw error;
 			}
 			if (deleteProfile) {
 				this.#profiles.delete(id);
-				this.#errors.delete(id);
 				models.deleteProvider(id);
 				await modelsStore?.delete(id).catch(onError);
 			}
@@ -322,14 +253,14 @@ export class Providers {
 					thinkingLevels: getSupportedThinkingLevels(model),
 				})),
 				refreshing: this.#refreshing.has(provider.id),
-				discoveryError: this.#errors.get(provider.id) ?? null,
+				discoveryFailed: this.#undiscovered.has(provider.id),
 			};
 		}));
 	}
 
 	#discover(id: string, force = true): Promise<void> {
 		const { models } = this.#services;
-		return this.#lines.run(id, async () => {
+		return this.#discoveries.run(id, async () => {
 			if (!models.getProvider(id)) throw problem("problem.provider", id);
 			if (this.#profiles.has(id)) {
 				await this.#publish();
@@ -339,9 +270,8 @@ export class Providers {
 			void this.#publish();
 			try {
 				const result = await models.refresh({ providers: [id], force });
-				const error = result.errors.get(id);
-				if (error) this.#errors.set(id, safeDiscoveryError(error));
-				else this.#errors.delete(id);
+				if (result.errors.has(id)) this.#undiscovered.add(id);
+				else this.#undiscovered.delete(id);
 			} finally {
 				this.#refreshing.delete(id);
 				await this.#publish();

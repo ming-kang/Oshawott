@@ -15,29 +15,27 @@ export async function testToolCards() {
 	fetched.setResult("Downloaded (no HTTP summary).", false, { http: { status: 201, bytes: 1536 } });
 	const httpMeta = metaOf(fetched);
 	fetched.setResult("HTTP 200 OK · text/plain · 999 bytes", false);
-	const legacyHttpIgnored = metaOf(fetched) === "args.example/items.json";
+	const proseIgnored = metaOf(fetched) === "args.example/items.json";
 	fetched.setResult("HTTP 200 OK · text/plain · 999 bytes", false, { http: { status: "200", bytes: -1 } });
 	const malformedHttpIgnored = metaOf(fetched) === "args.example/items.json";
 
 	const snapshot = new ToolCard("page_snapshot", {});
 	const snapshotText = "Title: Output title\nURL: https://example.com/\nElements (0):\nText:\n";
-	snapshot.setResult(snapshotText, false, { snapshot: { title: "UI title", elementCount: 3 } });
+	snapshot.setResult(snapshotText, false, { kind: "page_snapshot", url: "https://example.com/", title: "UI title", text: "", elements: [], elementCount: 3 });
 	const snapshotMeta = metaOf(snapshot);
 	snapshot.setResult(snapshotText, false);
-	const legacySnapshotIgnored = metaOf(snapshot) === "";
+	const untypedSnapshotIgnored = metaOf(snapshot) === "";
 
 	const inspect = new ToolCard("page_inspect", { selector: ".item" });
 	const inspectArgs = metaOf(inspect);
-	inspect.setResult("{}", false, { inspect: { matched: 30, shown: 5 } });
-	const inspectMeta = metaOf(inspect);
 	const inspectText = "URL: https://example.com/\nMatched: 3\n\n[e1] div visible\n<div>Full HTML</div>";
 	inspect.setResult(inspectText, false, {
 		kind: "page_inspect", url: "https://example.com/", matched: 3, truncated: true, previewTruncated: true,
 		elements: [{ ref: "e1", tag: "div", visible: true, truncated: false, html: "<div>Full…" }],
 	});
 	await open(inspect);
-	const inspectPreview = metaOf(inspect) === `.item · ${t("tool.inspected", 1, 3)}`
-		&& inspect.element.querySelector(".tv-inspect-item")?.textContent?.includes("<div>Full…")
+	const inspectMeta = metaOf(inspect);
+	const inspectPreview = inspect.element.querySelector(".tv-inspect-item")?.textContent?.includes("<div>Full…")
 		&& inspect.element.querySelector(".tv-note")?.textContent === t("truncated");
 	inspect.element.querySelector<HTMLButtonElement>(".tool-toggle")?.click();
 	const inspectRaw = inspect.element.querySelector(".tool-raw-pre")?.textContent === inspectText;
@@ -145,10 +143,10 @@ export async function testToolCards() {
 		folded.element.remove();
 	}
 	return [
-		{ name: "fetch metadata combines target and details, ignoring legacy prose or malformed details", ok: httpMeta === "args.example/items.json · HTTP 201 · 1.5 KiB" && legacyHttpIgnored && malformedHttpIgnored, detail: httpMeta },
-		{ name: "inspect cards keep the target and how many elements were shown", ok: inspectArgs === ".item" && inspectMeta === `.item · ${t("tool.inspected", 5, 30)}`, detail: inspectMeta },
+		{ name: "fetch metadata combines target and details, ignoring prose or malformed details", ok: httpMeta === "args.example/items.json · HTTP 201 · 1.5 KiB" && proseIgnored && malformedHttpIgnored, detail: httpMeta },
+		{ name: "inspect cards keep the target and how many elements were shown", ok: inspectArgs === ".item" && inspectMeta === `.item · ${t("tool.inspected", 1, 3)}`, detail: inspectMeta },
 		{ name: "shortened inspect cards say the preview is truncated and can switch to the original tool output", ok: Boolean(inspectPreview && inspectRaw) },
-		{ name: "snapshot metadata uses details, not model-facing JSON", ok: snapshotMeta === `UI title · ${t("tool.elements", 3)}` && legacySnapshotIgnored, detail: snapshotMeta },
+		{ name: "snapshot metadata uses details, not model-facing JSON", ok: snapshotMeta === `UI title · ${t("tool.elements", 3)}` && untypedSnapshotIgnored, detail: snapshotMeta },
 		{ name: "edit and write cards render diff and file content cleanly with raw fallback toggle", ok: hasDiff && rawToggleWorks && writeOmitsJson && pressHeadlessKeycaps },
 		{ name: "Transcript forwards result details to running and orphaned cards", ok: forwarded },
 		{ name: "failed cards surface the first error line under the summary", ok: errorLine === "Connection refused" && codeErrorLine === "Error: boom" && noDuplicateResultLabel, detail: `${errorLine} / ${codeErrorLine}` },
