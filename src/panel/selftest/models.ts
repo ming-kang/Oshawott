@@ -3,6 +3,7 @@ import type { ThinkingLevel } from "../../contracts/providers.ts";
 import { BACKGROUND_CONTEXT } from "../../lib/chord.ts";
 import { t } from "../i18n/index.ts";
 import type { EngineRefs } from "../session.ts";
+import { newChat } from "./chats.ts";
 import { click, control, input, until } from "./dom.ts";
 
 type Step = { name: string; ok: boolean; detail?: string };
@@ -95,7 +96,7 @@ export async function testModelManagement(engine: EngineRefs, origin: string): P
 		await until(() => engine.providers.providers.value.find((provider) => provider.id === customId)?.name === "Local edited draft");
 		step("provider edits persist without re-entering the API key", engine.providers.providers.value.find((provider) => provider.id === customId)?.configured === true);
 
-		click("#new-chat");
+		await newChat();
 		click("#model");
 		await until(() => control("#model-menu input"));
 		input("#model-menu input", "local-reasoning");

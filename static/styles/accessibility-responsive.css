@@ -1,8 +1,3 @@
-.menu-search:focus-visible {
-	outline: 0;
-	border-bottom-color: var(--accent);
-}
-
 @media (hover: none) {
 	.math-actions {
 		opacity: 1;
@@ -29,8 +24,18 @@
 	}
 
 	.chat-row,
-	.rename-form {
+	.rename-form,
+	.menu-item {
 		min-height: 44px;
+	}
+
+	.setting-row .segmented button {
+		min-height: 36px;
+	}
+
+	.composer .attachment-add {
+		width: 40px;
+		height: 40px;
 	}
 
 	.send-btn {
@@ -40,13 +45,17 @@
 }
 
 @media (max-width: 380px) {
-	.topbar,
-	.viewbar {
-		padding: 0 4px;
+	.topbar {
+		padding: 0 var(--space-1);
 	}
 
-	.title {
-		padding: 0 6px;
+	.view-tabs button {
+		padding: 0 var(--space-2);
+	}
+
+	.topbar .icon-btn {
+		width: 32px;
+		height: 32px;
 	}
 
 	.thread {
@@ -60,6 +69,22 @@
 
 	.composer-wrap {
 		padding: 4px 8px 10px;
+	}
+
+	.empty {
+		padding: 0;
+	}
+
+	.empty h2 {
+		margin: var(--space-2) 0 var(--space-3);
+	}
+
+	.suggestion {
+		padding-block: var(--space-2);
+	}
+
+	.suggestion > .icon {
+		display: none;
 	}
 
 	.thinking-btn[data-level="off"] .model-name,
@@ -99,7 +124,7 @@
 		color: CanvasText;
 	}
 
-	.menu-search:focus-visible {
+	.menu-search:focus-within {
 		outline: var(--focus-ring-width) solid Highlight;
 		outline-offset: calc(-1 * var(--focus-ring-offset));
 	}
@@ -121,7 +146,9 @@
 	.menu-item.active,
 	.menu-item:hover,
 	.segmented button[aria-checked="true"],
-	.chat-item[data-current="true"] {
+	.view-tabs button[aria-selected="true"],
+	.chat-item[data-current="true"],
+	.chat-select.active {
 		outline: var(--border-width) solid CanvasText;
 		outline-offset: calc(-1 * var(--border-width));
 	}

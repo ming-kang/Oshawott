@@ -131,14 +131,17 @@ export const SettingsSheet = defineComponent({
 					</div>
 					<div class="sheet-body">
 						<section class="settings-group" id="providers">
-							<div class="section-heading">
-								<h3>{t("settings.providers")}</h3>
-								<button class="btn small ghost" id="add-provider" type="button" aria-haspopup="dialog" onClick={() => controller.openProviderEditor()}>
-									<Icon name="plus" size={14} />{t("settings.addProvider")}
-								</button>
-							</div>
+							<div class="section-heading"><h3>{t("settings.providers")}</h3></div>
 							<div class="card settings-card">
 								{providers.map(providerRow)}
+								<button class="setting-row" id="add-provider" type="button" aria-haspopup="dialog" onClick={() => controller.openProviderEditor()}>
+									<Icon name="plus" size={14} /><span>{t("settings.addProvider")}</span>
+								</button>
+							</div>
+						</section>
+						<section class="settings-group">
+							<div class="section-heading"><h3>{t("settings.conversation")}</h3></div>
+							<div class="card settings-card">
 								<button class="setting-row provider-head" type="button" id="default-model"
 									disabled={!controller.session.engine || controller.session.configuring !== undefined}
 									aria-haspopup={controller.store.connected.value.length ? "listbox" : "dialog"}
@@ -146,19 +149,6 @@ export const SettingsSheet = defineComponent({
 									<span>{t("settings.defaultModel")}</span>
 									<span class="setting-value" id="default-model-value">{defaultLabel.value}</span><Icon name="chevron" size={14} />
 								</button>
-							</div>
-						</section>
-						<section class="settings-group">
-							<div class="section-heading"><h3>{t("settings.pages")}</h3></div>
-							<div class="card settings-card">
-								{preference("confirmActions")}
-								{ext.debugger && preference("nativeInput")}
-								{preference("pageCode")}
-							</div>
-						</section>
-						<section class="settings-group">
-							<div class="section-heading"><h3>{t("settings.conversation")}</h3></div>
-							<div class="card settings-card">
 								{preference("autoTitle")}
 								{preference("autoCompaction")}
 								{preference("autoRetry")}
@@ -206,6 +196,14 @@ export const SettingsSheet = defineComponent({
 										)}
 									</div>
 								</details>
+							</div>
+						</section>
+						<section class="settings-group">
+							<div class="section-heading"><h3>{t("settings.pages")}</h3></div>
+							<div class="card settings-card">
+								{preference("confirmActions")}
+								{ext.debugger && preference("nativeInput")}
+								{preference("pageCode")}
 							</div>
 						</section>
 						<section class="settings-group">

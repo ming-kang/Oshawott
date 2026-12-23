@@ -9,7 +9,7 @@ import { ErrorNotice, FailureNotice } from "./notices.tsx";
 import type { ToolCard } from "./tool-card.ts";
 import { toolLook } from "./tool-views/index.ts";
 import { hasVisibleAnswer, transcriptItems, transcriptRows, transcriptVersions, type ErrorNoticeSpec, type TranscriptItem } from "./transcript-model.ts";
-import { type IconName, useAction } from "./ui.ts";
+import { useAction } from "./ui.ts";
 import { UserRow } from "./user-row.tsx";
 
 const HistoryButton = defineComponent({
@@ -25,20 +25,36 @@ const HistoryButton = defineComponent({
 	},
 });
 
+const PAGE_SUGGESTIONS = [["summarize", "eye"], ["table", "table"], ["form", "form"]] as const;
+const SUGGESTIONS = [["news", "search"], ["tabs", "tabs"], ["files", "folder"]] as const;
+
 const EmptyState = defineComponent({
 	props: { controller: { type: Object as PropType<PanelController>, required: true } },
 	setup(props) {
 		const { controller } = props;
-		const { store, session } = controller;
-		const suggestions: [IconName, string][] = [["eye", t("suggest.summarize")], ["list", t("suggest.links")], ["form", t("suggest.form")]];
+		const { store, session, tabs } = controller;
+		const suggestions = () => {
+			const page = tabs.current.value?.available;
+			return (
+				<>
+					<h2>{t(page ? "suggest.page" : "suggest.any")}</h2>
+					<div class="suggestions">{(page ? PAGE_SUGGESTIONS : SUGGESTIONS).map(([id, icon]) => {
+						const prompt = t(`suggest.${id}.prompt`);
+						return (
+							<button class="suggestion" type="button" key={id} onClick={() => void controller.send(prompt)}>
+								<span class="suggestion-icon"><Icon name={icon} /></span>
+								<span class="suggestion-text"><span class="suggestion-name">{t(`suggest.${id}`)}</span><span class="suggestion-prompt">{prompt}</span></span>
+								<Icon name="send" size={14} />
+							</button>
+						);
+					})}</div>
+				</>
+			);
+		};
 		return () => (
 			<div class="empty">
-				<Mascot size={48} />
-				{store.ready.value ? <div class="suggestions">{suggestions.map(([name, text]) => (
-					<button class="suggestion" type="button" onClick={() => void controller.send(text)}>
-						<Icon name={name} /><span>{text}</span>
-					</button>
-				))}</div> : session.status === "new" && (
+				<Mascot size={56} />
+				{store.ready.value ? suggestions() : session.status === "new" && (
 					<button class="btn primary" type="button" aria-haspopup="dialog"
 						onClick={() => store.needsSetup.value ? controller.openProviderEditor() : controller.openSettings()}>
 						{t(store.needsSetup.value ? "model.connect" : "model.manage")}

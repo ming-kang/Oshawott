@@ -8,6 +8,12 @@ export async function until(what, read, ms = 15_000) {
 	}
 }
 
+export async function newChat(panel) {
+	await panel.click("#chats-toggle");
+	await until("the new chat entry", () => panel.$("#chat-option-0"));
+	await panel.click("#chat-option-0");
+}
+
 export function checklist() {
 	const failures = [];
 	return {

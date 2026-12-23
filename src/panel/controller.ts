@@ -8,7 +8,7 @@ import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { shownName } from "../lib/attachments.ts";
 import { isWithin, nameOf, WORKSPACE } from "../lib/workspace-path.ts";
 import { updatedAt } from "./chat-groups.ts";
-import { ChatDrawer } from "./chats.tsx";
+import { ChatMenu } from "./chats.tsx";
 import { ComposerState } from "./composer-state.ts";
 import { engineConnector, type PanelHost } from "./connection.ts";
 import { DraftSession } from "./draft-session.ts";
@@ -191,9 +191,11 @@ export class PanelController {
 		}
 	}
 
-	openChats(anchor = this.chatsButton.value) {
+	openChats() {
+		if (this.overlays.current.value?.id === "chats") return this.overlays.close();
+		const anchor = this.chatsButton.value;
 		if (!anchor) return;
-		this.overlays.open({ id: "chats", kind: "drawer", anchor, component: ChatDrawer, props: { controller: this } });
+		this.overlays.open({ id: "chats", kind: "popover", anchor, component: ChatMenu, props: { controller: this } });
 	}
 
 	selectVersion(id: number) {
@@ -209,6 +211,7 @@ export class PanelController {
 		return this.overlays.leaveChat(id !== this.session.id, async () => {
 			if (load !== this.drafts.generation) return;
 			leaving?.();
+			this.showView("chat");
 			const opened = this.#open(id).catch(toastError);
 			if (id === undefined) this.composer.focus();
 			return opened;

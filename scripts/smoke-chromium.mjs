@@ -4,7 +4,7 @@ import { launchExtension } from "./lib/browsers.mjs";
 import { writeLocalFile } from "./lib/local-file.mjs";
 import { freshDir } from "./lib/paths.mjs";
 import { modelApi, TEST_DOWNLOAD, TEST_LARGE_DOWNLOAD, testSite } from "./lib/site.mjs";
-import { checklist, until } from "./lib/smoke.mjs";
+import { checklist, newChat, until } from "./lib/smoke.mjs";
 
 const { step, finish } = checklist();
 // A `tab` target reports the same URL but cannot evaluate.
@@ -74,7 +74,12 @@ try {
 		),
 	30_000);
 	const tool = await panel.$$eval('.tool[data-tool="page_snapshot"]', (cards) => cards.map((c) => [c.dataset.status, c.querySelector(".tool-meta")?.textContent]));
-	const title = await panel.$eval("#title", (t) => t.textContent);
+	await panel.click("#chats-toggle");
+	const title = await until("the generated chat title in the drawer", () =>
+		panel.$eval('.chat-item[data-current="true"] .chat-title', (n) => n.textContent === "What is on this page?" ? n.textContent : undefined),
+	);
+	await panel.keyboard.press("Escape");
+	await until("the chat menu closed", () => panel.evaluate(() => !document.querySelector("#chat-menu") || undefined));
 	step(
 		"prompt → page_snapshot on the tab → answer streamed into the panel",
 		heading === "Oshawott test page" && tool[0]?.[0] === "done" && title === "What is on this page?",
@@ -113,13 +118,13 @@ try {
 	const afterDeny = await tab.$eval("#out", (p) => p.textContent);
 	await ask("Click the button");
 	await approval();
-	await panel.click("#new-chat");
+	await newChat(panel);
 	await until("the pending chat count", () => panel.$eval('#chats-toggle [data-status="approval"]', (badge) => badge.textContent === "1" || undefined).catch(() => undefined));
 	await panel.click("#chats-toggle");
 	await panel.locator('.chat-select:has([data-status="approval"])').click();
 	await approval();
 	const scope = await panel.$eval(".approval-site", (site) => site.textContent);
-	step("the drawer reopens a pending chat with its precise site and a separate one-time choice",
+	step("the menu reopens a pending chat with its precise site and a separate one-time choice",
 		scope === new URL(site.url).origin && Boolean(await panel.$('#approvals [data-decision="allow"]')), scope);
 	await panel.click('#approvals [data-decision="allowSite"]');
 	await idle("the allowed click", '.tool[data-tool="page_click"][data-status="done"]');
@@ -210,7 +215,7 @@ try {
 	for (const { name, ok, detail } of await panel.evaluate((origin) => globalThis.__oshawottTest.markdown(origin), site.url)) step(name, ok, detail);
 	for (const { name, ok, detail } of await panel.evaluate((origin) => globalThis.__oshawottTest.panel(origin), site.url)) step(name, ok, detail);
 	step("local model API receives an actual high-thinking chat request", models.requests.some((request) => request.model === "local-reasoning" && request.reasoning_effort === "high"), `${models.requests.length} request(s)`);
-	await panel.click("#new-chat");
+	await newChat(panel);
 	await until("the new chat ready", async () => !(await panel.$(".msg.user")) || undefined);
 	await ask("And again?");
 	await until("the second answer", () => panel.$$eval(".msg.assistant .md :is(h2, h3)", (h) => h.length === 1 || undefined), 20_000);
@@ -222,7 +227,7 @@ try {
 	for (const { name, ok, detail } of await panel.evaluate((origin) => globalThis.__oshawottTest.framed(origin), site.url)) step(name, ok && !detail.includes("scripted"), detail);
 
 	const fresh = async (text) => {
-		await panel.click("#new-chat");
+		await newChat(panel);
 		await until("a fresh chat", async () => !(await panel.$(".msg.user")) || undefined);
 		await ask(text);
 		await until("the fresh chat opened", () => panel.$(".msg.user"));
@@ -238,14 +243,33 @@ try {
 	const layouts = [];
 	for (const width of [280, 420]) {
 		await panel.setViewport({ width, height: 820 });
-		for (const view of ["workspace", "chat"]) {
+		for (const view of ["chat", "workspace"]) {
 			await panel.click(`#${view}-tab`);
-			layouts.push(await panel.evaluate((control) => ({
-				viewport: innerWidth, document: document.documentElement.scrollWidth, control: document.querySelector(control).getBoundingClientRect().right,
-			}), view === "chat" ? "#new-chat" : "#upload"));
+			layouts.push(await panel.evaluate((control) => {
+				const tabs = document.querySelector(".view-tabs").getBoundingClientRect();
+				const history = document.querySelector("#chats-toggle").getBoundingClientRect();
+				const settings = document.querySelector("#settings-toggle").getBoundingClientRect();
+				return {
+					viewport: innerWidth, document: document.documentElement.scrollWidth, control: document.querySelector(control).getBoundingClientRect().right,
+					centered: Math.abs((tabs.left + tabs.right) / 2 - innerWidth / 2) <= 1,
+					clear: history.right <= tabs.left && tabs.right <= settings.left,
+				};
+			}, view === "chat" ? "#settings-toggle" : "#upload"));
 		}
 	}
-	step("long URLs and JSON do not push controls outside a narrow panel", layouts.every((size) => size.document <= size.viewport + 1 && size.control <= size.viewport + 1), JSON.stringify(layouts));
+	step("long URLs and JSON do not push controls outside a narrow panel and topbar tabs stay centered", layouts.every((size) => size.document <= size.viewport + 1 && size.control <= size.viewport + 1 && size.centered && size.clear), JSON.stringify(layouts));
+
+	await panel.setViewport({ width: 280, height: 600 });
+	await panel.click("#chats-toggle");
+	await until("the chat menu at narrow width", () => panel.$("#chat-menu"));
+	const chatMenuBox = await panel.$eval("#chat-menu", (el) => {
+		const r = el.getBoundingClientRect();
+		return { left: r.left, right: r.right, bottom: r.bottom, viewport: innerWidth, height: innerHeight };
+	});
+	await panel.keyboard.press("Escape");
+	await until("the narrow chat menu closed", () => panel.evaluate(() => !document.querySelector("#chat-menu") || undefined));
+	await panel.setViewport({ width: 420, height: 820 });
+	step("the chat menu fits inside a narrow panel", chatMenuBox.left >= 0 && chatMenuBox.right <= chatMenuBox.viewport && chatMenuBox.bottom <= chatMenuBox.height, JSON.stringify(chatMenuBox));
 
 	const saved = await names();
 	for (const [method, path] of [["GET", "redirect-302"], ["POST", "redirect-307"]]) {

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { launchExtension } from "./lib/browsers.mjs";
 import { dist } from "./lib/paths.mjs";
 import { testSite } from "./lib/site.mjs";
-import { until } from "./lib/smoke.mjs";
+import { newChat, until } from "./lib/smoke.mjs";
 
 const out = process.argv[2] ?? dist("screenshots");
 const lang = process.env.OSHAWOTT_LANG ?? "zh-CN";
@@ -48,9 +48,9 @@ try {
 	};
 
 	await until("the empty state", () => panel.$(".suggestion"));
-	const firstSuggestion = zh ? "总结这个页面" : "Summarize this page";
+	const firstSuggestion = zh ? "总结页面" : "Summarize";
 	await until("the requested UI language", () =>
-		panel.$eval(".suggestion span:last-child", (n, expected) => (n.textContent === expected ? n.textContent : undefined), firstSuggestion),
+		panel.$eval(".suggestion-name", (n, expected) => (n.textContent === expected ? n.textContent : undefined), firstSuggestion),
 	);
 	await until("the tab chip", () => panel.$eval("#tab-chip .name", (n) => n.textContent || undefined));
 	await both("empty");
@@ -110,14 +110,15 @@ try {
 	await panel.keyboard.press("Escape");
 
 	await panel.click("#chats-toggle");
-	await until("the drawer", () => panel.$(".chat-item"));
+	await until("the chat menu", () => panel.$(".chat-item"));
 	await both("chats");
 	await panel.click(".chat-item [data-action='more']");
-	await until("the chat's actions", () => panel.$(".action-menu"));
+	await until("the chat's actions", () => panel.$(".chat-inline-actions"));
 	await both("chats-menu");
 	await panel.keyboard.press("Escape");
 	await panel.keyboard.press("Escape");
-	await new Promise((r) => setTimeout(r, 300));
+	await until("the chat menu closed", async () => !(await panel.$("#chat-menu")) || undefined);
+	await new Promise((r) => setTimeout(r, 200));
 
 	await panel.click("#settings-toggle");
 	await until("the saved providers", () => panel.$('.provider[data-provider="demo"] .provider-head'));
@@ -147,7 +148,7 @@ try {
 	await panel.click("#provider-back");
 	await panel.click("#settings-back");
 	await until("the settings closed", async () => !(await panel.$("#settings")) || undefined);
-	await panel.click("#new-chat");
+	await newChat(panel);
 	await panel.type("#prompt", zh ? `下载并统计 ${site.url}items.json` : `Download and measure ${site.url}items.json`);
 	await panel.click("#send");
 	await until("the files processed", () => panel.evaluate(() =>
@@ -173,7 +174,7 @@ try {
 	await until("the preview closed", async () => !(await panel.$("#file")) || undefined);
 	await panel.click("#chat-tab");
 
-	await panel.click("#new-chat");
+	await newChat(panel);
 	await panel.type("#prompt", zh ? "步骤" : "steps");
 	await panel.click("#send");
 	await until("the folded tool run", () => panel.evaluate(() =>
@@ -185,7 +186,7 @@ try {
 	await panel.$eval('.tool[data-tool="codemode"]', (d) => (d.open = true));
 	await both("run-expanded");
 
-	await panel.click("#new-chat");
+	await newChat(panel);
 	await panel.type("#prompt", "fail");
 	await until("send enabled", () => panel.$eval("#send", (button) => !button.disabled || undefined));
 	await panel.click("#send");

@@ -1,12 +1,11 @@
-import { computed, defineComponent, nextTick, onBeforeUnmount, shallowRef, watch, type PropType } from "vue";
+import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, shallowRef, watch, type PropType } from "vue";
 import type { ChatStatus, ChatSummary } from "../contracts/chat.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { nextApprovalVersion, ATTENTION, groupChats } from "./chat-groups.ts";
 import { Icon, NameForm } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { t } from "./i18n/index.ts";
-import { ChatActionsMenu } from "./menus.tsx";
-import { toast } from "./ui.ts";
+import { toast, useCombobox } from "./ui.ts";
 
 const midnightTick = shallowRef(Date.now());
 let midnightTimer: ReturnType<typeof setTimeout> | undefined;
@@ -22,96 +21,61 @@ function armMidnightTick() {
 }
 
 const context = BACKGROUND_CONTEXT;
-const SEARCH_THRESHOLD = 6;
 const statusLabel = (status: ChatStatus) => status === "idle" ? "" : t(`chat.status.${status}`);
 
-export const ChatsButton = defineComponent({
-	props: { controller: { type: Object as PropType<PanelController>, required: true } },
-	setup({ controller }) {
-		const { store, session } = controller;
-		const versions = computed(() => store.chats.value.flatMap(({ title, versions }) => versions.map(({ id, status }) => ({ id, status, title }))));
-		const activity = computed(() => {
-			const others = versions.value.filter((version) => version.id !== session.id);
-			return ATTENTION.map((status) => ({ status, count: others.filter((version) => version.status === status).length }))
-				.filter(({ count }) => count);
-		});
-		const ended = new Set<number>();
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		onBeforeUnmount(() => clearTimeout(timer));
-		watch([versions, () => session.loaded, store.reconnecting], ([next, loaded, reconnecting], [previous, wasLoaded, wasReconnecting]) => {
-			if (!loaded || !wasLoaded || reconnecting || wasReconnecting) {
-				ended.clear();
-				clearTimeout(timer);
-				timer = undefined;
-				return;
-			}
-			const running = new Set(previous.filter((version) => version.status === "running").map((version) => version.id));
-			for (const { id, status } of next) {
-				if (id === session.id || status !== "idle") ended.delete(id);
-				else if (running.has(id)) ended.add(id);
-			}
-			if (!ended.size || timer !== undefined) return;
-			timer = setTimeout(() => {
-				timer = undefined;
-				const done = versions.value.filter((version) => ended.has(version.id) && version.id !== session.id);
-				ended.clear();
-				if (done.length === 1) toast(t("chat.backgroundDone", done[0]!.title || t("chat.untitled")));
-				else if (done.length) toast(t("chat.backgroundCount", done.length));
-			}, 800);
-		});
-		return () => {
-			const first = activity.value[0];
-			const mark = first?.status === "approval" ? first.count : first?.status === "failed" ? "!" : first?.status === "retrying" ? "↻" : "";
-			const label = [t("chat.list"), ...activity.value.map(({ status, count }) => `${statusLabel(status)}: ${count}`)].join(" · ");
-			return <button class="icon-btn" id="chats-toggle" type="button" title={label} aria-label={label} ref={controller.chatsButton} onClick={() => controller.openChats()}>
-				<Icon name="menu" size={18} />
-				{first && <span class="chat-badge" data-status={first.status}>{mark}</span>}
-			</button>;
-		};
-	},
-});
+export function useChatActivity({ store, session, view }: PanelController) {
+	const versions = computed(() => store.chats.value.flatMap(({ title, versions }) => versions.map(({ id, status }) => ({ id, status, title }))));
+	const ended = new Set<number>();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	onBeforeUnmount(() => clearTimeout(timer));
+	watch([versions, () => session.loaded, store.reconnecting], ([next, loaded, reconnecting], [previous, wasLoaded, wasReconnecting]) => {
+		if (!loaded || !wasLoaded || reconnecting || wasReconnecting) {
+			ended.clear();
+			clearTimeout(timer);
+			timer = undefined;
+			return;
+		}
+		const running = new Set(previous.filter((version) => version.status === "running").map((version) => version.id));
+		for (const { id, status } of next) {
+			if (id === session.id || status !== "idle") ended.delete(id);
+			else if (running.has(id)) ended.add(id);
+		}
+		if (!ended.size || timer !== undefined) return;
+		timer = setTimeout(() => {
+			timer = undefined;
+			const done = versions.value.filter((version) => ended.has(version.id) && version.id !== session.id);
+			ended.clear();
+			if (done.length === 1) toast(t("chat.backgroundDone", done[0]!.title || t("chat.untitled")));
+			else if (done.length) toast(t("chat.backgroundCount", done.length));
+		}, 800);
+	});
+	return computed(() => {
+		const unseen = versions.value.filter((version) => view.value !== "chat" || version.id !== session.id);
+		return ATTENTION.map((status) => ({ status, label: statusLabel(status), count: unseen.filter((version) => version.status === status).length }))
+			.filter(({ count }) => count);
+	});
+}
 
 const RenameForm = ({ controller, chat, done }: { controller: PanelController; chat: ChatSummary; done: () => void }) => (
 	<NameForm name={chat.title} label={`${t("rename")}: ${chat.title || t("chat.untitled")}`} maxlength={500} onClose={done}
 		save={(title) => controller.engine.chats.renameChat({ id: chat.id, title }, context)} />
 );
 
-export const ChatTitle = defineComponent({
-	props: { controller: { type: Object as PropType<PanelController>, required: true } },
-	setup({ controller }) {
-		const { store } = controller;
-		const editing = shallowRef(false);
-		const button = shallowRef<HTMLButtonElement>();
-		const close = () => {
-			editing.value = false;
-			void nextTick(() => button.value?.focus());
-		};
-		return () => {
-			const chat = store.chat.value;
-			const title = chat?.title || t("chat.untitled");
-			if (chat && editing.value) return <RenameForm controller={controller} chat={chat} done={close} />;
-			const label = `${t("rename")}: ${title}`;
-			return <h1 class="title" id="title">{chat ? <button type="button" ref={button} title={label} aria-label={label}
-				onClick={() => { editing.value = true; }}>{title}</button> : title}</h1>;
-		};
-	},
-});
-
 const ChatRow = defineComponent({
 	props: {
 		controller: { type: Object as PropType<PanelController>, required: true },
 		chat: { type: Object as PropType<ChatSummary>, required: true }, status: { type: String as PropType<ChatStatus>, required: true },
-		current: Boolean, approval: Number, heading: String, query: { type: String, default: "" },
+		current: Boolean, approval: Number, optionIndex: { type: Number, required: true }, query: { type: String, default: "" },
+		active: Boolean, expanded: Boolean, renaming: Boolean,
+		onHover: { type: Function as PropType<() => void>, required: true },
+		onToggleActions: { type: Function as PropType<() => void>, required: true },
+		onCloseActions: { type: Function as PropType<() => void>, required: true },
+		onStartRename: { type: Function as PropType<() => void>, required: true },
+		onCloseRename: { type: Function as PropType<() => void>, required: true },
 	},
 	setup(props) {
-		const renaming = shallowRef(false);
 		const row = shallowRef<HTMLElement>();
-		const more = shallowRef<HTMLButtonElement>();
 		const title = computed(() => props.chat.title || t("chat.untitled"));
-		const menuOpen = computed(() => {
-			const active = props.controller.overlays.current.value;
-			return active?.id === "chat-actions" && active.anchor === more.value;
-		});
 		const marked = computed(() => {
 			const text = title.value;
 			const needle = props.query.trim().toLowerCase();
@@ -119,118 +83,184 @@ const ChatRow = defineComponent({
 			if (index < 0) return { head: text, match: "", tail: "" };
 			return { head: text.slice(0, index), match: text.slice(index, index + needle.length), tail: text.slice(index + needle.length) };
 		});
-		const focusAction = (action: string) => void nextTick(() => row.value?.querySelector<HTMLElement>(`[data-action="${action}"]`)?.focus({ preventScroll: true }));
-		const openMenu = (focus = "") => {
-			const overlays = props.controller.overlays;
-			const active = overlays.current.value;
-			const anchor = more.value;
-			if (!anchor) return;
-			if (!focus && active?.id === "chat-actions" && active.anchor === anchor) return overlays.close();
-			overlays.open({
-				id: "chat-actions", kind: "popover", anchor, align: "end", stack: true, component: ChatActionsMenu,
-				props: { controller: props.controller, chat: props.chat, onRename: startRename, focus },
+		const ask = (event: Event, action: "reset" | "remove") => {
+			const reset = action === "reset";
+			const { controller, chat } = props;
+			const status = controller.store.chats.value.flatMap(({ versions }) => versions).find(({ id }) => id === chat.current)?.status;
+			const queued = controller.session.id === chat.current && controller.store.queue.value.length > 0;
+			const working = queued || (status !== undefined && status !== "idle" && status !== "failed");
+			controller.overlays.confirm(event, {
+				subject: t(!reset ? "deleteTitle" : working ? "chat.resetWorkingTitle" : "chat.resetTitle", title.value),
+				action: t(reset ? "chat.reset" : "delete"),
+				run: async () => {
+					if (reset) {
+						await controller.session.with(chat.current, (target) => target.reset(context));
+						toast(t("chat.resetDone"));
+					} else await controller.engine.chats.deleteChat({ id: chat.id }, context);
+				},
+				onSuccess: () => props.onCloseActions(),
+				onCancel: () => props.onCloseActions(),
 			});
 		};
-		const startRename = () => { renaming.value = true; };
-		const closeRename = () => { renaming.value = false; focusAction("select"); };
 		return () => {
 			const status = statusLabel(props.status);
 			const parts = marked.value;
 			return (
-				<div class="chat-entry" role="listitem">
-					{props.heading && <h3 class="chat-group-head">{props.heading}</h3>}
-					<div class={{ "chat-item": true, editing: renaming.value }} data-id={props.chat.id} ref={row}
-						data-current={props.current ? "true" : undefined} data-expanded={menuOpen.value ? "" : undefined}>
-						{renaming.value ? (
-							<RenameForm controller={props.controller} chat={props.chat} done={closeRename} />
-						) : (
-							<div class="chat-row" onContextmenu={(event) => { event.preventDefault(); openMenu(); }}>
-								<button class="chat-select" title={title.value} type="button" data-action="select"
-									aria-label={`${title.value}${status ? `, ${status}` : ""}`}
+				<div class={{ "chat-item": true, editing: props.renaming, active: props.active }} data-id={props.chat.id} ref={row}
+					data-current={props.current ? "true" : undefined} data-expanded={props.expanded ? "" : undefined}
+					onPointermove={() => props.onHover()}
+					onKeydown={(event) => {
+						if (event.key !== "Escape" || !props.expanded || (event.target instanceof HTMLElement && event.target.closest(".chat-inline-actions"))) return;
+						event.preventDefault();
+						event.stopPropagation();
+						props.onCloseActions();
+					}}>
+					{props.renaming ? (
+						<RenameForm controller={props.controller} chat={props.chat} done={props.onCloseRename} />
+					) : (
+						<>
+							<div class="chat-row" onContextmenu={(event) => { event.preventDefault(); props.onToggleActions(); }}>
+								<button class={{ "chat-select": true, active: props.active }} id={`chat-option-${props.optionIndex}`} role="option" type="button" data-action="select"
+									title={title.value} aria-selected={props.current} aria-label={`${title.value}${status ? `, ${status}` : ""}`}
 									aria-current={props.current ? "true" : undefined}
 									onClick={() => props.approval === undefined ? props.controller.selectChat(props.chat.current) : props.controller.selectVersion(props.approval)}
 									onKeydown={(event) => {
-										if (event.key === "F2") { event.preventDefault(); startRename(); }
-										else if (event.key === "Delete") { event.preventDefault(); openMenu("remove"); }
+										if (event.key === "F2") { event.preventDefault(); props.onStartRename(); }
+										else if (event.key === "Delete") { event.preventDefault(); ask(event, "remove"); }
 									}}>
 									{status && <span class="chat-status-dot" data-status={props.status} title={status} />}
 									<span class="chat-title">{parts.match ? <>{parts.head}<mark>{parts.match}</mark>{parts.tail}</> : parts.head}</span>
 								</button>
 								<button class="icon-btn small chat-more" type="button" data-action="more" title={t("more")} aria-label={`${t("more")}: ${title.value}`}
-									aria-haspopup="menu" aria-expanded={menuOpen.value} ref={more} onClick={() => openMenu()}><Icon name="more" size={16} /></button>
+									aria-expanded={props.expanded} onClick={() => props.onToggleActions()}><Icon name="more" size={16} /></button>
 							</div>
-						)}
-					</div>
+							{props.expanded && (
+								<div class="chat-inline-actions" role="group" aria-label={`${t("more")}: ${title.value}`}
+									onKeydown={(event) => {
+										if (event.key === "Escape") {
+											event.preventDefault();
+											event.stopPropagation();
+											props.onCloseActions();
+											return;
+										}
+										if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+										event.preventDefault();
+										const buttons = [...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>("button")];
+										const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+										buttons[(index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length]?.focus();
+									}}>
+									<button class="btn small ghost" type="button" data-action="rename" onClick={() => props.onStartRename()}><Icon name="compose" size={13} />{t("rename")}</button>
+									<button class="btn small ghost" type="button" data-action="reset" onClick={(event) => ask(event, "reset")}><Icon name="refresh" size={13} />{t("chat.reset")}</button>
+									<button class="btn small ghost" type="button" data-action="remove" onClick={(event) => ask(event, "remove")}><Icon name="trash" size={13} />{t("delete")}</button>
+								</div>
+							)}
+						</>
+					)}
 				</div>
 			);
 		};
 	},
 });
 
-export const ChatDrawer = defineComponent({
+type MenuTarget = { kind: "new" } | { kind: "chat"; chat: ChatSummary; approval: number | undefined };
+
+export const ChatMenu = defineComponent({
 	props: { controller: { type: Object as PropType<PanelController>, required: true } },
 	setup(props) {
-		const { store, session } = props.controller;
+		const { controller } = props;
+		const { store, session } = controller;
 		const query = shallowRef("");
-		const searchable = shallowRef(store.chats.value.length >= SEARCH_THRESHOLD);
-		watch(store.chats, (items) => { if (items.length >= SEARCH_THRESHOLD) searchable.value = true; });
+		const expandedId = shallowRef<number>();
+		const renamingId = shallowRef<number>();
+		const search = shallowRef<HTMLInputElement>();
 
 		armMidnightTick();
-		const entries = computed(() => groupChats(store.chats.value, (midnightTick.value, Date.now()), { query: query.value, untitled: t("chat.untitled") })
-			.flatMap((group) => group.items.map((item, index) => ({ ...item, heading: index ? undefined : t(`chat.group.${group.key}`) }))));
-		const drawer = shallowRef<HTMLElement>();
-		const search = shallowRef<HTMLInputElement>();
-		watch(entries, async (_next, previous) => {
-			const active = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-			const row = active?.closest<HTMLElement>(".chat-item");
-			const id = Number(row?.dataset.id);
-			const action = active?.dataset.action ?? (active?.classList.contains("rename-input") ? "rename" : undefined);
-			const index = previous.findIndex((entry) => entry.chat.id === id);
-			await nextTick();
-			if (!drawer.value) return;
-			// The browser can blur a focused control during a keyed move.
-			if (document.activeElement !== document.body || !row) return;
-			const rows = [...drawer.value!.querySelectorAll<HTMLElement>(".chat-item")];
-			const current = rows.find((item) => Number(item.dataset.id) === id);
-			const target = current ?? rows[Math.min(Math.max(index, 0), rows.length - 1)];
-			const control = action ? target?.querySelector<HTMLElement>(`[data-action="${action}"]`) : undefined;
-			(control ?? target?.querySelector<HTMLElement>(".chat-select") ?? search.value ?? drawer.value?.querySelector<HTMLElement>(".panel-head button"))?.focus({ preventScroll: true });
-		}, { flush: "pre" });
+		const model = computed(() => {
+			let index = 1;
+			const groups = groupChats(store.chats.value, (midnightTick.value, Date.now()), { query: query.value, untitled: t("chat.untitled") })
+				.map((group) => ({
+					key: group.key,
+					items: group.items.map(({ chat, status }) => ({ chat, status, approval: nextApprovalVersion(chat, session.id), optionIndex: index++ })),
+				}));
+			const options: MenuTarget[] = [{ kind: "new" }, ...groups.flatMap(({ items }) => items.map(({ chat, approval }) => ({ kind: "chat" as const, chat, approval })))];
+			return { groups, options };
+		});
+
+		const focusSearch = () => void nextTick(() => search.value?.focus({ preventScroll: true }));
+		const pick = (target: MenuTarget) => {
+			if (target.kind === "new") void controller.selectChat(undefined);
+			else if (target.approval === undefined) void controller.selectChat(target.chat.current);
+			else void controller.selectVersion(target.approval);
+		};
+		const { list, active, navigate, activate } = useCombobox(
+			computed(() => model.value.options),
+			pick,
+			(target) => target.kind === "chat" && target.chat.id === store.chat.value?.id,
+		);
+		watch(query, (text) => {
+			if (text.trim()) activate(model.value.options.some((item) => item.kind === "chat") ? 1 : 0);
+			else activate(model.value.options.findIndex((item) => item.kind === "chat" && item.chat.id === store.chat.value?.id));
+		}, { flush: "post" });
+
+		watch(model, ({ groups }) => {
+			const ids = new Set(groups.flatMap(({ items }) => items.map(({ chat }) => chat.id)));
+			let dropped = false;
+			if (renamingId.value !== undefined && !ids.has(renamingId.value)) { renamingId.value = undefined; dropped = true; }
+			if (expandedId.value !== undefined && !ids.has(expandedId.value)) { expandedId.value = undefined; dropped = true; }
+			if (dropped) focusSearch();
+		}, { flush: "post" });
+
+		const closeActions = () => { expandedId.value = undefined; focusSearch(); };
+		const closeRename = () => { renamingId.value = undefined; focusSearch(); };
+		const startRename = (id: number) => { expandedId.value = undefined; renamingId.value = id; };
+		const toggleActions = (id: number) => {
+			expandedId.value = expandedId.value === id ? undefined : id;
+			if (expandedId.value !== undefined) renamingId.value = undefined;
+		};
+		onMounted(() => search.value?.focus({ preventScroll: true }));
+
 		return () => (
-			<aside class="drawer" id="chat-drawer" role="dialog" aria-modal="true" aria-label={t("chat.list")} ref={drawer}
-				onKeydown={(event) => {
-					const editable = event.target instanceof HTMLElement && Boolean(event.target.closest("input, textarea, select, [contenteditable='true']"));
-					if (editable || event.isComposing) return;
-					const find = event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey
-						|| event.key.toLowerCase() === "f" && (event.ctrlKey || event.metaKey);
-					if (!find) return;
-					event.preventDefault();
-					searchable.value = true;
-					void nextTick(() => { search.value?.focus(); search.value?.select(); });
-				}}>
-				<div class="panel-head"><span class="panel-title">{t("chat.list")}</span>
-					<button class="btn small ghost" type="button" onClick={() => props.controller.selectChat(undefined)}><Icon name="plus" size={14} />{t("chat.new")}</button></div>
-				{searchable.value && (
-					<div class="chat-search"><Icon name="search" size={14} />
-						<input type="search" id="chat-search" placeholder={t("chat.search")} aria-label={t("chat.search")} autocomplete="off" spellcheck="false"
-							value={query.value} ref={search} onInput={(event) => { query.value = (event.target as HTMLInputElement).value; }}
-							onKeydown={(event) => {
-								if (event.isComposing || event.keyCode === 229 || event.key !== "Escape" || !query.value) return;
-								event.preventDefault();
-								event.stopPropagation();
-								query.value = "";
-							}} />
-						{query.value && <button type="button" class="icon-btn small" title={t("chat.clearSearch")} aria-label={t("chat.clearSearch")}
-							onClick={() => { query.value = ""; search.value?.focus(); }}><Icon name="x" size={14} /></button>}
-					</div>
-				)}
-				<div class="chat-list">
-					{entries.value.length ? <div role="list">{entries.value.map(({ chat, status, heading }) => (
-						<ChatRow controller={props.controller} chat={chat} status={status} current={chat.id === store.chat.value?.id}
-							approval={nextApprovalVersion(chat, session.id)} heading={heading} query={query.value} key={chat.id} />
-					))}</div> : <div class="list-empty" role="status">{t(query.value.trim() ? "chat.noMatch" : "chat.none")}</div>}
+			<div class="popover chat-menu" id="chat-menu" aria-label={t("chat.list")}>
+				<label class="menu-search"><Icon name="search" size={14} /><input type="search" id="chat-search" placeholder={t("chat.search")} aria-label={t("chat.search")}
+					autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="chat-options"
+					aria-activedescendant={`chat-option-${active.value}`}
+					value={query.value} ref={search}
+					onInput={(event) => { query.value = (event.target as HTMLInputElement).value; }}
+					onKeydown={(event) => {
+						if (event.isComposing || event.keyCode === 229) return;
+						if (event.key === "F2" || (event.key === "F10" && event.shiftKey)) {
+							const target = model.value.options[active.value];
+							if (target?.kind !== "chat") return;
+							event.preventDefault();
+							if (event.key === "F2") startRename(target.chat.id);
+							else {
+								expandedId.value = target.chat.id;
+								void nextTick(() => list.value?.querySelector<HTMLElement>(".chat-inline-actions [data-action=rename]")?.focus({ preventScroll: true }));
+							}
+							return;
+						}
+						navigate(event);
+					}} /></label>
+				<div class="menu-list chat-list" id="chat-options" role="listbox" aria-label={t("chat.list")} ref={list}>
+					<button type="button" class={{ "menu-item": true, active: active.value === 0 }} id="chat-option-0" role="option"
+						aria-selected={!store.chat.value} onPointermove={() => { active.value = 0; }} onClick={() => void controller.selectChat(undefined)}>
+						<Icon name="plus" size={14} /><span class="menu-item-name">{t("chat.new")}</span>
+					</button>
+					{model.value.groups.map(({ key, items }) => (
+						<>
+							<div class="menu-group chat-group-head" key={`head-${key}`}>{t(`chat.group.${key}`)}</div>
+							{items.map(({ chat, status, approval, optionIndex }) => (
+								<ChatRow controller={controller} chat={chat} status={status} current={chat.id === store.chat.value?.id}
+									approval={approval} optionIndex={optionIndex} query={query.value} key={chat.id}
+									active={active.value === optionIndex} expanded={expandedId.value === chat.id} renaming={renamingId.value === chat.id}
+									onHover={() => { active.value = optionIndex; }} onToggleActions={() => toggleActions(chat.id)}
+									onCloseActions={closeActions} onStartRename={() => startRename(chat.id)} onCloseRename={closeRename} />
+							))}
+						</>
+					))}
+					{!model.value.groups.length && <div class="list-empty" role="status">{t(query.value.trim() ? "chat.noMatch" : "chat.none")}</div>}
 				</div>
-			</aside>
+			</div>
 		);
 	},
 });

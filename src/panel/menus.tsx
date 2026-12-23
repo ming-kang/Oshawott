@@ -1,5 +1,4 @@
 import { computed, defineComponent, onMounted, shallowRef, watch, type PropType } from "vue";
-import type { ChatSummary } from "../contracts/chat.ts";
 import type { ModelRef, ThinkingLevel } from "../contracts/providers.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { t } from "./i18n/index.ts";
@@ -7,7 +6,7 @@ import { sameModel, supportedThinkingLevels } from "./models.ts";
 import type { PanelController } from "./controller.ts";
 import { providerNotice } from "./provider-utils.ts";
 import { Icon } from "./components.tsx";
-import { type IconName, toast, toastError, useCombobox } from "./ui.ts";
+import { type IconName, toastError, useCombobox } from "./ui.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -46,7 +45,7 @@ export const ModelMenu = defineComponent({
 			({ ref }) => sameModel(selected.value, ref));
 		return () => (
 			<div class="popover" id="model-menu">
-				<input class="menu-search" type="search" placeholder={t("model.search")} aria-label={t("model.search")}
+				<label class="menu-search"><Icon name="search" size={14} /><input type="search" placeholder={t("model.search")} aria-label={t("model.search")}
 					role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="model-options"
 					aria-activedescendant={options.value.length ? `model-option-${active.value}` : undefined}
 					value={query.value} ref={search}
@@ -56,7 +55,7 @@ export const ModelMenu = defineComponent({
 							event.preventDefault();
 							manage.value.focus();
 						} else navigate(event);
-					}} />
+					}} /></label>
 				<div class="menu-list" id="model-options" role="listbox" aria-label={t("model.choose")} ref={list}>
 					{groups.value.length ? groups.value.map(({ provider, models }) => (
 						<>
@@ -77,10 +76,10 @@ export const ModelMenu = defineComponent({
 						</>
 					)) : <div class="list-empty" role="status">{t("model.none")}</div>}
 				</div>
-				{!props.forDefault && <button type="button" class="btn ghost" id="manage-providers" ref={manage}
+				{!props.forDefault && <div class="menu-foot"><button type="button" class="btn ghost" id="manage-providers" ref={manage}
 					onKeydown={(event) => {
 						if (event.key === "Tab" && event.shiftKey) { event.preventDefault(); search.value?.focus(); }
-					}} onClick={() => controller.openSettings()}>{t("model.manage")}</button>}
+					}} onClick={() => controller.openSettings()}><Icon name="sliders" size={14} />{t("model.manage")}</button></div>}
 			</div>
 		);
 	},
@@ -161,41 +160,6 @@ export const ActionMenu = defineComponent({
 				))}
 			</div>
 		);
-	},
-});
-
-export const ChatActionsMenu = defineComponent({
-	props: {
-		controller: { type: Object as PropType<PanelController>, required: true },
-		chat: { type: Object as PropType<ChatSummary>, required: true },
-		onRename: { type: Function as PropType<() => void>, required: true },
-		focus: { type: String, default: "" },
-	},
-	setup(props) {
-		const ask = (event: MouseEvent, action: "reset" | "remove") => {
-			const reset = action === "reset";
-			const { controller, chat } = props;
-			const title = chat.title || t("chat.untitled");
-			const status = controller.store.chats.value.flatMap(({ versions }) => versions).find(({ id }) => id === chat.current)?.status;
-			const queued = controller.session.id === chat.current && controller.store.queue.value.length > 0;
-			const working = queued || (status !== undefined && status !== "idle" && status !== "failed");
-			controller.overlays.confirm(event, {
-				subject: t(!reset ? "deleteTitle" : working ? "chat.resetWorkingTitle" : "chat.resetTitle", title),
-				action: t(reset ? "chat.reset" : "delete"),
-				run: async () => {
-					if (reset) {
-						await controller.session.with(chat.current, (target) => target.reset(context));
-						toast(t("chat.resetDone"));
-					} else await controller.engine.chats.deleteChat({ id: chat.id }, context);
-				},
-				onSuccess: () => controller.overlays.closeIf("chat-actions"),
-			});
-		};
-		return () => <ActionMenu controller={props.controller} label={`${t("more")}: ${props.chat.title || t("chat.untitled")}`} focus={props.focus} actions={[
-			{ id: "rename", icon: "compose", label: t("rename"), run: () => props.onRename() },
-			{ id: "reset", icon: "refresh", label: t("chat.reset"), asks: true, run: (event) => ask(event, "reset") },
-			{ id: "remove", icon: "trash", label: t("delete"), danger: true, asks: true, run: (event) => ask(event, "remove") },
-		]} />;
 	},
 });
 

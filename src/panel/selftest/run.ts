@@ -1,5 +1,6 @@
 import { ext } from "../../platform/webext.ts";
 import { testAttachmentComposer } from "./attachments.ts";
+import { newChat } from "./chats.ts";
 import { click, until } from "./dom.ts";
 import { testFramedPage } from "./framed.ts";
 import { testLocalFilePage } from "./local-file.ts";
@@ -165,7 +166,7 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 		steps.push(...await testFramedPage(origin));
 
 		const fresh = async (text: string) => {
-			click("#new-chat");
+			await newChat();
 			await until(() => !document.querySelector(".msg.user"));
 			prompt.value = text;
 			prompt.dispatchEvent(new Event("input"));

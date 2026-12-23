@@ -1,28 +1,3 @@
-.drawer {
-	position: absolute;
-	top: 0;
-	bottom: 0;
-	left: 0;
-	display: flex;
-	flex-direction: column;
-	width: min(86%, 320px);
-	border-right: var(--border-width) solid var(--line);
-	background: var(--bg);
-	box-shadow: var(--shadow-drawer);
-	animation: from-left var(--duration-drawer) var(--ease);
-}
-
-.overlay.leaving .drawer {
-	transform: translateX(-100%);
-	transition: transform var(--duration-base) var(--ease-in);
-}
-
-@keyframes from-left {
-	from {
-		transform: translateX(-100%);
-	}
-}
-
 .sheet {
 	position: absolute;
 	inset: 0;
@@ -50,7 +25,7 @@
 	align-items: center;
 	gap: var(--space-2);
 	flex: none;
-	height: 52px;
+	height: 44px;
 	padding: 0 var(--space-2) 0 var(--space-3);
 	border-bottom: var(--border-width) solid var(--line);
 }
@@ -106,31 +81,21 @@
 	color: var(--text-3);
 }
 
+.chat-menu {
+	width: min(380px, calc(100vw - 24px));
+}
+
 .chat-list {
 	display: flex;
 	flex-direction: column;
-	padding: var(--space-2) var(--space-1) var(--space-3);
-	overflow-y: auto;
+	gap: 1px;
+	min-height: 0;
 	scrollbar-width: thin;
 	scrollbar-color: var(--line-strong) transparent;
 }
 
-.chat-group-head {
-	margin: 0;
-	padding: var(--space-1) var(--space-3);
-	color: var(--text-3);
-	font: var(--font-ui-tertiary);
-	font-weight: var(--weight-medium);
-}
-
-.chat-entry:not(:first-child) > .chat-group-head {
-	margin-top: var(--space-2);
-}
-
-.chat-list > [role="list"] {
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
+.chat-list > * {
+	flex: none;
 }
 
 .chat-item {
@@ -138,22 +103,24 @@
 	transition: var(--transition-press);
 }
 
-@media (hover: hover) {
-	.chat-item:hover {
-		background: var(--fill-ghost-hover);
-	}
+.chat-item[data-expanded],
+.chat-item.active {
+	background: var(--fill-ghost-hover);
 }
 
-.chat-item[data-current="true"],
-.chat-item[data-expanded] {
-	background: var(--fill-ghost-hover);
+.chat-item[data-current="true"] {
+	background: var(--accent-soft);
+}
+
+.chat-item[data-current="true"]:is([data-expanded], .active) {
+	background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
 .chat-row {
 	display: flex;
 	align-items: center;
-	min-height: 36px;
-	padding-right: var(--space-1);
+	min-height: 32px;
+	padding-right: 2px;
 }
 
 .chat-select {
@@ -163,23 +130,15 @@
 	flex: 1;
 	align-self: stretch;
 	min-width: 0;
-	padding: 0 var(--space-2) 0 var(--space-3);
+	padding: 0 var(--space-2);
 	border: 0;
 	border-radius: var(--radius-s);
 	background: transparent;
-	color: var(--text-2);
 	text-align: left;
 }
 
 .chat-item[data-current="true"] .chat-select {
-	color: var(--text);
-	font-weight: var(--weight-emphasis);
-}
-
-@media (hover: hover) {
-	.chat-item:hover .chat-select {
-		color: var(--text);
-	}
+	font-weight: var(--weight-medium);
 }
 
 .chat-title {
@@ -189,19 +148,11 @@
 	white-space: nowrap;
 }
 
-#chats-toggle {
-	position: relative;
-}
-
 .chat-badge {
-	position: absolute;
-	top: -2px;
-	right: -2px;
 	min-width: 16px;
 	padding: 0 3px;
 	border-radius: 10px;
 	background: var(--warn);
-	box-shadow: 0 0 0 2px var(--surface);
 	color: var(--surface);
 	font: var(--font-ui-tertiary);
 	font-weight: var(--weight-emphasis);
@@ -209,10 +160,9 @@
 }
 
 .chat-badge:empty {
-	top: 3px;
-	right: 3px;
 	min-width: 8px;
 	height: 8px;
+	padding: 0;
 }
 
 .chat-status-dot {
@@ -250,7 +200,8 @@
 }
 
 .chat-more:focus-visible,
-.chat-item[data-expanded] .chat-more {
+.chat-item[data-expanded] .chat-more,
+.chat-select.active ~ .chat-more {
 	opacity: 1;
 }
 
@@ -260,11 +211,29 @@
 	}
 }
 
+.chat-inline-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1);
+	padding-bottom: var(--space-1);
+}
+
+.chat-inline-actions .btn {
+	height: 26px;
+	padding: 0 var(--space-2);
+	font: var(--font-ui-secondary);
+}
+
+.chat-inline-actions [data-action="remove"] {
+	color: var(--danger);
+}
+
 .action-menu {
 	width: max-content;
 	min-inline-size: 168px;
 	max-width: calc(100vw - 24px);
-	padding: 6px;
+	padding: var(--space-1);
 }
 
 .action-menu .menu-item.danger,
@@ -291,4 +260,15 @@
 	width: 100%;
 	min-width: 0;
 	height: 28px;
+}
+
+/* Keeps the name where the title was. */
+.chat-item .rename-form {
+	min-height: 32px;
+	padding: 0 2px;
+}
+
+.chat-item .rename-input {
+	height: 28px;
+	padding-left: calc(var(--space-2) - 2px - var(--border-width));
 }

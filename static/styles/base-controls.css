@@ -17,7 +17,8 @@ body {
 	overflow: hidden;
 	background: var(--bg);
 	color: var(--text);
-	font: var(--font-ui);
+	/* Chromium injects an unlayered body font into extension pages, which beats any layer. */
+	font: var(--font-ui) !important;
 	letter-spacing: 0;
 	-webkit-font-smoothing: antialiased;
 	text-rendering: optimizeLegibility;

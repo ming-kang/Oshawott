@@ -25,13 +25,16 @@
 	font-weight: var(--weight-emphasis);
 }
 
+#settings {
+	background: var(--canvas);
+}
+
 #settings .sheet-body {
 	gap: var(--space-5);
 }
 
 .settings-group .section-heading {
-	min-height: 28px;
-	margin-bottom: var(--space-1);
+	margin-bottom: 6px;
 	padding-left: var(--space-3);
 }
 
@@ -45,16 +48,22 @@
 	flex-shrink: 0;
 }
 
-.settings-card > :not(:first-child) {
+.settings-card > * {
+	position: relative;
+}
+
+.settings-card > :not(:first-child)::before {
+	content: "";
+	position: absolute;
+	top: 0;
+	right: 0;
+	left: var(--space-3);
 	border-top: var(--border-width) solid var(--line);
+	pointer-events: none;
 }
 
 .settings-card :is(.setting-row, input):focus-visible {
 	outline-offset: calc(-1 * var(--focus-ring-width));
-}
-
-#add-provider {
-	color: var(--accent);
 }
 
 .setting-row {
@@ -87,11 +96,25 @@
 
 div.setting-row {
 	flex-wrap: wrap;
+	padding-block: 6px;
+}
+
+#add-provider {
+	justify-content: flex-start;
+	color: var(--accent);
 }
 
 .setting-row .segmented {
 	flex: 0 0 212px;
 	max-width: 100%;
+	gap: 2px;
+	padding: 2px;
+	border-radius: calc(var(--radius-s) + 2px);
+}
+
+.setting-row .segmented button {
+	font: var(--font-ui-secondary);
+	font-weight: var(--weight-medium);
 }
 
 .setting-label {
@@ -112,13 +135,13 @@ div.setting-row {
 	max-width: 50%;
 }
 
-.setting-row > .icon {
+.setting-row > .icon:last-child {
 	color: var(--text-3);
 	transform: rotate(-90deg);
 	transition: transform var(--duration-base) var(--ease);
 }
 
-.fold[open] .setting-row > .icon {
+.fold[open] .setting-row > .icon:last-child {
 	transform: none;
 }
 
@@ -143,11 +166,10 @@ div.setting-row {
 	width: 34px;
 	height: 20px;
 	margin: 0;
-	border: 1px solid var(--line-strong);
-	border-radius: 999px;
-	background: var(--surface-3);
+	border-radius: var(--radius-pill);
+	background: var(--line-strong);
 	cursor: pointer;
-	transition: border-color 0.15s, background 0.15s;
+	transition: background 0.15s;
 }
 
 .setting-row input[type="checkbox"]::before {
@@ -155,8 +177,8 @@ div.setting-row {
 	position: absolute;
 	top: 2px;
 	left: 2px;
-	width: 14px;
-	height: 14px;
+	width: 16px;
+	height: 16px;
 	border-radius: 50%;
 	background: #fff;
 	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
@@ -164,13 +186,12 @@ div.setting-row {
 }
 
 .setting-row input[type="checkbox"]:checked {
-	border-color: var(--accent);
 	background: var(--accent);
 }
 
 .setting-row input[type="checkbox"]:checked::before {
 	background: var(--on-accent);
-	transform: translateX(16px);
+	transform: translateX(14px);
 }
 
 .setting-row input[type="checkbox"]:disabled {
@@ -288,7 +309,7 @@ div.setting-row {
 	gap: var(--space-1);
 	padding: var(--space-1);
 	border-radius: var(--radius-m);
-	background: var(--surface-2);
+	background: var(--fill-track);
 }
 
 .segmented button {

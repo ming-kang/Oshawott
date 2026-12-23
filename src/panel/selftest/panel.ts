@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT } from "../../lib/chord.ts";
 import { t } from "../i18n/index.ts";
 import type { EngineRefs } from "../session.ts";
-import { createNamedChat } from "./chats.ts";
+import { createNamedChat, newChat } from "./chats.ts";
 import { click, input as setInput, until } from "./dom.ts";
 import { testAccountLogin } from "./login.ts";
 import { pickBuiltin, testModelManagement } from "./models.ts";
@@ -182,94 +182,131 @@ export async function testPanel(engine: EngineRefs, origin?: string) {
 
 	step("the composer has no delivery toggle", !document.querySelector("#send-mode"));
 
+	const barRect = document.querySelector(".topbar")!.getBoundingClientRect();
+	const tabsRect = document.querySelector(".view-tabs")!.getBoundingClientRect();
+	const historyRect = document.querySelector("#chats-toggle")!.getBoundingClientRect();
+	const settingsRect = document.querySelector("#settings-toggle")!.getBoundingClientRect();
+	step("topbar centers view tabs between chats and settings without overlap",
+		Math.abs((tabsRect.left + tabsRect.right) - (barRect.left + barRect.right)) <= 2
+		&& historyRect.right <= tabsRect.left && tabsRect.right <= settingsRect.left
+		&& document.querySelector(".topbar")!.scrollWidth <= document.querySelector(".topbar")!.clientWidth,
+		JSON.stringify({ bar: barRect.width, tabs: [tabsRect.left, tabsRect.right], history: historyRect.right, settings: settingsRect.left }));
+	click("#workspace-tab");
+	await until(() => document.body.dataset.view === "workspace" || undefined);
+	step("view tabs switch views without opening the chat menu", document.body.dataset.view === "workspace"
+		&& !document.querySelector("#chat-menu") && document.querySelector('#workspace-tab')?.getAttribute("aria-selected") === "true");
+	click("#chat-tab");
+	await until(() => document.body.dataset.view === "chat" || undefined);
+
+	const escapeOn = (target: Element) => target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 	click("#chats-toggle");
-	await until(() => document.querySelector("#chat-drawer")?.contains(document.activeElement));
-	step("chat rows are buttons inside a focus-managed dialog", document.querySelector("#chat-drawer")?.getAttribute("role") === "dialog" && document.querySelector(".chat-select") instanceof HTMLButtonElement && document.querySelector("#chat-drawer")?.contains(document.activeElement) === true);
-	document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true }));
-	await until(() => document.activeElement?.id === "chat-search");
+	await until(() => document.querySelector("#chat-menu")?.contains(document.activeElement) || undefined);
+	const menuEl = document.querySelector<HTMLElement>("#chat-menu")!;
+	const menuRect = menuEl.getBoundingClientRect();
+	const toggleRect = document.querySelector("#chats-toggle")!.getBoundingClientRect();
+	step("chat history opens as a non-modal popover menu with search focused and inside the viewport",
+		menuEl.classList.contains("popover") && menuEl.getAttribute("aria-modal") === null
+		&& document.activeElement?.id === "chat-search" && menuEl.querySelector('[role="listbox"]') !== null
+		&& menuRect.top >= toggleRect.bottom && menuRect.left >= 0 && menuRect.right <= innerWidth && menuRect.bottom <= innerHeight
+		&& menuEl.scrollWidth <= menuEl.clientWidth
+		&& document.querySelector("#chats-toggle")?.getAttribute("aria-expanded") === "true",
+		JSON.stringify(menuRect));
+
+	const searchInput = () => document.querySelector<HTMLInputElement>("#chat-search")!;
+	searchInput().dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+	await until(() => searchInput().getAttribute("aria-activedescendant") === "chat-option-0" || undefined);
+	searchInput().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+	await until(() => searchInput().getAttribute("aria-activedescendant") === "chat-option-1" && document.querySelector(".chat-select.active")?.id === "chat-option-1" || undefined);
+	step("arrow keys move the highlight from new chat onto chats without moving search focus", document.activeElement === searchInput());
+
 	setInput("#chat-search", "missing-" + crypto.randomUUID());
-	await until(() => document.querySelector("#chat-drawer .list-empty[role=status]"));
-	click(".chat-search button");
-	await until(() => document.querySelector(".chat-select"));
-	step("clearing an empty title search restores rows and keeps focus", document.activeElement?.id === "chat-search"
-		&& !document.querySelector(".chat-search button"));
-	const chatSelect = document.querySelector<HTMLElement>(".chat-select")!;
-	const chatRow = chatSelect.closest<HTMLElement>(".chat-item")!;
-	const settled = () => Promise.all(document.querySelector("#chat-drawer")!.getAnimations({ subtree: true })
+	await until(() => document.querySelector("#chat-menu .list-empty[role=status]") || undefined);
+	escapeOn(searchInput());
+	await until(() => searchInput().value === "" && !document.querySelector("#chat-menu .list-empty") && Boolean(document.querySelector(".chat-select")) || undefined);
+	step("first Escape clears the search filter without closing the menu", Boolean(document.querySelector("#chat-menu")) && document.activeElement === searchInput());
+
+	escapeOn(searchInput());
+	await until(() => !document.querySelector("#chat-menu") || undefined);
+	step("second Escape closes the menu and returns focus to its trigger", document.activeElement?.id === "chats-toggle");
+
+	click("#chats-toggle");
+	await until(() => document.querySelector("#chat-menu") || undefined);
+	click("#chats-toggle");
+	await until(() => !document.querySelector("#chat-menu") || undefined);
+	step("clicking the history trigger again closes the menu", document.activeElement?.id === "chats-toggle");
+
+	click("#chats-toggle");
+	await until(() => document.querySelector(".chat-item .chat-select") || undefined);
+	await Promise.all(document.querySelector("#chat-menu")!.getAnimations({ subtree: true })
 		.filter((animation) => animation.effect?.getTiming().iterations !== Infinity).map((animation) => animation.finished));
-	await settled();
-	const idleSelect = chatSelect.getBoundingClientRect();
-	chatRow.querySelector<HTMLButtonElement>('[data-action="more"]')!.click();
-	const chatActions = await until(() => document.querySelector<HTMLElement>(".action-menu"));
-	await settled();
-	const openSelect = chatSelect.getBoundingClientRect();
-	const actionsRect = chatActions.getBoundingClientRect();
-	const moreRect = chatRow.querySelector<HTMLElement>('[data-action="more"]')!.getBoundingClientRect();
-	step("opening a chat's menu pops over the drawer, hugs the more button and leaves the title in place",
+	const firstItem = document.querySelector<HTMLElement>(".chat-item")!;
+	const idleSelect = firstItem.querySelector(".chat-select")!.getBoundingClientRect();
+	firstItem.querySelector<HTMLButtonElement>('[data-action="more"]')!.click();
+	await until(() => firstItem.querySelector(".chat-inline-actions") || undefined);
+	const openSelect = firstItem.querySelector(".chat-select")!.getBoundingClientRect();
+	step("a chat's inline actions expand in place without moving its title or opening another overlay",
 		idleSelect.left === openSelect.left && idleSelect.top === openSelect.top && idleSelect.width === openSelect.width
-		&& Boolean(document.querySelector("#chat-drawer"))
-		&& Math.abs(actionsRect.right - moreRect.right) <= 2 && actionsRect.right <= innerWidth && actionsRect.bottom <= innerHeight
-		&& document.querySelectorAll(".overlay:not(.leaving)").length === 1,
-		JSON.stringify({ idle: idleSelect, open: openSelect, actions: actionsRect, more: moreRect }));
-	const openMenu = async (id: number | undefined) => {
+		&& !document.querySelector(".action-menu") && Boolean(document.querySelector("#chat-menu"))
+		&& document.querySelectorAll("#chat-menu .chat-inline-actions").length === 1);
+	const openRowActions = async (id: number | undefined) => {
 		const row = `.chat-item[data-id="${id}"]`;
-		if (!document.querySelector(".action-menu")) click(`${row} [data-action="more"]`);
-		await until(() => document.querySelector(".action-menu [data-action='rename']"));
+		await until(() => document.querySelector(`${row} [data-action="more"]`) || undefined);
+		if (!document.querySelector(`${row} .chat-inline-actions`)) click(`${row} [data-action="more"]`);
+		await until(() => document.querySelector(`${row} .chat-inline-actions [data-action='rename']`) || undefined);
 	};
 	const renamedId = engine.chats.chats.value[0]?.id;
 	const originalTitle = engine.chats.chats.value[0]?.title ?? "";
 	const renamedRow = document.querySelector(`.chat-item[data-id="${renamedId}"]`);
-	await openMenu(renamedId);
-	click('.action-menu [data-action="rename"]');
-	await until(() => document.querySelector(".rename-input"));
-	const rename = document.querySelector<HTMLInputElement>(".rename-input")!;
+	await openRowActions(renamedId);
+	click(`.chat-item[data-id="${renamedId}"] .chat-inline-actions [data-action="rename"]`);
+	await until(() => document.querySelector(`.chat-item[data-id="${renamedId}"] .rename-input`) || undefined);
+	const rename = document.querySelector<HTMLInputElement>(`.chat-item[data-id="${renamedId}"] .rename-input`)!;
 	rename.value = "Panel smoke title";
 	rename.dispatchEvent(new Event("input", { bubbles: true }));
 	rename.focus();
 	rename.setSelectionRange(6, 11);
 	const resetId = await createNamedChat(engine, "Panel smoke reset");
-	await until(() => document.querySelector(`.chat-item[data-id="${resetId}"] [data-action="more"]`) !== null);
+	await until(() => document.querySelector(`.chat-item[data-id="${resetId}"] [data-action="more"]`) !== null || undefined);
 	const realNow = Date.now;
 	Date.now = () => realNow() + 2 * 86_400_000;
 	let regrouped = false;
 	try {
 		await engine.chats.renameChat({ id: resetId, title: "Panel smoke reset updated" }, BACKGROUND_CONTEXT);
-		await until(() => document.querySelector(`.chat-item[data-id="${resetId}"] .chat-title`)?.textContent === "Panel smoke reset updated");
-		regrouped = document.querySelector("#chat-drawer h3")?.textContent === t("chat.group.week");
+		await until(() => document.querySelector(`.chat-item[data-id="${resetId}"] .chat-title`)?.textContent === "Panel smoke reset updated" || undefined);
+		regrouped = document.querySelector("#chat-menu .chat-group-head")?.textContent === t("chat.group.week");
 	} finally { Date.now = realNow; }
 	step("live chat updates preserve row identity, rename drafts and the caret across day groups", regrouped && document.querySelector(`.chat-item[data-id="${renamedId}"]`) === renamedRow
 		&& document.querySelector(".rename-input") === rename && rename.value === "Panel smoke title"
 		&& document.activeElement === rename && rename.selectionStart === 6 && rename.selectionEnd === 11);
-	click('[data-action="save"]');
-	await until(() => engine.chats.chats.value.find((chat) => chat.id === renamedId)?.title === "Panel smoke title" && !document.querySelector(".rename-input"));
+	click(`.chat-item[data-id="${renamedId}"] [data-action="save"]`);
+	await until(() => engine.chats.chats.value.find((chat) => chat.id === renamedId)?.title === "Panel smoke title" && !document.querySelector(".rename-input") && document.activeElement === searchInput() || undefined);
 	await engine.chats.renameChat({ id: renamedId!, title: originalTitle }, BACKGROUND_CONTEXT);
-	step("chat titles can be edited inline without leaving the drawer", document.querySelector("#chat-drawer") !== null);
-	await openMenu(resetId);
-	click('.action-menu [data-action="reset"]');
-	const confirmReset = await until(() => document.querySelector<HTMLButtonElement>(".confirm-action"));
+	step("chat titles can be edited inline without closing the menu", Boolean(document.querySelector("#chat-menu")) && document.activeElement === searchInput());
+	await openRowActions(resetId);
+	click(`.chat-item[data-id="${resetId}"] .chat-inline-actions [data-action="reset"]`);
+	const confirmReset = await until(() => document.querySelector<HTMLButtonElement>(".confirm-action") || undefined);
 	const requiresConfirm = document.activeElement?.matches(".confirm-cancel") === true
-		&& document.querySelector("#confirm-subject")?.textContent === t("chat.resetTitle", "Panel smoke reset updated");
+		&& document.querySelector("#confirm-subject")?.textContent === t("chat.resetTitle", "Panel smoke reset updated")
+		&& Boolean(document.querySelector("#chat-menu"));
 	confirmReset.click();
-	await until(() => !document.querySelector(".action-menu"));
-	step("resetting a background chat keeps its row and focus-managed controls", engine.chats.chats.value.some((chat) => chat.id === resetId));
-	step("reset requires confirmation and closes the menu after completion", requiresConfirm
-		&& document.activeElement === document.querySelector(`.chat-item[data-id="${resetId}"] [data-action="more"]`));
-	await openMenu(resetId);
-	click('.action-menu [data-action="rename"]');
-	await until(() => document.querySelector(".rename-input"));
+	await until(() => !document.querySelector(".confirm-dialog") && !document.querySelector(".chat-inline-actions") && document.activeElement === searchInput() || undefined);
+	step("reset requires confirmation above the open menu and restores search focus on completion", requiresConfirm
+		&& engine.chats.chats.value.some((chat) => chat.id === resetId));
+	await openRowActions(resetId);
+	click(`.chat-item[data-id="${resetId}"] .chat-inline-actions [data-action="rename"]`);
+	await until(() => document.querySelector(".rename-input") || undefined);
 	await engine.chats.deleteChat({ id: resetId }, BACKGROUND_CONTEXT);
-	await until(() => !document.querySelector(`.chat-item[data-id="${resetId}"]`));
-	step("a renamed chat removed elsewhere drops its draft and focuses a surviving control", !document.querySelector(".rename-input")
-		&& Boolean(document.activeElement?.closest("#chat-drawer") && document.activeElement.matches("button")),
-		JSON.stringify({ active: document.activeElement?.outerHTML?.slice(0, 240), rows: document.querySelectorAll(".chat-item").length }));
-	click('.chat-item [data-action="more"]');
-	await until(() => document.querySelector(".action-menu"));
+	await until(() => !document.querySelector(`.chat-item[data-id="${resetId}"]`) && !document.querySelector(".rename-input") && document.activeElement === searchInput() || undefined);
+	step("a renamed chat removed elsewhere drops its draft and focuses search", Boolean(document.querySelector("#chat-menu")));
+	const moreBtn = document.querySelector<HTMLButtonElement>('.chat-item [data-action="more"]')!;
+	moreBtn.click();
+	await until(() => document.querySelector(".chat-inline-actions") || undefined);
+	moreBtn.focus();
+	escapeOn(moreBtn);
+	await until(() => !document.querySelector(".chat-inline-actions") && document.activeElement === searchInput() || undefined);
+	step("Escape collapses inline actions without closing the menu", Boolean(document.querySelector("#chat-menu")) && document.activeElement === searchInput());
 	escape();
-	await until(() => !document.querySelector(".action-menu"));
-	step("Escape dismisses only the chat menu and returns focus to its button",
-		Boolean(document.querySelector("#chat-drawer")) && (document.activeElement as HTMLElement)?.dataset.action === "more");
-	escape();
-	await until(() => !document.querySelector("#chat-drawer"));
+	await until(() => !document.querySelector("#chat-menu") || undefined);
 
 	click("#model");
 	await until(() => document.querySelector("#model-menu"));
@@ -314,7 +351,11 @@ export async function testPanel(engine: EngineRefs, origin?: string) {
 	}
 	step("unchanged composer presentation keeps its button subtrees", Boolean(modelIcon && sendIcon) && document.querySelector("#model svg") === modelIcon && document.querySelector("#send svg") === sendIcon);
 
-	const parentTitle = document.querySelector<HTMLElement>("#title")?.textContent ?? "";
+	click("#chats-toggle");
+	const currentRow = await until(() => document.querySelector<HTMLElement>('.chat-item[data-current="true"]'));
+	const parentTitle = currentRow.querySelector(".chat-title")?.textContent ?? "";
+	escape();
+	await until(() => !document.querySelector("#chat-menu") && document.activeElement?.id === "chats-toggle" || undefined);
 	const versionCount = () => engine.chats.chats.value.flatMap((chat) => chat.versions).length;
 	const versionsBefore = versionCount();
 	const userRows = await until(() => {
@@ -335,8 +376,10 @@ export async function testPanel(engine: EngineRefs, origin?: string) {
 	newEdit.dispatchEvent(new Event("input", { bubbles: true }));
 	newEdit.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 	await discard();
-	click("#new-chat");
+	await newChat();
 	await discard();
+	escape();
+	await until(() => !document.querySelector("#chat-menu"));
 	step("cancelling discard keeps inline edits without a sheet", newEdit.isConnected && newEdit.value === "Edited by the panel smoke");
 	click(".user-edit-send");
 	const edited = await until(() => versionCount() === versionsBefore + 1
@@ -348,26 +391,34 @@ export async function testPanel(engine: EngineRefs, origin?: string) {
 		return texts.length === 1 && texts[0] === "Edited by the panel smoke" ? texts : undefined;
 	}, 20_000);
 	step("editing a user message opens a new version and keeps the original",
-		document.querySelector("#title")?.textContent === parentTitle && editedTexts !== undefined
+		edited.title === parentTitle && editedTexts !== undefined
 			&& editedVersion!.fork?.parent === originalVersion!.id,
 		JSON.stringify(engine.chats.chats.value.map((chat) => chat.title)));
 
-	click("#title button");
-	const titleInput = await until(() => document.querySelector<HTMLInputElement>(".viewbar .rename-input"));
-	setInput(".viewbar .rename-input", "Discard title");
-	titleInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-	await until(() => document.activeElement?.matches("#title button"));
-	step("Escape cancels a header rename and restores focus", document.activeElement?.textContent === parentTitle);
-	click("#title button");
-	await until(() => document.activeElement?.matches(".viewbar .rename-input"));
+	click("#chats-toggle");
+	const rowSelect = () => document.querySelector<HTMLButtonElement>(`.chat-item[data-id="${edited.id}"] [data-action="select"]`);
+	await until(() => rowSelect() || undefined);
+	rowSelect()!.focus();
+	rowSelect()!.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true }));
+	await until(() => document.querySelector(".rename-input") || undefined);
+	setInput(".rename-input", "Discard title");
+	document.querySelector<HTMLInputElement>(".rename-input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+	await until(() => !document.querySelector(".rename-input") && document.activeElement?.id === "chat-search" || undefined);
+	step("Escape cancels a menu rename and returns focus to search", Boolean(document.querySelector("#chat-menu")) && document.activeElement?.id === "chat-search");
+	await openRowActions(edited.id);
+	click(`.chat-item[data-id="${edited.id}"] .chat-inline-actions [data-action="rename"]`);
+	await until(() => document.querySelector(".rename-input") || undefined);
 	const sharedTitle = "Shared title " + "long".repeat(80);
-	setInput(".viewbar .rename-input", sharedTitle);
-	click('.viewbar [data-action="save"]');
-	await until(() => document.activeElement?.matches("#title button") && document.activeElement.textContent === sharedTitle);
-	step("header rename updates the chat without expanding the bar", engine.chats.chats.value.find((chat) => chat.id === edited.id)?.title === sharedTitle
-		&& document.querySelector(".viewbar")!.scrollWidth <= innerWidth);
+	setInput(".rename-input", sharedTitle);
+	click(`.chat-item[data-id="${edited.id}"] [data-action="save"]`);
+	await until(() => engine.chats.chats.value.find((chat) => chat.id === edited.id)?.title === sharedTitle
+		&& !document.querySelector(".rename-input") && document.activeElement?.id === "chat-search" || undefined);
+	step("inline menu rename updates the chat without overflowing", rowSelect()?.querySelector(".chat-title")?.textContent === sharedTitle
+		&& document.querySelector("#chat-menu")!.scrollWidth <= document.querySelector("#chat-menu")!.clientWidth);
 	await engine.chats.renameChat({ id: edited.id, title: parentTitle }, BACKGROUND_CONTEXT);
-	await until(() => document.querySelector("#title")?.textContent === parentTitle);
+	await until(() => rowSelect()?.querySelector(".chat-title")?.textContent === parentTitle || undefined);
+	escape();
+	await until(() => !document.querySelector("#chat-menu") || undefined);
 
 	setInput("#prompt", "Draft for the edit");
 	const previous = document.querySelector<HTMLButtonElement>('[data-action="previous-version"]')!;
@@ -386,23 +437,22 @@ export async function testPanel(engine: EngineRefs, origin?: string) {
 		&& !!document.querySelector('[data-action="next-version"]:disabled'));
 	setInput("#prompt", "");
 	click("#chats-toggle");
-	await until(() => document.querySelector(`.chat-item[data-id="${edited.id}"][data-current]`));
-	step("both versions share one drawer row with the original title",
+	await until(() => document.querySelector(`.chat-item[data-id="${edited.id}"][data-current]`) || undefined);
+	step("both versions share one menu row with the original title",
 		[...document.querySelectorAll(".chat-title")].filter((item) => item.textContent === parentTitle).length === 1);
-	await openMenu(edited.id);
-	click('.action-menu [data-action="remove"]');
-	const deletion = await until(() => document.querySelector<HTMLDialogElement>(".confirm-dialog[open]"));
+	await openRowActions(edited.id);
+	click(`.chat-item[data-id="${edited.id}"] .chat-inline-actions [data-action="remove"]`);
+	const deletion = await until(() => document.querySelector<HTMLDialogElement>(".confirm-dialog[open]") || undefined);
 	const wholeChat = deletion.querySelector("#confirm-subject")?.textContent === t("deleteTitle", parentTitle)
 		&& deletion.querySelector(".confirm-action")?.textContent === t("delete");
 	deletion.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
 	deletion.click();
-	await until(() => !document.querySelector(".confirm-dialog"));
-	step("dismissing whole-chat deletion keeps both versions, the drawer and the focused menu item", wholeChat
+	await until(() => !document.querySelector(".confirm-dialog") && document.activeElement?.id === "chat-search" || undefined);
+	step("dismissing whole-chat deletion keeps both versions and the menu open", wholeChat
 		&& engine.chats.chats.value.find((chat) => chat.id === edited.id)?.versions.length === 2
-		&& document.activeElement?.matches('.action-menu [data-action="remove"]') === true && !!document.querySelector("#chat-drawer"));
+		&& document.activeElement?.id === "chat-search" && !!document.querySelector("#chat-menu"));
 	escape();
-	escape();
-	await until(() => !document.querySelector("#chat-drawer"));
+	await until(() => !document.querySelector("#chat-menu") || undefined);
 
 	const fixture = h("div");
 	document.body.append(fixture);

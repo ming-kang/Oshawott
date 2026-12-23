@@ -2,6 +2,7 @@ import { computed, createApp, h, nextTick, shallowRef, type App } from "vue";
 import { ConversationTranscript, type ConversationView, type InboxState, type LiveState, type TranscriptView } from "@earendil-works/pi-durable";
 import type { PanelController } from "../controller.ts";
 import type { PanelStore } from "../store.ts";
+import { TabTracker } from "../tab.ts";
 import { Overlays } from "../overlay.ts";
 import { MessageQueue } from "../queue.tsx";
 import { ThreadScroll } from "../thread-scroll.ts";
@@ -36,7 +37,7 @@ export class TranscriptFixture {
 		const status = this.#status;
 		this.controller = {
 			overlays: new Overlays(), store,
-			scroll: new ThreadScroll(),
+			scroll: new ThreadScroll(), tabs: new TabTracker(),
 			session: { loaded: true, get status() { return status.value; }, opened: { readFile: ({ path }: { path: string }) => actions.readFile(path) } },
 			retry: actions.retry,
 			openSettings: actions.openSettings, openModelMenu: actions.chooseModel,

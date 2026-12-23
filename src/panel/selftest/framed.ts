@@ -1,4 +1,5 @@
 import { ext } from "../../platform/webext.ts";
+import { newChat } from "./chats.ts";
 import { click, input, until } from "./dom.ts";
 
 async function visit(tabId: number, url: string) {
@@ -20,7 +21,7 @@ export async function testFramedPage(origin: string) {
 	const { id, url } = (await ext.tabs.query({})).find((tab) => tab.url?.startsWith(origin))!;
 	try {
 		await visit(id!, new URL("framed", origin.replace(/\/?$/, "/")).href);
-		click("#new-chat");
+		await newChat();
 		input("#prompt", "Click the button");
 		await until(() => document.querySelector<HTMLButtonElement>("#send")?.disabled === false);
 		click("#send");

@@ -35,7 +35,6 @@ const ICONS = {
 	plus: ["M12 5v14", "M5 12h14"],
 	paperclip: ["m8 12 6.5-6.5a3 3 0 0 1 4.2 4.2l-8.4 8.4a5 5 0 0 1-7.1-7.1l8.5-8.5", "m6 14.5 8.5-8.5"],
 	compose: ["M12 20h8", "M15.5 4.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4Z"],
-	menu: ["M4 6.5h16", "M4 12h16", "M4 17.5h10"],
 	sliders: ["M4 7h9", "M19 7h1", "M4 17h3", "M13 17h7", { circle: [16, 7, 2.5] }, { circle: [10, 17, 2.5] }],
 	send: ["M12 19V5.5", "M6 11l6-6 6 6"],
 	stop: [{ rect: [7, 7, 10, 10, 2] }],
@@ -69,6 +68,8 @@ const ICONS = {
 	down: ["M12 5v14", "m6 13 6 6 6-6"],
 	tool: ["M14.7 6.3a4 4 0 0 0-5.4 5.4L3.5 17.5l3 3 5.8-5.8a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4Z"],
 	list: ["M9 6.5h11", "M9 12h11", "M9 17.5h11", "M4.5 6.5h.01", "M4.5 12h.01", "M4.5 17.5h.01"],
+	chats: ["M5.5 4h13A2.5 2.5 0 0 1 21 6.5v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 3.5V17h-1A2.5 2.5 0 0 1 3 14.5v-8A2.5 2.5 0 0 1 5.5 4Z", "M8 8.8h8", "M8 12.4h5"],
+	table: [{ rect: [3.5, 4.5, 17, 15, 2.5] }, "M3.5 9.8h17", "M9.8 9.8v9.7"],
 	form: [{ rect: [4, 4, 16, 16, 2.5] }, "M8 9h8", "M8 13h8", "M8 17h4"],
 	file: ["M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z", "M14 3v6h6", "M8 13h8", "M8 17h5"],
 	folder: ["M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"],
@@ -172,7 +173,7 @@ export function useCombobox<T>(options: ComputedRef<readonly T[]>, pick: (option
 		}
 		event.preventDefault();
 	};
-	return { list, active, navigate };
+	return { list, active, navigate, activate };
 }
 
 export function useAction() {

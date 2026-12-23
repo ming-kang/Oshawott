@@ -1,4 +1,5 @@
 import { sleep } from "../../lib/time.ts";
+import { newChat } from "./chats.ts";
 import { click, until } from "./dom.ts";
 import { closeFile } from "./workspace.ts";
 
@@ -42,9 +43,8 @@ export async function testAttachmentComposer(): Promise<AttachmentTestStep[]> {
 		prompt.value = "Attachment draft";
 		prompt.dispatchEvent(new Event("input", { bubbles: true }));
 		await sleep(300);
-		click("#new-chat");
+		await newChat();
 		await until(() => !prompt.value && chips().length === 0 || undefined);
-		step("a new chat has no rename action", !document.querySelector("#title button"));
 		click("#chats-toggle");
 		await until(() => document.querySelector(".chat-item .chat-select"));
 		click(".chat-item .chat-select");

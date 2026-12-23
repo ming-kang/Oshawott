@@ -37,7 +37,6 @@ export class ThreadScroll {
 			this.#gliding = false;
 			this.jump.value = false;
 		} else if (gap > NEAR_END && !this.#gliding) this.#following = false;
-		document.body.toggleAttribute("data-scrolled", (this.scroller.value?.scrollTop ?? 0) > 2);
 	};
 
 	useInSetup() {

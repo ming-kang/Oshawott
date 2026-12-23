@@ -60,6 +60,6 @@ export async function testWorkspace(): Promise<Step[]> {
 	} catch (error) {
 		step("workspace browser self-test", false, String(error));
 	}
-	click("#chat-tab");
+	if (document.body.dataset.view !== "chat") click("#chat-tab");
 	return steps;
 }
