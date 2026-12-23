@@ -29,6 +29,7 @@
     "@earendil-works/pi-codemode": "1.11.0",
     "@earendil-works/pi-durable": "1.11.0",
     "@earendil-works/pi-schema": "1.11.0",
+    "@everruns/bashkit-wasm": "0.25.0",
     "highlight.js": "11.13.0",
     "katex": "0.19.1",
     "mermaid": "12.4.1",

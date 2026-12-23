@@ -15,6 +15,7 @@ import { IndexedDbCredentialStore } from "./credentials.ts";
 import { IndexedDbModelsStore } from "./models-store.ts";
 import { type Engine, startEngine } from "./engine.ts";
 import { type FrameId, withBrowser, withPage } from "./remotes.ts";
+import { createShell, workerRunner } from "./shell/shell.ts";
 import { ChatFiles } from "./workspace/chat-files.ts";
 import { Workspace } from "./workspace/workspace.ts";
 
@@ -86,6 +87,7 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 	}
 
 	const sandbox = workerCodemodeSandbox(new URL("codemode-worker.js", location.href));
+	const shell = createShell(workerRunner(new URL("bash-worker.js", location.href)));
 	const workspace = await Workspace.open({ content: await ContentStore.open() });
 	engine = await startEngine(
 		{
@@ -95,6 +97,7 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 			modelsStore,
 			oauth: BROWSER_OAUTH,
 			workspace,
+			shell,
 			legacyFiles: "oshawott-files",
 			broker: (ctx) => options.broker(ctx, brokers),
 			tab: (frame, ctx) =>
@@ -113,7 +116,7 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 		(globalThis as { oshawott?: unknown }).oshawott = {
 			engine,
 			codemode: (code: string) => sandbox.execute(code),
-			files: (chat: number) => new ChatFiles({ workspace, chat }),
+			files: (chat: number) => new ChatFiles({ workspace, chat, shell }),
 			page: (tabId: number, method: string, args: { files?: { data: unknown }[] }, frameId = 0) => {
 				for (const file of args.files ?? []) file.data = new Uint8Array(Object.values(file.data as object));
 				return withPage(host, { tabId, frameId }, context, (page) => invoke(page, method, args));

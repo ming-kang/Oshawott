@@ -1,5 +1,6 @@
 import { t } from "../i18n/index.ts";
 import type { IconName } from "../ui.ts";
+import { bashView } from "./bash.ts";
 import { codemodeView } from "./codemode.ts";
 import { fileViews } from "./files.ts";
 import { pageViews } from "./page.ts";
@@ -12,7 +13,7 @@ interface ToolLook {
 	meta?: string;
 }
 
-const VIEWS: Record<string, ToolView> = { ...pageViews, ...tabViews, ...fileViews, codemode: codemodeView, page_evaluate: { ...codemodeView, label: () => t("tool.evaluate") } };
+const VIEWS: Record<string, ToolView> = { ...pageViews, ...tabViews, ...fileViews, bash: bashView, codemode: codemodeView, page_evaluate: { ...codemodeView, label: () => t("tool.evaluate") } };
 
 export function toolViewFor(name: string): ToolView | undefined {
 	return Object.hasOwn(VIEWS, name) ? VIEWS[name] : undefined;

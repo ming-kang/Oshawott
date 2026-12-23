@@ -158,6 +158,11 @@ export function demoProvider() {
 			const text = textOf(last);
 			return fauxAssistantMessage(last.isError ? fetchFailed(text, zh) : measured(text, zh));
 		}
+		const command = /^\s*\$\s+(.+)/s.exec(requested)?.[1];
+		if (last?.role === "user" && command) return fauxAssistantMessage([fauxToolCall("bash", { command })], { stopReason: "toolUse" });
+		if (last?.role === "toolResult" && last.toolName === "bash") {
+			return fauxAssistantMessage(`${zh ? "命令的输出" : "The command's output"}:\n\n\`\`\`\n${textOf(last).trim()}\n\`\`\``);
+		}
 		if (last?.role === "user" && url) {
 			return fauxAssistantMessage(
 				[

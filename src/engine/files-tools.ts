@@ -1,6 +1,6 @@
 import { defineExtension, defineTool, type Extension, section, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
-import { createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
+import { createBashTool, createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
 import { arr, bool, int, map, num, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { TOOL_PREVIEW_CHARS, type ToolDetails } from "../contracts/tool-details.ts";
 import { readBody } from "../lib/bytes.ts";
@@ -9,6 +9,7 @@ import { MAX_FETCH_PREVIEW_BYTES } from "../lib/file-limits.ts";
 import { sized } from "../lib/text.ts";
 import { approval, withdrawApproval } from "./approvals.ts";
 import { forgiving } from "./forgiving.ts";
+import { DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS } from "./shell/shell.ts";
 import { chatFiles } from "./workspace/chat-files.ts";
 
 const STALLED_MS = 60_000;
@@ -52,6 +53,23 @@ const writeTool = {
 		if (result.kind !== undefined) return result;
 		return { ...result, details: { kind: "write", bytes: byteLength(args[0].content) } satisfies ToolDetails };
 	},
+};
+
+const bash = createBashTool();
+const bashTool = {
+	...bash,
+	description:
+		"Run a Bash command on the files. It starts in /workspace; nothing but files is kept between calls. " +
+		"There is no network (use fetch) and no python, node or git; besides the usual Unix commands there are rg, jq, awk, sed, diff, patch, tar, gzip, zip, unzip, bc. " +
+		"For a file over 64 MiB start the pipe with `cat FILE |`; head, tail and wc take one of any size. " +
+		"Returns stdout and stderr together, their end when they are long, with the path of a file that has all of it.",
+	parameters: obj({
+		command: str({ description: "Bash command to run." }),
+		timeout: opt(num({ description: `Seconds, default ${DEFAULT_TIMEOUT_SECONDS}, at most ${MAX_TIMEOUT_SECONDS}.` })),
+	}),
+	// The timeout is always passed on, for the error that names it.
+	execute: (args: { command: string; timeout?: number }, api: ToolExecutionApi, context: Context) =>
+		bash.execute({ ...args, timeout: Math.min(args.timeout ?? DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS) }, api, context),
 };
 
 function decodeChunk(bytes: Uint8Array, encoding: string, { first, last }: { first: boolean; last: boolean }): { text: string; bytes: number } {
@@ -290,7 +308,7 @@ export function filesExtension(options: FilesToolsOptions): Extension {
 					"The user's attachments of this chat are in /attachments and arrive with <attachment> metadata; read their bytes from the given path instead of asking for their contents. " +
 					"/tmp is this chat's scratch space, deleted with the chat. " +
 					"In a user message, `@path` or `@\"path with spaces\"` names a file or folder relative to /workspace.\n" +
-					"Use read, write and edit to look at and change single files, " +
+					"Use read, write and edit to look at and change single files; bash to search, transform, count, pack or unpack files, also very large ones; " +
 					"and a codemode script for JavaScript and for calling other tools, as in `await tools.read({ path })`. " +
 					"There, `tools.read_text({ path, offset, limit })` gives complete text, including huge single-line JSON: offsets count bytes; concatenate its text chunks until eof. " +
 					"Use fetch for the web (saveTo keeps a whole download as a file; for several URLs at once, Promise.allSettled " +
@@ -299,6 +317,6 @@ export function filesExtension(options: FilesToolsOptions): Extension {
 				{ tag: false },
 			),
 		],
-		tools: [createReadTool(), writeTool, createEditTool(), forgiving(lsTool), forgiving(readTextTool), forgiving(fetchTool(options))],
+		tools: [createReadTool(), writeTool, createEditTool(), forgiving(bashTool), forgiving(lsTool), forgiving(readTextTool), forgiving(fetchTool(options))],
 	});
 }

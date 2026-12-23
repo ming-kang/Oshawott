@@ -20,18 +20,21 @@ const bundles = {
 		"panel.js": ["src/panel/main.ts", "esm"],
 		"page.js": ["src/page/main.ts", "iife"],
 		"codemode-worker.js": ["src/engine/codemode-worker.ts", "esm"],
+		"bash-worker.js": ["src/engine/shell/bash-worker.ts", "esm"],
 	},
 	firefox: {
 		"background.js": ["src/entries/firefox-background.ts", "esm"],
 		"panel.js": ["src/panel/main.ts", "esm"],
 		"page.js": ["src/page/main.ts", "iife"],
 		"codemode-worker.js": ["src/engine/codemode-worker.ts", "esm"],
+		"bash-worker.js": ["src/engine/shell/bash-worker.ts", "esm"],
 	},
 };
 const ICONS = [16, 32, 48, 96, 128].map((size) => `static/icons/icon-${size}.png`);
 const SHARED_STATICS = [
 	"static/panel.html", ...ICONS, "static/icons/mascot.svg", "node_modules/quickjs-wasi/quickjs.wasm",
-	"static/MARKDOWN-NOTICES.txt", "static/fonts/COMMIT-MONO-LICENSE.txt",
+	["node_modules/@everruns/bashkit-wasm/bashkit_wasm_bg.wasm", "bashkit.wasm"],
+	"static/MARKDOWN-NOTICES.txt", "static/fonts/COMMIT-MONO-LICENSE.txt", "static/BASHKIT-LICENSE.txt",
 ];
 const statics = {
 	chromium: ["static/engine.html", ...SHARED_STATICS],
@@ -106,8 +109,8 @@ async function buildTarget(target) {
 	const copies = (async () => {
 		await mkdir(join(out, "icons"), { recursive: true });
 		await Promise.all(statics[target].map((file) => {
-			const name = file.startsWith("static/icons/") ? `icons/${file.split("/").at(-1)}` : file.split("/").at(-1);
-			return copyFile(join(root, file), join(out, name));
+			const [source, name] = typeof file === "string" ? [file, file.split("/").at(-1)] : file;
+			return copyFile(join(root, source), join(out, source.startsWith("static/icons/") ? "icons" : "", name));
 		}));
 	})();
 
@@ -116,7 +119,7 @@ async function buildTarget(target) {
 	await writeFile(join(out, "PANEL-NOTICES.txt"), await panelNotices(panelPackages));
 
 	const sizes = [];
-	for (const file of [...Object.keys(bundles[target]), "quickjs.wasm"]) {
+	for (const file of [...Object.keys(bundles[target]), "quickjs.wasm", "bashkit.wasm"]) {
 		sizes.push(`${file} ${Math.round((await stat(join(out, file))).size / 1024)} KiB`);
 	}
 	for (const file of chunks) sizes.push(`${file.replaceAll("\\", "/").split("/").at(-1)} ${Math.round((await stat(file)).size / 1024)} KiB (lazy)`);

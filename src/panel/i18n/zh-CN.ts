@@ -238,6 +238,7 @@ export const zh: Record<Key, string> = {
 	"tool.scroll": "滚动",
 	"tool.tabs": "列出标签页",
 	"tool.open": "打开标签页",
+	"tool.bash": "执行命令",
 	"tool.code": "运行代码",
 	"tool.read": "读取文件",
 	"tool.write": "写入文件",

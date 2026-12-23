@@ -191,6 +191,7 @@ export const en = {
 	"tool.scroll": "Scroll",
 	"tool.tabs": "List tabs",
 	"tool.open": "Open a tab",
+	"tool.bash": "Run a command",
 	"tool.code": "Run code",
 	"tool.read": "Read a file",
 	"tool.write": "Write a file",
