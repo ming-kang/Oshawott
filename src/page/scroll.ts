@@ -15,7 +15,7 @@ function scrollable(container: Element): boolean {
 	return container === container.ownerDocument.scrollingElement || /^(auto|scroll|overlay)$/.test(own(container).getComputedStyle(container).overflowY);
 }
 
-function scrollChain(start: Element): Element[] {
+export function scrollChain(start: Element): Element[] {
 	const chain: Element[] = [];
 	for (let at: Element | null = start; at; at = parentOf(at)) if (scrollable(at)) chain.push(at);
 	const page = document.scrollingElement ?? document.documentElement;

@@ -73,7 +73,7 @@ export const screenshotTool = (options: BrowserToolsOptions) => defineTool({
 			if (!model?.input.includes("image")) throw new Error("The current model cannot see images: pass saveTo to keep the screenshot as a file instead.");
 		}
 		const region = regionOf(given);
-		const view = await call.read(tabId, (page, context) => page.viewport(context));
+		const view = await call.read({ tabId, frameId: 0 }, (page, context) => page.viewport(context));
 		const { dataUrl } = await call.browser((browser) => browser.capture({ tabId, native: options.nativeInput() }, context));
 		const caption = region ? `Zoom of [${region.join(",")}]` : `Screenshot of the viewport (${view.width}×${view.height} CSS px)`;
 		if (saveTo === undefined) {

@@ -15,7 +15,7 @@ import { type BrowserMembers, blankPage, connectPanel, context, fakeBrowser, fak
 
 type ToolResult = { role: "toolResult"; toolName: string; isError: boolean; details?: unknown; content: { type: string; text?: string }[] };
 
-async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>; page?: Partial<PageMembers>; fetch?: typeof fetch; files?: FileBackend; storage?: Storage; vision?: false; now?: () => number } = {}) {
+async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>; page?: Partial<PageMembers>; frames?: Record<number, Partial<PageMembers>>; fetch?: typeof fetch; files?: FileBackend; storage?: Storage; vision?: false; now?: () => number } = {}) {
 	const opened: string[] = [];
 	const clicks: number[] = [];
 	const broker = await serveBrowser(fakeBrowser({
@@ -33,19 +33,19 @@ async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>
 		},
 		...options.browser,
 	}));
-	const page = (tabId: number) => servePage(tabId, fakePage({
+	const page = (tabId: number, frameId: number) => servePage(tabId, fakePage({
 		click: async () => {
 			clicks.push(tabId);
 			return { done: { detail: "" } };
 		},
-		...options.page,
-	}));
+		...(frameId === 0 ? options.page : options.frames?.[frameId]),
+	}), undefined, frameId);
 	const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", ...(options.vision === false ? { input: ["text"] as ["text"] } : {}) }] });
 	const models = createModels({ credentials: new InMemoryCredentialStore() });
 	models.setProvider(faux.provider);
 	const open = async () => {
 		const engine = await openEngine(broker, {
-			models, files: options.files, storage: options.storage, tab: async (tabId) => linkTo(await page(tabId)), ...(options.fetch ? { fetch: options.fetch } : {}),
+			models, files: options.files, storage: options.storage, tab: async ({ tabId, frameId }) => linkTo(await page(tabId, frameId)), ...(options.fetch ? { fetch: options.fetch } : {}),
 			...(options.now ? { now: options.now } : {}),
 		});
 		return { engine, panel: await connectPanel(engine) };
@@ -308,6 +308,82 @@ test("an action takes its places as refs or points, and as chats from before gav
 		for (const args of [{ from: "b1", to: [4, 5] }, { ref: "b1", toX: 4, toY: 5 }]) assert.equal((await f.call("page_drag", args, 7)).isError, false);
 		assert.deepEqual(places.splice(0), [ref, point, ref, point]);
 		assert.equal((await f.call("page_click", { x: 4 }, 7)).isError, true);
+	} finally {
+		await f.close();
+	}
+});
+
+test("frames from other sites read in place, and actions on their refs go to them and to where they are on the page", async () => {
+	const log: string[] = [];
+	const at = { x: 5, y: 6 };
+	let covered = false;
+	const f = await fixture([tab(7, "shop.example")], {
+		browser: {
+			frames: async ({ refs }) => {
+				const page = { frameId: 0, path: "", url: "https://shop.example/", refs: "a" };
+				return refs === "a" ? [page] : [
+					page, { frameId: 3, path: "1", url: "https://pay.example/", refs: "b" },
+					{ frameId: 4, path: "1.0", url: "https://bank.example/", refs: "c" }, { frameId: 5, path: "2", url: "https://ad.example/" },
+				];
+			},
+			watch: async () => ({}),
+			input: async ({ steps }) => {
+				log.push(`input ${JSON.stringify(steps[0])}`);
+				return {};
+			},
+		},
+		page: {
+			outline: async () => ({ ...pageShowing("main:", "  frame https://pay.example/", "  frame https://ad.example/", "End"), frames: [{ line: 1, path: "1" }, { line: 2, path: "2" }] }),
+			frame: async ({ path, reach }) => {
+				log.push(`page: frame ${path} ${JSON.stringify(reach)}`);
+				return { x: 100, y: 200, ...(covered ? { covered } : {}) };
+			},
+			begin: async () => {
+				log.push("page: begin");
+				return null;
+			},
+			changes: async () => ({ ...blankPage, appeared: ["Thank you"] }),
+		},
+		frames: {
+			3: {
+				outline: async () => ({ ...pageShowing("Card", "frame https://bank.example/"), frames: [{ line: 1, path: "1.0" }] }),
+				frame: async ({ path }) => {
+					log.push(`frame 3: frame ${path}`);
+					return { x: 10, y: 20 };
+				},
+			},
+			4: {
+				outline: async () => ({ ...pageShowing('button "Pay" [c1]'), elements: [{ ref: "c1", role: "button", name: "Pay" }] }),
+				click: async ({ native }) => {
+					log.push(native ? "frame 4: click natively" : "frame 4: click");
+					return native ? { aim: { detail: "Clicked.", at } } : { done: { detail: "Clicked." } };
+				},
+				changes: async () => ({ ...blankPage, appeared: ["Paying"] }),
+			},
+			5: { outline: async () => { throw new Error("blocked"); } },
+		},
+	});
+	try {
+		const seen = await f.call("page_snapshot", {}, 7);
+		assert.ok(textOf(seen).endsWith([
+			"main:", "  frame https://pay.example/:", "    Card", "    frame https://bank.example/:", '      button "Pay" [c1]', "  frame https://ad.example/", "End",
+		].join("\n")), textOf(seen));
+
+		const clicked = await f.call("page_click", { at: "c1" }, 7);
+		assert.deepEqual(log.splice(0).filter((line) => !line.endsWith("begin")), [
+			"frame 4: click natively", "frame 3: frame 1.0", 'page: frame 1 [{"x":15,"y":26}]', 'input {"kind":"move","x":115,"y":226}',
+		]);
+		assert.match(textOf(clicked), /New on the page:\n  Thank you\n  Paying/);
+
+		covered = true;
+		await f.call("page_click", { at: "c1" }, 7);
+		assert.equal(log.at(-1), "frame 4: click");
+
+		const apart = await f.call("page_drag", { from: "a1", to: "c1" }, 7);
+		assert.ok(apart.isError && /different frames/.test(textOf(apart)));
+
+		await f.settings.setPreference({ key: "confirmActions", enabled: true }, context);
+		await f.call("page_click", { at: "c1" }, 7, () => f.decide("allow", ({ site, origin }) => assert.deepEqual([site, origin], ["bank.example", "https://bank.example"])));
 	} finally {
 		await f.close();
 	}

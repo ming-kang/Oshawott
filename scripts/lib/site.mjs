@@ -93,6 +93,12 @@ export const NATIVE_PAGE = `<!doctype html><title>Native fixture</title>
 <iframe title="Payment" src="FRAME_ORIGIN/native-frame" style="display:block;width:320px;height:40px;border:1px solid #888"></iframe>
 <pre id="log"></pre><script>function log(t){document.getElementById('log').textContent+=t+' '}</script>`;
 
+export const FRAMED_PAGE = `<!doctype html><title>Framed fixture</title><p style="margin-bottom:1500px">Above</p>
+<iframe title="Checkout" src="FRAME_ORIGIN/framed-inner" style="display:block;width:320px;height:120px;border:5px solid #888;padding:7px"></iframe>
+<p id="paid">Not paid</p><script>onmessage=(event)=>{paid.textContent='Paid by a '+event.data+' press'}</script>`;
+const FRAMED_INNER = `<!doctype html><p style="margin-bottom:400px">Checkout words</p>
+<button onclick="this.replaceWith('Thank you');parent.postMessage(event.isTrusted?'trusted':'scripted','*')">Pay now</button>`;
+
 export const SCROLL_PAGE = `<!doctype html><title>Scroll fixture</title>
 <style>body{margin:0}#pane{height:120px;overflow:auto;border:1px solid #888}#pane p{height:30px;margin:0}</style>
 <div id="pane" aria-label="Messages" onwheel="log('wheel:'+event.isTrusted)">${Array.from({ length: 30 }, (_, i) => `<p>Message ${i}</p>`).join("")}</div>
@@ -163,6 +169,8 @@ export async function testSite({ page = TEST_PAGE, routes = {} } = {}) {
 		if (req.url === "/drawn") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(DRAWN_PAGE);
 		if (req.url === "/scroll") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(SCROLL_PAGE);
 		if (req.url === "/native") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NATIVE_PAGE.replace("FRAME_ORIGIN", `http://localhost:${req.socket.localPort}`));
+		if (req.url === "/framed") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(FRAMED_PAGE.replace("FRAME_ORIGIN", `http://localhost:${req.socket.localPort}`));
+		if (req.url === "/framed-inner") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(FRAMED_INNER);
 		if (req.url === "/native-frame") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end('<!doctype html><body style="margin:0"><input id="card" aria-label="Card number" value="old" style="width:100%;height:100%;box-sizing:border-box">');
 		if (req.method === "POST" && req.url === "/api/save") return res.writeHead(500, { "content-type": "application/json" }).end("{}");
 		if (req.url?.startsWith("/inspect")) {

@@ -45,7 +45,7 @@ test("a panel's prompt runs a page tool on its tab and the answer reaches the pa
 	const engine = await openEngine(broker, {
 		models,
 		pair: portPair,
-		tab: async (tabId) => {
+		tab: async ({ tabId }) => {
 			tabResolves.push(tabId);
 			return linkTo(page, portPair);
 		},
@@ -114,7 +114,7 @@ test("a panel's prompt runs a page tool on its tab and the answer reaches the pa
 	await until(() => (chats.chats.value.length === 1 ? true : undefined), "the second chat removed");
 	secondChat.release();
 
-	await assert.rejects(panel.get(Page, { tabId: 7 }, context, { readyTimeout: 500 }), /forbidden|refus|not/i);
+	await assert.rejects(panel.get(Page, { tabId: 7, frameId: 0 }, context, { readyTimeout: 500 }), /forbidden|refus|not/i);
 
 	chat.release();
 	for (const reference of [chats, settings, providers]) reference.release();

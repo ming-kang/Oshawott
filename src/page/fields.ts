@@ -73,7 +73,7 @@ function replaceContent(target: HTMLElement, text: string) {
 export function typeText({ ref, text, submit, native }: { ref?: string; text: string; submit: boolean; native: boolean }) {
 	const focused = ref === undefined ? focusedElement() : null;
 	if (focused && foreignFrame(focused)) {
-		if (!native) throw new Error("The keyboard focus is inside another site's frame: only native input types there (Chromium, with native input on).");
+		if (!native) throw new Error("The keyboard focus is inside a frame from another site: pass the ref of the field in it.");
 		return { aim: { detail: "Typed into the focused field of a frame from another site.", selectAll: true } };
 	}
 	const target = ref === undefined ? focusedField(focused) : fieldFor(actedOn(ref));

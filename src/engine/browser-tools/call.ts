@@ -1,6 +1,6 @@
 import type { MutableModels } from "@earendil-works/pi-ai";
 import type { ToolExecutionApi, ToolPark } from "@earendil-works/pi-durable";
-import type { Browser, Dialog, Tab } from "../../contracts/browser.ts";
+import type { Browser, Dialog, Frame, Tab } from "../../contracts/browser.ts";
 import type { Principal } from "../../contracts/hosts.ts";
 import type { Page } from "../../contracts/page.ts";
 import { type Context, type Host, type Reference, withAbortSignal } from "../../lib/chord.ts";
@@ -8,7 +8,7 @@ import { within } from "../../lib/time.ts";
 import { hostOf, httpOrigin, isFileUrl, isHttpUrl, withoutHash } from "../../lib/urls.ts";
 import { approval } from "../approvals.ts";
 import { TargetDoc, type TargetState } from "../docs.ts";
-import { PAGE_ANSWER_MS, withBrowser, withPage } from "../remotes.ts";
+import { type FrameId, PAGE_ANSWER_MS, withBrowser, withPage } from "../remotes.ts";
 import { bindOrigin } from "../target.ts";
 
 export interface BrowserToolsOptions {
@@ -43,7 +43,7 @@ export const prepared = (prepare: (args: Record<string, unknown>) => object) => 
 export const originOf = (url: string): string | undefined => httpOrigin(url) ?? (isFileUrl(url) ? withoutHash(url) : undefined);
 
 function siteOf(url: string): string {
-	if (!isFileUrl(url)) return hostOf(url);
+	if (!isFileUrl(url)) return hostOf(url) || url;
 	const name = new URL(url).pathname.split("/").filter(Boolean).at(-1) ?? "";
 	try {
 		return decodeURIComponent(name) || url;
@@ -74,8 +74,15 @@ export class BrowserCall {
 		return withBrowser(this.#host, this.context, fn);
 	}
 
-	page<T>(tabId: number, fn: (page: PageRef) => Promise<T>): Promise<T> {
-		return withPage(this.#host, tabId, this.context, fn);
+	page<T>(frame: FrameId, fn: (page: PageRef) => Promise<T>): Promise<T> {
+		return withPage(this.#host, frame, this.context, fn);
+	}
+
+	frames(tabId: number, refs?: string): Promise<Frame[]> {
+		return this.browser(async (browser) => {
+			await browser.siteAccess({ tabId }, this.context);
+			return browser.frames({ tabId, refs }, this.context);
+		});
 	}
 
 	target(): Promise<TargetState | undefined> {
@@ -131,8 +138,8 @@ export class BrowserCall {
 		}
 	}
 
-	async read<T>(tabId: number, fn: (page: PageRef, context: Context) => Promise<T>, busyMs = 0): Promise<T> {
-		const answer = await this.page(tabId, (page) => this.answer(tabId, PAGE_ANSWER_MS + busyMs, false, (context) => fn(page, context)));
+	async read<T>(frame: FrameId, fn: (page: PageRef, context: Context) => Promise<T>, busyMs = 0): Promise<T> {
+		const answer = await this.page(frame, (page) => this.answer(frame.tabId, PAGE_ANSWER_MS + busyMs, false, (context) => fn(page, context)));
 		if ("value" in answer) return answer.value;
 		throw new Error(UNANSWERED);
 	}

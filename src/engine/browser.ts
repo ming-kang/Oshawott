@@ -15,7 +15,7 @@ import { IndexedDbModelsStore } from "./models-store.ts";
 import { type Engine, startEngine } from "./engine.ts";
 import { ChatFiles } from "./files.ts";
 import { IndexedDbFileBackend } from "./files-idb.ts";
-import { withBrowser, withPage } from "./remotes.ts";
+import { type FrameId, withBrowser, withPage } from "./remotes.ts";
 
 const ATTACH_TIMEOUT_MS = 10_000;
 const pageLate = (tabId: number) => `The page in tab ${tabId} did not take Oshawott's page script within ${ATTACH_TIMEOUT_MS / 1000} s: ` +
@@ -40,7 +40,8 @@ function holdEngineLock(): Promise<void> {
 
 export async function runEngine(options: BrowserEngineOptions): Promise<Engine> {
 	const context = BACKGROUND_CONTEXT;
-	const tabs = new Arrivals<number>();
+	const tabs = new Arrivals<string>();
+	const frameKey = ({ tabId, frameId }: FrameId) => `${tabId}:${frameId}`;
 	const brokers = new Arrivals<"broker">();
 	let engine: Engine | undefined;
 	const panels: { link: PortLink; instance: string }[] = [];
@@ -50,9 +51,9 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 	// Registered synchronously, before anything awaits: a port that wakes this document must find its listener.
 	ext.runtime.onConnect.addListener((port) => {
 		if (port.name === PORTS.tab) {
-			const tabId = port.sender?.tab?.id;
-			if (tabId === undefined || port.sender?.frameId !== 0) return port.disconnect();
-			tabs.arrive(tabId, portLink(port, lastError));
+			const { tab, frameId } = port.sender ?? {};
+			if (tab?.id === undefined || frameId === undefined) return port.disconnect();
+			tabs.arrive(frameKey({ tabId: tab.id, frameId }), portLink(port, lastError));
 		} else if (port.name === PORTS.panel) {
 			if (!extensionPage(port, "panel.html")) return port.disconnect();
 			const panel = { link: portLink(port, lastError), instance: port.sender?.documentId ?? crypto.randomUUID() };
@@ -92,9 +93,9 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 			oauth: BROWSER_OAUTH,
 			files,
 			broker: (ctx) => options.broker(ctx, brokers),
-			tab: (tabId, ctx) =>
-				tabs.obtain(tabId, ATTACH_TIMEOUT_MS, ctx, () =>
-					withBrowser(engine!.host, ctx, (browser) => browser.attach({ tabId }, ctx)), pageLate(tabId)),
+			tab: (frame, ctx) =>
+				tabs.obtain(frameKey(frame), ATTACH_TIMEOUT_MS, ctx, () =>
+					withBrowser(engine!.host, ctx, (browser) => browser.attach(frame, ctx)), pageLate(frame.tabId)),
 			extensions: [createCodemodeExtension({ sandbox })],
 		},
 		context,
@@ -109,9 +110,9 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 			engine,
 			codemode: (code: string) => sandbox.execute(code),
 			files: (chat: number) => new ChatFiles(files, chat),
-			page: (tabId: number, method: string, args: { files?: { data: unknown }[] }) => {
+			page: (tabId: number, method: string, args: { files?: { data: unknown }[] }, frameId = 0) => {
 				for (const file of args.files ?? []) file.data = new Uint8Array(Object.values(file.data as object));
-				return withPage(host, tabId, context, (page) => invoke(page, method, args));
+				return withPage(host, { tabId, frameId }, context, (page) => invoke(page, method, args));
 			},
 			browser: (method: string, args: object) => withBrowser(host, context, (browser) => invoke(browser, method, args)),
 		};

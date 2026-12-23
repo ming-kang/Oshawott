@@ -27,6 +27,16 @@ export const TabSchema = obj({
 });
 export type Tab = Static<typeof TabSchema>;
 
+const FrameSchema = obj({
+	frameId: int(),
+	/** Its `framePath`. */
+	path: str(),
+	url: str(),
+	/** What the refs its page script gives begin with, once it has one. */
+	refs: opt(str()),
+});
+export type Frame = Static<typeof FrameSchema>;
+
 export const HistoryMove = choice(["back", "forward", "reload"]);
 export type HistoryMove = Static<typeof HistoryMove>;
 
@@ -99,10 +109,15 @@ export const Browser = remote("oshawott.browser", {
 		/** One id per browser session, kept in storage.session; tab ids repeat after a restart, this does not. */
 		session: method(undefined, str()),
 		/**
-		 * Brings the page host of `tabId` up: injects the page bundle when the tab has none. The page then connects
-		 * its Port and the Engine's route to `TabHost({ tabId })` completes.
+		 * Brings the page host of one of the tab's frames up: injects the page bundle when it has none. The page then
+		 * connects its Port and the Engine's route to its `TabHost` completes.
 		 */
-		attach: method(obj({ tabId: int() })),
+		attach: method(obj({ tabId: int(), frameId: int() })),
+		/**
+		 * The documents of a tab that no page script speaks for but their own: the page itself and the frames from another
+		 * site than what is around them. With `refs`, just the page itself when those are its own.
+		 */
+		frames: method(obj({ tabId: int(), refs: opt(str()) }), arr(FrameSchema)),
 		/** Waits for site access to the tab; fails at once while a JavaScript dialog freezes its page. */
 		siteAccess: method(obj({ tabId: int() })),
 		/**

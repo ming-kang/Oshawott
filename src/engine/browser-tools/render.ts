@@ -64,6 +64,7 @@ export function renderReceipt(page: Receipt, titleBefore: string): string[] {
 	else if (page.navigated) lines.push(`The page went to ${page.url} (${page.title}) without loading anew: refs of what is still on it stay valid.`);
 	else if (page.title !== titleBefore) lines.push(`The page is now titled "${page.title}".`);
 	if (page.scrolled) lines.push(page.scrolled);
+	if (page.frameLeft) lines.push("The frame it was in loaded another page or is gone: the refs from it are stale.");
 	const target = page.target;
 	if (page.targetGone) lines.push("The element is no longer on the page.");
 	else if (target && (target.value !== undefined || target.checked !== undefined || target.expanded !== undefined || target.disabled === true)) {

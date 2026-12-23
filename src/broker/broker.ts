@@ -4,6 +4,7 @@ import { type Context, createHost, defineFacet, type Host } from "../lib/chord.t
 import { ext } from "../platform/webext.ts";
 import { Debuggers } from "./cdp.ts";
 import { dialogBlocks } from "./dialogs.ts";
+import { framesOf } from "./frames.ts";
 import { injectPage } from "./inject.ts";
 import { refPrefixes } from "./ref-prefixes.ts";
 import { WebRequests } from "./requests.ts";
@@ -67,10 +68,11 @@ const browserFacet = defineFacet<Principal>((self) => {
 			},
 			capture: async ({ tabId, native }) => ({ dataUrl: await screenshots.capture(tabId, native === true) }),
 			session,
-			attach: async ({ tabId }) => {
-				await injectPage(tabId, nextPrefix);
+			attach: async (frame) => {
+				await injectPage(frame, nextPrefix);
 				return null;
 			},
+			frames: ({ tabId, refs }) => framesOf(tabId, refs),
 			siteAccess: async ({ tabId }, context) => {
 				const dialog = debuggers.openDialog(tabId);
 				if (dialog) throw new Error(dialogBlocks(dialog));

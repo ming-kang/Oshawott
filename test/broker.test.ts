@@ -138,7 +138,7 @@ async function client() {
 	const browser = await host.get(Browser, {}, context);
 	return {
 		siteAccess: (tabId: number, ctx: Context = context) => browser.siteAccess({ tabId }, ctx),
-		attach: (tabId: number) => browser.attach({ tabId }, context),
+		attach: (tabId: number) => browser.attach({ tabId, frameId: 0 }, context),
 		settle: (tabId: number) => browser.settle({ tabId }, context),
 		openTab: (url: string) => browser.openTab({ url }, context),
 		capture: (tabId: number, native = false) => browser.capture({ tabId, native }, context),

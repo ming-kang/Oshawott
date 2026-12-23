@@ -1,6 +1,7 @@
 import { ext } from "../../platform/webext.ts";
 import { testAttachmentComposer } from "./attachments.ts";
 import { click, until } from "./dom.ts";
+import { testFramedPage } from "./framed.ts";
 import { testLocalFilePage } from "./local-file.ts";
 import { type PageCall, pageActions } from "./page-call.ts";
 import { testPageTools } from "./page-tools.ts";
@@ -148,6 +149,8 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 			reopened?.close();
 		}
 		steps.push(...await testToolCards(), ...await testMarkdown(origin), ...await panelTests(origin));
+
+		steps.push(...await testFramedPage(origin));
 
 		const fresh = async (text: string) => {
 			click("#new-chat");

@@ -5,6 +5,12 @@ import type { Context, Contract, GetOptions, Host, ParamsOf, Reference } from ".
 
 type EngineHost = Host<Principal>;
 
+/** A document of a tab: the page itself is frame 0. */
+export interface FrameId {
+	readonly tabId: number;
+	readonly frameId: number;
+}
+
 export const PAGE_ANSWER_MS = 15_000;
 
 async function using<C extends Contract, T>(
@@ -21,7 +27,7 @@ async function using<C extends Contract, T>(
 export const withBrowser = <T>(host: EngineHost, context: Context, fn: (browser: Reference<typeof Browser>) => Promise<T>) =>
 	using(host, Browser, {}, context, fn);
 
-export async function withPage<T>(host: EngineHost, tabId: number, context: Context, fn: (page: Reference<typeof Page>) => Promise<T>): Promise<T> {
-	await withBrowser(host, context, (browser) => browser.siteAccess({ tabId }, context));
-	return using(host, Page, { tabId }, context, fn, { readyTimeout: PAGE_ANSWER_MS });
+export async function withPage<T>(host: EngineHost, frame: FrameId, context: Context, fn: (page: Reference<typeof Page>) => Promise<T>): Promise<T> {
+	await withBrowser(host, context, (browser) => browser.siteAccess({ tabId: frame.tabId }, context));
+	return using(host, Page, frame, context, fn, { readyTimeout: PAGE_ANSWER_MS });
 }

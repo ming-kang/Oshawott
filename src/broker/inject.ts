@@ -1,3 +1,4 @@
+import type { InjectedFrame } from "../platform/injected.ts";
 import { ext } from "../platform/webext.ts";
 import { accessRequired, missingSiteAccess } from "./site-access.ts";
 
@@ -9,23 +10,16 @@ function watchPageErrors(name: string) {
 	addEventListener("unhandledrejection", (event) => send(`Unhandled rejection: ${describe(event.reason)}`));
 }
 
-const injectable = (func: (...args: any[]) => unknown) => func as (...args: never[]) => unknown;
-
-/** Brings the page script up in the tab's document, or has the one already there connect again. */
-export async function injectPage(tabId: number, nextPrefix: () => Promise<string>) {
-	const target = { tabId };
+/** Brings the page script up in a document of the tab, or has the one already there connect again. */
+export async function injectPage({ tabId, frameId }: { tabId: number; frameId: number }, nextPrefix: () => Promise<string>) {
+	const target = { tabId, frameIds: [frameId] };
 	try {
 		const [found] = await ext.scripting.executeScript({ target, func: () => "__oshawottPage" in globalThis });
 		if (found?.result !== true) {
-			const errors = `oshawott-${crypto.randomUUID()}`;
+			const frame: InjectedFrame = { tabId, frameId, errors: `oshawott-${crypto.randomUUID()}`, refs: await nextPrefix() };
 			await Promise.all([
-				ext.scripting.executeScript({
-					target, args: [tabId, errors, await nextPrefix()],
-					func: injectable((tab: number, errors: string, refs: string) => {
-						Object.assign(globalThis, { __oshawottTabId: tab, __oshawottErrors: errors, __oshawottRefs: refs });
-					}),
-				}),
-				ext.scripting.executeScript({ target, world: "MAIN", func: injectable(watchPageErrors), args: [errors] })
+				ext.scripting.executeScript({ target, args: [frame], func: (given: InjectedFrame) => { globalThis.__oshawottFrame = given; } }),
+				ext.scripting.executeScript({ target, world: "MAIN", func: watchPageErrors, args: [frame.errors] })
 					.catch((error: unknown) => console.debug("[oshawott broker] page errors", tabId, error)),
 			]);
 		}

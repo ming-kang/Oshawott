@@ -11,6 +11,8 @@ export const place = (description: string): Schema<Place> => union([
 	arr(num(), { minItems: 2, maxItems: 2, description: "Or a point [x, y] in viewport CSS pixels." }),
 ]);
 
+export const elementOf = (ref: string | undefined): Spot | undefined => (ref === undefined ? undefined : { ref });
+
 export function spotOf(at: Place): Spot {
 	if (typeof at === "string") return { ref: at };
 	const [x = 0, y = 0] = at;

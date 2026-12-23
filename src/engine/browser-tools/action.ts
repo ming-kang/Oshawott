@@ -4,6 +4,7 @@ import type { Performed, Point, Spot } from "../../contracts/page.ts";
 import type { Context, Schema } from "../../lib/chord.ts";
 import { withdrawApproval } from "../approvals.ts";
 import { BrowserCall, type BrowserToolsOptions, type PageRef, prepared, reply, requirePage } from "./call.ts";
+import { type Frames, framesAt, offsetOf } from "./frames.ts";
 import { ActionResult, receiptOf } from "./receipt.ts";
 
 const STALL_MS = 10_000;
@@ -22,11 +23,14 @@ interface NativeInput {
 	input(...steps: InputStep[]): Promise<{ dialog?: Dialog | undefined }>;
 }
 
-type Started = { done: Performed } | { drive(native: NativeInput): Promise<Performance> };
+/** `points`: where in its document it presses. */
+type Started = { done: Performed } | { points: readonly Point[]; drive(native: NativeInput): Promise<Performance> };
 
 interface PageAction {
 	/** What it acts on, named to the user and in the result's details. */
 	readonly on?: Spot | undefined;
+	/** Where it ends, when that is elsewhere. */
+	readonly to?: Spot;
 	/** What it does there, for the question to the user. */
 	readonly does?: string;
 	/** How long the page may be busy with it, beyond what any action takes. */
@@ -34,12 +38,15 @@ interface PageAction {
 	start(page: PageRef, start: { native: boolean; receiptId: string }, context: Context): Promise<Started>;
 }
 
-export function aimed<Aim extends { detail?: string; at?: Point }>(
+export function aimed<Aim extends { detail?: string; at?: Point; from?: Point; to?: Point }>(
 	outcome: { done: Performed } | { aim: Aim }, drive: (aim: Aim, native: NativeInput) => Promise<Performance>,
 ): Started {
 	if ("done" in outcome) return outcome;
 	const { aim } = outcome;
-	return { drive: async (native) => ({ detail: aim.detail, ...await drive(aim, native) }) };
+	return {
+		points: [aim.at, aim.from, aim.to].filter((point) => point !== undefined),
+		drive: async (native) => ({ detail: aim.detail, ...await drive(aim, native) }),
+	};
 }
 
 interface ActionTool<Args extends { tabId?: number }> {
@@ -52,14 +59,24 @@ interface ActionTool<Args extends { tabId?: number }> {
 	plan(args: Args, call: BrowserCall): PageAction | Promise<PageAction>;
 }
 
-async function perform(call: BrowserCall, page: PageRef, tabId: number, action: PageAction, start: { native: boolean; receiptId: string }): Promise<Performance> {
+async function perform(call: BrowserCall, page: PageRef, tabId: number, frames: Frames, action: PageAction, { native, receiptId }: { native: boolean; receiptId: string }): Promise<Performance> {
 	const { context } = call;
-	const answer = await call.answer(tabId, STALL_MS + (action.busyMs ?? 0), start.native, (context) => action.start(page, start, context));
+	const begin = (native: boolean) => call.answer(tabId, STALL_MS + (action.busyMs ?? 0), native, (context) => action.start(page, { native, receiptId }, context));
+	let answer = await begin(native);
+	let offset: Point | undefined;
+	if ("value" in answer && "drive" in answer.value) {
+		offset = await offsetOf(call, tabId, frames, answer.value.points);
+		if (!offset) answer = await begin(false);
+	}
 	if ("dialog" in answer) return { dialog: answer.dialog };
 	if ("silent" in answer) return { detail: STALLED, stalled: true };
 	const started = answer.value;
 	if ("done" in started) return started.done;
-	return started.drive({ page, context, input: (...steps) => call.browser((browser) => browser.input({ tabId, steps }, context)) });
+	const { x, y } = offset!;
+	return started.drive({
+		page, context,
+		input: (...steps) => call.browser((browser) => browser.input({ tabId, steps: steps.map((step) => ("x" in step ? { ...step, x: step.x + x, y: step.y + y } : step)) }, context)),
+	});
 }
 
 export function actionTool<Args extends { tabId?: number }>(options: BrowserToolsOptions, tool: ActionTool<Args>) {
@@ -79,11 +96,15 @@ export function actionTool<Args extends { tabId?: number }>(options: BrowserTool
 			const { tab, note } = located;
 			const { tabId } = tab;
 			requirePage(tab);
-			const element = on && await call.read(tabId, (page, context) => page.describe(on, context));
+			const frames = await framesAt(call, tabId, on, action.to);
+			const at = { tabId, frameId: frames[0].frameId };
+			const element = on && await call.read(at, (page, context) => page.describe(on, context));
 			if (!safe) {
 				const target = element ? `${element.name || element.role} (${element.role})` : tab.title;
 				const park = await call.approve(options.confirmActions(), {
-					tool: name, target: action.does === undefined ? target : `${target}: ${action.does}`, url: tab.url, note,
+					tool: name, target: action.does === undefined ? target : `${target}: ${action.does}`,
+					// Allowing a site does not cover what others put on its pages.
+					url: frames.length > 1 ? frames[0].url : tab.url, note,
 				});
 				if (park) return park;
 			}
@@ -94,9 +115,11 @@ export function actionTool<Args extends { tabId?: number }>(options: BrowserTool
 				call.browser((browser) => browser.watch({ tabId, native }, context)),
 			]);
 			const receiptId = crypto.randomUUID();
-			const { dialog, stalled, ...performed } = await call.page(tabId, (page) =>
-				perform(call, page, tabId, action, { native: native && reason === undefined, receiptId }));
-			const receipt = await receiptOf(call, located, { receiptId, ref: on && "ref" in on ? on.ref : undefined, tabs, cursor, dialog, stalled });
+			await Promise.all(frames.slice(1).map(({ frameId }) =>
+				call.read({ tabId, frameId }, (page, context) => page.begin({ receiptId }, context)).catch(() => undefined)));
+			const { dialog, stalled, ...performed } = await call.page(at, (page) =>
+				perform(call, page, tabId, frames, action, { native: native && reason === undefined, receiptId }));
+			const receipt = await receiptOf(call, located, { frames, receiptId, ref: on && "ref" in on ? on.ref : undefined, tabs, cursor, dialog, stalled });
 			const result: ActionResult = { ok: true, ...performed, ...(receipt ? { page: receipt.page } : {}) };
 			const unavailable = reason && UNAVAILABLE_NOTES[reason];
 			const lines = [performed.detail, ...(receipt?.lines ?? []), unavailable].filter(Boolean).join("\n");

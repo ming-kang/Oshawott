@@ -9,7 +9,7 @@ Oshawott 将 Agent 核心、浏览器操作、用户界面和页面 DOM 拆成�
 | **Engine** | 对话、模型、工具、文件和凭据 | Chromium offscreen 文档；Firefox 事件页 |
 | **Broker** | 标签页、页面脚本注入、截图、原生输入和定时唤醒 | Chromium Service Worker；Firefox 事件页 |
 | **Panel** | 侧边栏中的对话、设置和文件界面 | Chromium side panel；Firefox sidebar |
-| **Page** | 页面工具的 DOM 实现 | 按需注入标签页 |
+| **Page** | 页面工具的 DOM 实现 | 按需注入标签页，其中来自其他网站的 frame 各注入一份 |
 
 ## 连接
 
@@ -47,12 +47,14 @@ sequenceDiagram
     B->>E: 按需启动（Chromium 创建 offscreen 文档）
     Note over E: 取得 Web Lock，打开存储，Harness resume()
     P->>E: 连接 oshawott:panel，发送提示词
-    E->>B: attach(tabId)
+    E->>B: attach(tabId, frameId)
     B->>T: 注入 page.js
     T->>E: 连接 oshawott:tab
-    E->>T: snapshot / click …
+    E->>T: outline / click …
     E-->>P: 对话状态随 Durable 更新
 ```
+
+元素的 ref 以所在文档的前缀开头，Engine 据此把动作发给对应的 frame；frame 内的坐标由外层文档换算成标签页视口的坐标
 
 后台被回收时，Broker 用 alarm `oshawott:wake` 唤醒 Engine，Harness 从最后一次提交继续运行
 

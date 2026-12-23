@@ -1,12 +1,8 @@
 import type { PageElement } from "../contracts/page.ts";
 import { LIMITS } from "../contracts/page-limits.ts";
 import { clip, squash } from "../lib/text.ts";
+import "../platform/injected.ts";
 import { RefTable } from "./refs.ts";
-
-declare global {
-	/** Set before this script runs: what tells this document's refs apart from any other's. */
-	var __oshawottRefs: string | undefined;
-}
 
 export const EDITABLE = "[contenteditable=''], [contenteditable=true], [contenteditable=plaintext-only]";
 export const CAPTIONED = new Set(["submit", "button", "reset"]);
@@ -18,7 +14,7 @@ const INPUT_ROLES: Record<string, string> = {
 /** Their text is what they hold, not what they are called. */
 const FIELD_ROLES = new Set(["textbox", "searchbox", "combobox", "spinbutton"]);
 
-const refs = new RefTable<Element>(globalThis.__oshawottRefs ?? "a");
+const refs = new RefTable<Element>(globalThis.__oshawottFrame?.refs ?? "a");
 export const ref = (target: Element) => refs.show(target, label(target));
 /** The element of a ref, whatever became of it: for reading. */
 export const element = (name: string) => refs.resolve(name);

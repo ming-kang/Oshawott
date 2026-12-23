@@ -26,7 +26,7 @@ async function watchPage(call: BrowserCall, tabId: number, expected: Expected, g
 	for (let slice = 0; ; slice++) {
 		try {
 			const timeoutMs = Math.min(Math.max(0, until - api.now()), MAX_WAIT_MS);
-			const result = await call.read(tabId, (page, context) => page.wait({ expected, gone, timeoutMs }, context), timeoutMs);
+			const result = await call.read({ tabId, frameId: 0 }, (page, context) => page.wait({ expected, gone, timeoutMs }, context), timeoutMs);
 			if (result.ok || api.now() >= until) return result;
 		} catch (error) {
 			const closed = await call.browser((browser) => browser.getTab({ tabId }, context)).then((tab) => tab === null, () => true);
@@ -45,7 +45,7 @@ export const waitTool = (options: BrowserToolsOptions) => defineTool({
 		"stop the wait.",
 	parameters: obj({
 		selector: opt(str({ description: "CSS selector, in the top document only." })),
-		text: opt(str({ minLength: 1 })),
+		text: opt(str({ minLength: 1, description: "Anywhere but in frames from other sites." })),
 		gone: opt(bool({ description: "Wait until it is no longer there." })),
 		timeoutMs: opt(int({ minimum: 0, maximum: MAX_MS, description: `Default ${DEFAULT_MS}; at most a day.` })),
 		tabId,

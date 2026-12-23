@@ -32,8 +32,11 @@ const shown = {
 const OutlineArgs = obj({ ref: opt(str()), selector: opt(str()), links: opt(bool()) });
 export type OutlineArgs = Static<typeof OutlineArgs>;
 
-/** What the page shows, line by line in reading order; `elements` are those the lines name, in the same order. */
-const Outline = obj({ ...shown, lines: arr(str()) });
+/**
+ * What the page shows, line by line in reading order; `elements` are those the lines name. `frames` tells which lines stand
+ * for frames that only a page script of their own can read, by their `framePath`.
+ */
+const Outline = obj({ ...shown, lines: arr(str()), frames: arr(obj({ line: int(), path: str() })) });
 export type Outline = Static<typeof Outline>;
 
 /** The part of an outline a reader asked for: `truncated` when more follows. */
@@ -104,7 +107,7 @@ export const Extraction = obj({
 });
 export type Extraction = Static<typeof Extraction>;
 
-/** In top-viewport CSS pixels. */
+/** In CSS pixels of the viewport, which for a frame from another site is that frame's own. */
 const Point = obj({ x: num(), y: num() });
 export type Point = Static<typeof Point>;
 
@@ -145,14 +148,19 @@ export type Upload = Static<typeof Upload>;
 
 export const Page = remote("oshawott.page", {
 	version: 12,
-	params: { tabId: int() },
-	hostAddress: ({ tabId }) => TabHost({ tabId }),
+	params: { tabId: int(), frameId: int() },
+	hostAddress: TabHost,
 	methods: {
 		outline: method(OutlineArgs, Outline),
 		inspect: method(InspectArgs, Inspection),
 		extract: method(ExtractArgs, Extraction),
 		describe: method(Spot, obj({ role: str(), name: str() })),
 		viewport: method(undefined, obj({ width: num(), height: num(), dpr: num() })),
+		/**
+		 * Where the content of the frame at `path` begins in this viewport. With `reach`, points in the frame, first brings
+		 * them into view; `covered` when a press on one would not land in the frame.
+		 */
+		frame: method(obj({ path: str(), reach: opt(arr(Point)) }), obj({ x: num(), y: num(), covered: opt(bool()) })),
 		/** Until `expected` is on the page or, with `gone`, no longer is. */
 		wait: method(obj({ expected: Expected, gone: bool(), timeoutMs: int({ min: 0, max: MAX_WAIT_MS }) }), obj({ ok: bool(), detail: str() })),
 
@@ -169,6 +177,8 @@ export const Page = remote("oshawott.page", {
 
 		/** What the field holds after native typing, unless it is a password field; `note` is set when the page did not keep `text`. */
 		field: method(obj({ ref: str(), text: str() }), obj({ value: opt(str()), note: opt(str()) })),
+		/** An action begins in another document of the tab, whose `changes` here are wanted too. */
+		begin: method(obj({ receiptId: str() })),
 		/** What changed since the action with this `receiptId` began. */
 		changes: method(obj({ receiptId: str(), ref: opt(str()) }), union([PageChanges, nul()])),
 	},

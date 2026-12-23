@@ -2,29 +2,28 @@ import { Page, PAGE_LINK_LIMITS } from "../contracts/page.ts";
 import { PORTS, type Principal, TabHost } from "../contracts/hosts.ts";
 import { BACKGROUND_CONTEXT, createHost, defineFacet } from "../lib/chord.ts";
 import { type PortLink, portLink } from "../link/port-link.ts";
+import type { InjectedFrame } from "../platform/injected.ts";
 import { ext } from "../platform/webext.ts";
 import { click, hover } from "./click.ts";
 import { drag } from "./drag.ts";
 import { field, press, select, typeText, upload } from "./fields.ts";
+import { frame } from "./frames.ts";
 import { describe, extract, inspect, outlineOf, viewport } from "./read.ts";
 import { Receipts } from "./receipts.ts";
 import { scroll } from "./scroll.ts";
 import { wait } from "./wait.ts";
 
 declare global {
-	// A content script cannot learn its tab id by itself.
-	var __oshawottTabId: number | undefined;
-	var __oshawottErrors: string | undefined;
 	var __oshawottPage: { connect(): void } | undefined;
 }
 
 const context = BACKGROUND_CONTEXT;
 
-async function start(tabId: number) {
+async function start({ tabId, frameId, errors }: InjectedFrame) {
 	const receipts = new Receipts();
-	if (globalThis.__oshawottErrors) receipts.watchErrors(globalThis.__oshawottErrors);
+	receipts.watchErrors(errors);
 	const host = createHost<Principal>({
-		address: TabHost({ tabId }),
+		address: TabHost({ tabId, frameId }),
 		principal: { kind: "tab", tabId },
 		onError: (error) => console.debug("[oshawott page]", error),
 	});
@@ -41,6 +40,7 @@ async function start(tabId: number) {
 							extract: async (args) => extract(args),
 							describe: async (spot) => describe(spot),
 							viewport: async () => viewport(),
+							frame,
 							wait,
 							click: receipts.track(click),
 							hover: receipts.track(hover),
@@ -51,6 +51,7 @@ async function start(tabId: number) {
 							select: receipts.track(select),
 							upload: receipts.track(upload),
 							field: async (args) => field(args),
+							begin: receipts.track(() => null),
 							changes: (args) => receipts.changes(args),
 						};
 					});
@@ -76,4 +77,4 @@ async function start(tabId: number) {
 }
 
 if (globalThis.__oshawottPage) globalThis.__oshawottPage.connect();
-else if (typeof globalThis.__oshawottTabId === "number") void start(globalThis.__oshawottTabId);
+else if (globalThis.__oshawottFrame) void start(globalThis.__oshawottFrame);

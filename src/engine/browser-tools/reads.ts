@@ -3,10 +3,10 @@ import { bool, int, obj, opt, type Schema, str } from "@earendil-works/pi-schema
 import { type ExtractArgs, extractArgs, Extraction, type InspectArgs, inspectArgs, type InspectedElement, Inspection, type OutlineArgs, Snapshot } from "../../contracts/page.ts";
 import { LIMITS } from "../../contracts/page-limits.ts";
 import { TOOL_PREVIEW_CHARS, type ToolDetails } from "../../contracts/tool-details.ts";
-import type { Context } from "../../lib/chord.ts";
 import { clip } from "../../lib/text.ts";
-import { BrowserCall, type BrowserToolsOptions, type PageRef, prepared, reply, requirePage } from "./call.ts";
-import { tabId } from "./params.ts";
+import { BrowserCall, type BrowserToolsOptions, prepared, reply, requirePage } from "./call.ts";
+import { framesAt, inPage, outlineOf } from "./frames.ts";
+import { elementOf, tabId } from "./params.ts";
 import { renderInspect, renderSnapshot } from "./render.ts";
 import { SNAPSHOT_CHARS, snapshotOf, type SnapshotWindow } from "./snapshot.ts";
 
@@ -18,7 +18,7 @@ interface ReadTool<Args, Result> {
 	prepare?(args: object): object;
 	/** Durable's tool `callers`: by default the model and code mode scripts. */
 	readonly callers?: readonly ("model" | "tools")[];
-	read(page: PageRef, args: Args, context: Context): Promise<Result>;
+	read(call: BrowserCall, tabId: number, args: Args): Promise<Result>;
 	render(result: Result): string;
 	details(result: Result): ToolDetails;
 }
@@ -35,7 +35,7 @@ function readTool<Args, Result>(options: BrowserToolsOptions, { name, descriptio
 			const call = new BrowserCall(options, api, context);
 			const { tab, note } = await call.locate(named);
 			requirePage(tab);
-			const found = await call.read(tab.tabId, (page, context) => read(page, args as Args, context));
+			const found = await read(call, tab.tabId, args as Args);
 			return { output: reply(note, render(found)), structuredOutput: found as never, details: details(found) };
 		},
 	});
@@ -82,7 +82,7 @@ export const pageReads = (options: BrowserToolsOptions) => [
 		description:
 			"Read the page as an outline in reading order: its text, headings, lists, table rows (`a | b`) and regions, with " +
 			"what there is to act on in place, as `button \"Add to cart\" [b12]`, where b12 is its ref. It reaches into page " +
-			"components and same-origin frames; a `frame` line stands for a frame from another site, which is not read.",
+			"components and frames; a `frame` line with nothing below it stands for one that could not be read.",
 		parameters: obj({
 			ref: opt(str({ description: "Read only this element." })),
 			selector: opt(str({ description: "Read only the first match of this CSS selector in the top document." })),
@@ -94,7 +94,7 @@ export const pageReads = (options: BrowserToolsOptions) => [
 		}),
 		prepare: ({ structure: _dropped, ...args }: { structure?: unknown }) => args,
 		result: Snapshot,
-		read: async (page, { ref, selector, links, ...window }, context) => snapshotOf(await page.outline({ ref, selector, links }, context), window),
+		read: async (call, tabId, { ref, selector, links, ...window }) => snapshotOf(await outlineOf(call, tabId, { ref, selector, links }), window),
 		render: renderSnapshot,
 		details: snapshotDetails,
 	}),
@@ -103,7 +103,10 @@ export const pageReads = (options: BrowserToolsOptions) => [
 		description: "Read the HTML, attributes, computed styles and box, in viewport CSS pixels, of elements, each with its ref.",
 		parameters: obj({ ...inspectArgs, tabId }),
 		result: Inspection,
-		read: (page, args, context) => page.inspect(args, context),
+		read: async (call, tabId, args) => {
+			const frames = await framesAt(call, tabId, elementOf(args.ref));
+			return inPage(call, tabId, frames, await call.read({ tabId, frameId: frames[0].frameId }, (page, context) => page.inspect(args, context)));
+		},
 		render: renderInspect,
 		details: inspectDetails,
 	}),
@@ -115,7 +118,10 @@ export const pageReads = (options: BrowserToolsOptions) => [
 		parameters: obj({ ...extractArgs, tabId }),
 		result: Extraction,
 		callers: ["tools"],
-		read: (page, args, context) => page.extract(args, context),
+		read: async (call, tabId, args) => {
+			const [{ frameId }] = await framesAt(call, tabId, elementOf(args.ref));
+			return call.read({ tabId, frameId }, (page, context) => page.extract(args, context));
+		},
 		render: ({ items, matched, truncated, url }) => `Extracted ${items.length} of ${matched} items from ${url}${truncated ? " (truncated)" : ""}.`,
 		details: ({ items, matched, truncated, url }) => ({ kind: "page_extract", url, matched, count: items.length, ...(truncated ? { truncated: true } : {}) }),
 	}),

@@ -34,7 +34,7 @@ export function fakeBrowser(overrides: Partial<BrowserMembers> = {}): BrowserMem
 		listTabs: async () => [], activeTab: async () => null, getTab: async () => null,
 		openTab: unused, navigateTab: unused, activateTab: unused, closeTab: async () => null,
 		settle: unused, capture: unused, session: async () => "test-session",
-		attach: async () => null, siteAccess: async () => null, armWake: async () => null,
+		attach: async () => null, frames: async () => [], siteAccess: async () => null, armWake: async () => null,
 		watch: async ({ native }) => (native ? { reason: "unsupported" as const } : {}), input: unused, dialog: async () => null,
 		answerDialog: unused, releaseNative: async () => null, badge: async () => null,
 		...overrides,
@@ -44,7 +44,7 @@ export function fakeBrowser(overrides: Partial<BrowserMembers> = {}): BrowserMem
 export const blankPage = { url: "https://example.com/", title: "Example" };
 
 export const pageShowing = (...lines: string[]): Outline =>
-	({ ...blankPage, viewport: { height: 800, scrollY: 0, scrollHeight: 800 }, lines, elements: [], truncated: false });
+	({ ...blankPage, viewport: { height: 800, scrollY: 0, scrollHeight: 800 }, lines, elements: [], frames: [], truncated: false });
 
 /** Performs every action with page events. */
 export function fakePage(overrides: Partial<PageMembers> = {}): PageMembers {
@@ -56,9 +56,11 @@ export function fakePage(overrides: Partial<PageMembers> = {}): PageMembers {
 		extract: async () => ({ url: blankPage.url, matched: 0, truncated: false, items: [] }),
 		describe: async () => ({ role: "button", name: "Buy now" }),
 		viewport: async () => ({ width: 1280, height: 800, dpr: 1 }),
+		frame: async () => ({ x: 0, y: 0 }),
 		wait: async () => ({ ok: true, detail: "" }),
 		click: done, hover: done, type: done, press: done, drag: done, scroll: done, select: performed, upload: performed,
 		field: async () => ({}),
+		begin: async () => null,
 		changes: async () => blankPage,
 		...overrides,
 	};
@@ -72,8 +74,8 @@ export async function serveBrowser(members = fakeBrowser(), onError: OnError = i
 	return broker;
 }
 
-export async function servePage(tabId: number, members: PageMembers, onError: OnError = ignore): Promise<Host<Principal>> {
-	const page = createHost<Principal>({ address: TabHost({ tabId }), principal: { kind: "tab", tabId }, onError });
+export async function servePage(tabId: number, members: PageMembers, onError: OnError = ignore, frameId = 0): Promise<Host<Principal>> {
+	const page = createHost<Principal>({ address: TabHost({ tabId, frameId }), principal: { kind: "tab", tabId }, onError });
 	await page.load([{ name: "page", facet: defineFacet<Principal>((host) => {
 		host.serve(Page, () => members);
 	}) }], context);

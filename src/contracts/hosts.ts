@@ -2,7 +2,8 @@ import { hostKind, int } from "../lib/chord.ts";
 
 export const EngineHost = hostKind("oshawott.engine");
 export const BrokerHost = hostKind("oshawott.broker");
-export const TabHost = hostKind("oshawott.tab", { tabId: int() });
+/** The page script of one document of a tab: the page itself is frame 0. */
+export const TabHost = hostKind("oshawott.tab", { tabId: int(), frameId: int() });
 
 /** Link-authenticated caller identity; callers do not assert it themselves. */
 export type Principal =

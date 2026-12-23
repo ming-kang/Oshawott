@@ -42,7 +42,7 @@ try {
 
 	const chip = await until("the tab chip", () => panel.$eval("#tab-chip .name", (n) => n.textContent || undefined));
 	const tabId = await panel.evaluate(async (url) => (await chrome.tabs.query({ url: `${url}*` }))[0]?.id, site.url);
-	const callPage = (target, id, method, args) => evaluateIn(target, `oshawott.page(${id}, ${JSON.stringify(method)}, ${JSON.stringify(args)})`);
+	const callPage = (target, id, method, args, frameId = 0) => evaluateIn(target, `oshawott.page(${id}, ${JSON.stringify(method)}, ${JSON.stringify(args)}, ${frameId})`);
 	const snap = await callPage(offscreen, tabId, "outline", {});
 	const input = snap.elements.find((e) => e.role === "textbox");
 	const button = snap.elements.find((e) => e.name === "Go");
@@ -212,6 +212,8 @@ try {
 	step("after the offscreen document closed, the panel works on the next Engine", chats === 3, `${chats} chats kept`);
 	await panel.keyboard.press("Escape");
 
+	for (const { name, ok, detail } of await panel.evaluate((origin) => globalThis.__oshawottTest.framed(origin), site.url)) step(name, ok && !detail.includes("scripted"), detail);
+
 	const fresh = async (text) => {
 		await panel.click("#new-chat");
 		await until("a fresh chat", () => panel.$eval("#files-toggle", (button) => button.hidden || undefined));
@@ -310,8 +312,16 @@ try {
 	await call("input", { steps: press({ x: x + 20, y: y + height / 2 }) });
 	const focusInFrame = await aim("type", { text: "4242", submit: false });
 	await call("input", { steps: [{ kind: "key", key: "a", command: "selectAll" }, { kind: "text", text: "4242" }] });
-	const card = await nativeTab.frames().find((each) => each.url().includes("/native-frame")).$eval("#card", (input) => input.value);
+	const cardNumber = () => nativeTab.frames().find((each) => each.url().includes("/native-frame")).$eval("#card", (input) => input.value);
+	const card = await cardNumber();
 	step("a frame from another site: the snapshot lists it, a native click focuses it, typing without a ref replaces its field", framed.startsWith("frame http://localhost") && focusInFrame.selectAll === true && card === "4242", `${framed}; field “${card}”`);
+
+	await nativeTab.focus("#field");
+	const { frameId } = (await call("frames")).find((each) => each.path === "0");
+	const [cardField] = (await callPage(engine, nativeId, "outline", {}, frameId)).elements;
+	await callPage(engine, nativeId, "type", { native: true, receiptId: "framed", ref: cardField.ref, text: "5353", submit: false }, frameId);
+	await call("input", { steps: [{ kind: "text", text: "5353" }] });
+	step("native typing reaches a field in a frame from another site by its ref", await cardNumber() === "5353" && !(await log()).includes("5353"), `field “${await cardNumber()}”`);
 
 	const confirmed = await click("Ask");
 	const blocked = await call("siteAccess").then(() => "allowed", (error) => error.message.split("\n")[0]);

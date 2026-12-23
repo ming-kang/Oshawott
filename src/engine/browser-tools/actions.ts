@@ -9,13 +9,11 @@ import { MAX_FILE_BYTES } from "../../lib/file-limits.ts";
 import { chatFiles } from "../files.ts";
 import { actionTool, aimed } from "./action.ts";
 import type { BrowserToolsOptions } from "./call.ts";
-import { place, spotOf, tabId } from "./params.ts";
+import { elementOf, place, spotOf, tabId } from "./params.ts";
 
 const TRANSFER_MS = 60_000;
 const DRAG_STEPS = 8;
 const QUOTED = 80;
-
-const elementOf = (ref: string | undefined) => ref === undefined ? undefined : { ref };
 
 function clickSteps(at: Point, button: MouseButton, count: number, modifiers: Modifiers | undefined): InputStep[] {
 	const steps: InputStep[] = [{ kind: "move", ...at, modifiers }];
@@ -65,10 +63,7 @@ export const pageActions = (options: BrowserToolsOptions) => [
 			"Type into a text field or editable element, replacing what it holds. The result gives the value the field then has, " +
 			"which the page may have reformatted or rejected. Dropdowns take page_select, checkboxes page_click.",
 		parameters: obj({
-			ref: opt(str({
-				description: "The field, or a page component that holds one. Default: the field with the keyboard focus, which with " +
-					"native input may be in a frame from another site, after a page_click at a point in it.",
-			})),
+			ref: opt(str({ description: "The field, or a page component that holds one. Default: the field with the keyboard focus." })),
 			text: str(),
 			submit: opt(bool({ description: "Press Enter after it." })),
 			tabId,
@@ -139,6 +134,7 @@ export const pageActions = (options: BrowserToolsOptions) => [
 			const to = spotOf(ends.to);
 			return {
 				on: from,
+				to,
 				start: async (page, start, context) => aimed(await page.drag({ from, to, ...start }, context), (aim, { input }) => input(...dragSteps(aim.from, aim.to))),
 			};
 		},

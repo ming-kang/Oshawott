@@ -1,5 +1,6 @@
 import type { ExtractArgs, Extraction, InspectArgs, InspectedElement, Inspection, InspectPart, Outline, OutlineArgs, Spot } from "../contracts/page.ts";
 import { LIMITS } from "../contracts/page-limits.ts";
+import { framePath } from "../lib/frame-path.ts";
 import { clip, cut, squash, take } from "../lib/text.ts";
 import { hitAt } from "./aim.ts";
 import { controlsOf, indented, lineText, outline } from "./outline.ts";
@@ -34,6 +35,7 @@ export function outlineOf({ links, ...scope }: OutlineArgs): Outline {
 		viewport: { height: innerHeight, scrollY: Math.round(window.scrollY), scrollHeight: document.documentElement.scrollHeight },
 		lines: lines.map((line) => indented(line.depth, lineText(line, links))),
 		elements: elements.map(pageElement),
+		frames: lines.flatMap(({ frame }, line) => (frame?.contentWindow ? [{ line, path: framePath(frame.contentWindow) }] : [])),
 		truncated: truncated || more,
 	};
 }

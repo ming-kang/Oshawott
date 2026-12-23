@@ -21,7 +21,7 @@ import { syncInstructions } from "./instructions.ts";
 import { adoptLegacyDocs } from "./legacy-docs.ts";
 import { LoginSessions, type OAuthSetups } from "./oauth.ts";
 import { Providers } from "./providers.ts";
-import { withBrowser } from "./remotes.ts";
+import { type FrameId, withBrowser } from "./remotes.ts";
 import { ChatTitles, TITLE_TIMEOUT_MS } from "./titles.ts";
 import { browserExtension } from "./browser-tools/extension.ts";
 import { WakeTimer } from "./wake-timer.ts";
@@ -32,7 +32,7 @@ export interface EngineOptions {
 	readonly credentials: CredentialStore;
 	readonly modelsStore?: ModelsStore;
 	readonly broker: (context: Context) => Promise<Link>;
-	readonly tab: (tabId: number, context: Context) => Promise<Link>;
+	readonly tab: (frame: FrameId, context: Context) => Promise<Link>;
 	readonly files: FileBackend;
 	readonly fetch?: typeof fetch;
 	readonly oauth?: OAuthSetups;
@@ -73,9 +73,9 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 		TabHost,
 		{
 			authorize: (principal) => principal.kind === "engine",
-			resolve: async ({ params: { tabId } }, ctx) => ({
-				link: await options.tab(tabId, ctx),
-				principal: { kind: "tab", tabId },
+			resolve: async ({ params: frame }, ctx) => ({
+				link: await options.tab(frame, ctx),
+				principal: { kind: "tab", tabId: frame.tabId },
 				limits: PAGE_LINK_LIMITS,
 			}),
 		},

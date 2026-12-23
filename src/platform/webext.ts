@@ -103,12 +103,14 @@ interface WebExt {
 	};
 	readonly scripting: {
 		executeScript(injection: {
-			target: { tabId: number };
+			target: { tabId: number; frameIds?: number[]; allFrames?: boolean };
+			/** Without waiting for the document to load. */
+			injectImmediately?: boolean;
 			files?: string[];
-			func?: (...args: never[]) => unknown;
+			func?: (...args: any[]) => unknown;
 			args?: unknown[];
 			world?: "ISOLATED" | "MAIN";
-		}): Promise<{ result?: unknown }[]>;
+		}): Promise<{ frameId?: number; result?: unknown }[]>;
 	};
 	readonly alarms: {
 		create(name: string, info: { when: number }): Promise<void> | void;
