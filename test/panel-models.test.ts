@@ -106,7 +106,6 @@ test("panel sends request missing access synchronously only for usable models an
 	const panel = await connectPanel(engine);
 	try {
 		await useModel(panel.settings, faux);
-		await panel.settings.setPreference({ key: "autoTitle", enabled: false }, context);
 		const controller = new PanelController(panel.host);
 		controller.session.attach(panel);
 		await controller.store.attach(panel, async () => {});

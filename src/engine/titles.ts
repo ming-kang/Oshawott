@@ -1,11 +1,11 @@
 import type { MutableModels } from "@earendil-works/pi-ai";
-import { AgentDoc, type ConversationId, type Harness, ProviderDoc, type SubmissionId } from "@earendil-works/pi-durable";
+import type { ConversationId, EntryId, Harness, SubmissionId } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
+import { askFromCache } from "./cached-request.ts";
 import { findVersion } from "./chats.ts";
-import { ChatsDoc, SettingsDoc } from "./docs.ts";
+import { ChatsDoc } from "./docs.ts";
 
-export const TITLE_TIMEOUT_MS = 15_000;
-const TITLE_MAX_TOKENS = 64;
+export const TITLE_TIMEOUT_MS = 60_000;
 const TITLE_REQUEST =
 	"Reply with only a short, specific title for this conversation, in the user's language: at most 48 characters, " +
 	"no quotes, no Markdown, no trailing period. Do not call tools.";
@@ -30,11 +30,13 @@ interface TitleOptions {
 export class ChatTitles {
 	readonly #options: TitleOptions;
 	readonly #closing = new AbortController();
+	readonly #titled = new Set<EntryId>();
 
 	constructor(options: TitleOptions) {
 		this.#options = options;
 	}
 
+	/** Names the chat once its first turn is complete, if this message turns out to belong to that turn. */
 	schedule(id: number, submissionId: SubmissionId) {
 		void this.#run(id as ConversationId, submissionId).catch(() => {});
 	}
@@ -44,43 +46,28 @@ export class ChatTitles {
 	}
 
 	async #run(id: ConversationId, submissionId: SubmissionId) {
-		const { harness } = this.#options;
+		const { harness, models, timeoutMs = TITLE_TIMEOUT_MS } = this.#options;
 		const submission = await harness.submission(submissionId, BACKGROUND_CONTEXT);
-		if (!submission) return;
-		const settled = await submission.wait(BACKGROUND_CONTEXT);
-		if (settled.status !== "done" || settled.type !== "input") return;
+		const settled = await submission?.wait(BACKGROUND_CONTEXT);
+		if (settled?.status !== "done" || settled.type !== "input") return;
 
-		const [target, agent, provider, chats, settings] = await Promise.all([
-			harness.conversation(id, BACKGROUND_CONTEXT),
-			harness.snapshot(AgentDoc, id, BACKGROUND_CONTEXT),
-			harness.snapshot(ProviderDoc, id, BACKGROUND_CONTEXT),
-			harness.snapshot(ChatsDoc, BACKGROUND_CONTEXT),
-			harness.snapshot(SettingsDoc, BACKGROUND_CONTEXT),
-		]);
-		if (!target || !settings?.preferences.autoTitle || findVersion(chats, id)?.chat.name !== null) return;
-		const view = await target.context(BACKGROUND_CONTEXT);
-		const answer = view.entries.find((entry) => entry.id === settled.answer);
-		if (answer?.model?.find((message) => message.role === "assistant")?.stopReason !== "stop") return;
-		const ref = agent?.model;
-		const model = ref ? this.#options.models.getModel(ref.provider, ref.modelId) : undefined;
-		if (!model || this.#closing.signal.aborted) return;
+		const { answer } = settled;
+		const conversation = await harness.conversation(id, BACKGROUND_CONTEXT);
+		if (!conversation || answer === undefined || findVersion(await harness.snapshot(ChatsDoc, BACKGROUND_CONTEXT), id)?.chat.name !== null) return;
+		const { messages } = await conversation.context(BACKGROUND_CONTEXT, { at: answer });
+		const complete = messages.filter((message) => message.role === "assistant" && message.stopReason === "stop");
+		if (complete.length !== 1 || complete[0] !== messages.at(-1)) return;
+		// Messages that steered the first turn settle with the same answer.
+		if (this.#titled.has(answer)) return;
+		this.#titled.add(answer);
 
-		const timeoutMs = this.#options.timeoutMs ?? TITLE_TIMEOUT_MS;
-		const cachePreservingThinking = agent?.thinkingLevel ?? "off";
-		const result = await this.#options.models.completeSimple(model, {
-			messages: [...view.messages, { role: "user", timestamp: Date.now(), content: TITLE_REQUEST }],
-		}, {
-			signal: AbortSignal.any([this.#closing.signal, AbortSignal.timeout(timeoutMs)]),
-			timeoutMs,
-			maxRetries: 0,
-			...(provider?.sessionId === undefined ? {} : { sessionId: provider.sessionId }),
-			...(cachePreservingThinking === "off" ? { maxTokens: TITLE_MAX_TOKENS } : { reasoning: cachePreservingThinking }),
-		});
-		if (this.#closing.signal.aborted || result.stopReason !== "stop" || result.content.some((block) => block.type === "toolCall")) return;
-		const title = generatedTitle(result.content.filter((block) => block.type === "text").map((block) => block.text).join(" "));
+		const text = await askFromCache({
+			docs: harness, models, conversation: id, messages, instruction: TITLE_REQUEST, now: Date.now(),
+			signal: AbortSignal.any([this.#closing.signal, AbortSignal.timeout(timeoutMs)]), timeoutMs,
+		}, BACKGROUND_CONTEXT);
+		const title = text && generatedTitle(text);
 		if (!title) return;
 		await harness.commit(async (tx) => {
-			if (!(await tx.doc(SettingsDoc)).preferences.autoTitle) return;
 			const chat = findVersion(await tx.doc(ChatsDoc), id)?.chat;
 			if (chat?.name === null) chat.name = { by: "model", text: title };
 		}, BACKGROUND_CONTEXT);

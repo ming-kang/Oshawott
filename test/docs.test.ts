@@ -9,7 +9,7 @@ import { context, openEngine, persistentStorage, serveBrowser } from "./support/
 
 const oldDoc = (kind: string, version: number) =>
 	defineDoc<JsonObject>({ kind, version, scope: "session", initial: () => ({}), checkpointWhen: () => true });
-const preferences = { autoTitle: true, autoCompaction: false, autoRetry: true, confirmActions: true };
+const preferences = { autoCompaction: false, autoRetry: true, confirmActions: true };
 
 async function upgrade(write: (old: Harness) => Promise<void>, options: Partial<EngineOptions> = {}) {
 	const storage = persistentStorage();
@@ -47,9 +47,23 @@ test("documents of the first releases migrate on first open, losing no state", a
 		]);
 		assert.deepEqual(await engine.harness.snapshot(SettingsDoc, context), {
 			defaultModel: null, defaultThinkingLevel: "off", busyMode: "steer", instructions: null,
-			preferences: { autoTitle: true, autoCompaction: true, autoRetry: false, confirmActions: false, nativeInput: true, pageCode: false },
+			preferences: { autoCompaction: true, autoRetry: false, confirmActions: false, nativeInput: true, pageCode: false },
 		});
 		assert.deepEqual(await engine.harness.snapshot(TargetDoc, first as never, context), { tabId: 3, opened: [{ tabId: 3, session: "s" }] });
+	} finally {
+		await engine.close();
+	}
+});
+
+test("settings of 0.5 drop the switch for automatic titles and keep the rest", async () => {
+	const kept = { defaultModel: null, defaultThinkingLevel: "high", busyMode: "followUp", instructions: "Mine" };
+	const engine = await upgrade(async (old) => {
+		await old.commit(async (tx) => {
+			Object.assign(await tx.doc(oldDoc("oshawott.settings", 2)), { ...kept, preferences: { autoTitle: false, ...preferences, nativeInput: false, pageCode: true } });
+		}, context);
+	});
+	try {
+		assert.deepEqual(await engine.harness.snapshot(SettingsDoc, context), { ...kept, preferences: { ...preferences, nativeInput: false, pageCode: true } });
 	} finally {
 		await engine.close();
 	}
@@ -73,7 +87,7 @@ test("version groups, settings and pending file deletions of 0.3 migrate once", 
 					{ id: fork, title: "Copied", createdAt: 3, updatedAt: 3, titleSource: "manual", titleInitialized: true, group: root, forkRequestId: "r", fork: { parent: root, at: 3, slot } },
 					{ id: unshownFork, title: "", createdAt: 4, updatedAt: 4, titleSource: "manual", group: unshown, forkRequestId: "s", fork: { parent: unshown, at: null, slot: { chat: unshown, entry: 1 } } },
 				],
-				defaultModel: null, defaultThinkingLevel: "high", busyMode: "followUp", preferences, instructions: "Mine",
+				defaultModel: null, defaultThinkingLevel: "high", busyMode: "followUp", preferences: { autoTitle: true, ...preferences }, instructions: "Mine",
 			});
 			Object.assign(await tx.doc(oldDoc("oshawott.attachment-deletes", 1)), {
 				pending: [{ id: `chat:${deleted}`, chat: deleted }, { id: "a", chat: root, paths: ["/workspace/attachments/old.txt"] }],

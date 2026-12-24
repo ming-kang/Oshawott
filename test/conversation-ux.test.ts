@@ -4,7 +4,7 @@ import {
 	createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, InMemoryCredentialStore, type FauxResponseStep, type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import {
-	AgentDoc, ConversationTranscript, defineExtension, defineTool, type Extension, type InboxState, LiveDoc, type LiveState, ProviderDoc, type Storage,
+	AgentDoc, ConversationTranscript, defineExtension, defineTool, type Extension, type InboxState, LiveDoc, type LiveState, type Storage,
 } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { chatStatus } from "../src/engine/activity.ts";
@@ -20,6 +20,7 @@ async function fixture(responses: FauxResponseStep[], options: {
 	storage?: Storage;
 	workspace?: Workspace;
 	extensions?: readonly Extension[];
+	titles?: true;
 	titleTimeoutMs?: number;
 	now?: () => number;
 } = {}) {
@@ -98,7 +99,6 @@ test("conversation preferences and global instructions survive an Engine restart
 	const storage = persistentStorage();
 	const first = await fixture([], { storage });
 	let id = 0;
-	await first.settings.setPreference({ key: "autoTitle", enabled: true }, context);
 	await first.settings.setPreference({ key: "autoCompaction", enabled: false }, context);
 	await first.settings.setPreference({ key: "autoRetry", enabled: false }, context);
 	await first.settings.setInstructions({ instructions: "Persistent global instructions" }, context);
@@ -107,7 +107,6 @@ test("conversation preferences and global instructions survive an Engine restart
 
 	const second = await fixture([], { storage });
 	try {
-		assert.equal(second.settings.preferences.value.autoTitle, true);
 		assert.equal(second.settings.preferences.value.autoCompaction, false);
 		assert.equal(second.settings.preferences.value.autoRetry, false);
 		assert.equal(second.settings.instructions.value, "Persistent global instructions");
@@ -125,9 +124,9 @@ test("chat metadata and preferences synchronize across panels", async () => {
 	try {
 		const id = await createNamedChat(f.chats, "Before sync");
 		await until(() => other.chats.chats.value.some((chat) => chat.id === id) ? true : undefined, "the second panel's chat");
-		await f.settings.setPreference({ key: "autoTitle", enabled: true }, context);
+		await f.settings.setPreference({ key: "autoRetry", enabled: false }, context);
 		await other.settings.setInstructions({ instructions: "Instructions from panel two" }, context);
-		await until(() => f.settings.preferences.value.autoTitle && f.settings.instructions.value === "Instructions from panel two" ? true : undefined, "shared preferences");
+		await until(() => !other.settings.preferences.value.autoRetry && f.settings.instructions.value === "Instructions from panel two" ? true : undefined, "shared preferences");
 		await other.chats.renameChat({ id, title: "After sync" }, context);
 		await until(() => versionSummary(f.chats, id)?.title === "After sync" ? true : undefined, "the renamed title in panel one");
 	} finally {
@@ -143,7 +142,6 @@ test("global instructions reach real requests and preferences and manual titles 
 		return fauxAssistantMessage(`Answer ${index + 1}`);
 	}));
 	try {
-		assert.equal(f.settings.preferences.value.autoTitle, false, "automatic titles are opt-in");
 		assert.equal(f.settings.preferences.value.autoCompaction, true);
 		assert.equal(f.settings.preferences.value.autoRetry, true);
 		await f.settings.setInstructions({ instructions: "Always mention the otter checklist." }, context);
@@ -170,7 +168,7 @@ test("global instructions reach real requests and preferences and manual titles 
 		await until(() => versionSummary(f.chats, id)?.title === "A manual title" ? true : undefined, "the manual rename");
 		await f.chats.renameChat({ id, title: "  " }, context);
 		await until(() => versionSummary(f.chats, id)?.title === "First question" ? true : undefined, "the empty-title fallback");
-		assert.equal(f.faux.state.callCount, 2, "neither settings nor renames generate hidden title requests");
+		assert.equal(f.faux.state.callCount, 2, "neither settings nor renames ask the model anything");
 	} finally {
 		await f.close();
 	}
@@ -179,15 +177,9 @@ test("global instructions reach real requests and preferences and manual titles 
 test("automatic titles run once after a normal first answer and never overwrite a manual rename", async () => {
 	const titleStarted = deferred();
 	const releaseTitle = deferred();
-	let titleRequest: TranscriptContext | undefined;
-	let titleOptions: { maxRetries?: number; maxTokens?: number; sessionId?: string } | undefined;
 	const f = await fixture([
 		fauxAssistantMessage("Use the reset button in settings."),
-		(request, options) => {
-			titleRequest = request;
-			titleOptions = options;
-			return fauxAssistantMessage("Title: \"Reset onboarding\"");
-		},
+		() => fauxAssistantMessage("Title: \"Reset onboarding\""),
 		fauxAssistantMessage("The second answer."),
 		async () => {
 			titleStarted.resolve();
@@ -195,9 +187,10 @@ test("automatic titles run once after a normal first answer and never overwrite 
 			return fauxAssistantMessage("Generated too late");
 		},
 		fauxAssistantMessage("Model failed", { stopReason: "error", errorMessage: "injected failure" }),
-	]);
+		fauxAssistantMessage("It works now."),
+		fauxAssistantMessage("Named after the retry"),
+	], { titles: true });
 	try {
-		await f.settings.setPreference({ key: "autoTitle", enabled: true }, context);
 		await f.settings.setPreference({ key: "autoRetry", enabled: false }, context);
 		const first = await f.chats.createChat({}, context);
 		const firstChat = await f.chat(first);
@@ -205,16 +198,6 @@ test("automatic titles run once after a normal first answer and never overwrite 
 		const title = await until(() => versionSummary(f.chats, first)?.title === "Reset onboarding" ? true : undefined, "the generated title");
 		assert.equal(title, true);
 		assert.equal(f.faux.state.callCount, 2, "one conversation request and one title request");
-		const target = await f.engine.harness.conversation(first as never, context);
-		const view = await target!.context(context);
-		assert.deepEqual(titleRequest?.messages.slice(0, -1), view.messages);
-		const last = titleRequest?.messages.at(-1);
-		assert.equal(last?.role, "user");
-		assert.match(JSON.stringify(last?.content), /short, specific title/);
-		const provider = await f.engine.harness.snapshot(ProviderDoc, first as never, context);
-		assert.equal(titleOptions?.sessionId, provider?.sessionId);
-		assert.equal(titleOptions?.maxRetries, 0);
-		assert.equal(titleOptions?.maxTokens, 64);
 
 		const second = await f.chats.createChat({}, context);
 		const secondChat = await f.chat(second);
@@ -234,25 +217,32 @@ test("automatic titles run once after a normal first answer and never overwrite 
 		await new Promise((resolve) => setTimeout(resolve, 40));
 		assert.equal(f.faux.state.callCount, 5, "a failed first run never triggers a title request");
 		assert.equal(versionSummary(f.chats, failed)?.title, "This run fails");
+		await failedChat.send({ text: "Try again", requestId: "title-retried" }, context);
+		await until(() => versionSummary(f.chats, failed)?.title === "Named after the retry" ? true : undefined, "the title of the first complete turn");
 	} finally {
 		releaseTitle.resolve();
 		await f.close();
 	}
 });
 
-test("a title reply that calls tools leaves the fallback title", async () => {
+test("a title reply that calls tools leaves the fallback title, and later turns do not ask again", async () => {
 	const f = await fixture([
 		fauxAssistantMessage("An answer"),
 		fauxAssistantMessage(fauxToolCall("page_snapshot", {}), { stopReason: "toolUse" }),
-	]);
+		fauxAssistantMessage("A second answer"),
+		fauxAssistantMessage("A late title"),
+	], { titles: true });
 	try {
-		await f.settings.setPreference({ key: "autoTitle", enabled: true }, context);
 		const id = await f.chats.createChat({}, context);
 		const chat = await f.chat(id);
 		await chat.send({ text: "Do a thing", requestId: "title-tools" }, context);
 		await until(() => f.faux.state.callCount === 2 ? true : undefined, "the title request");
 		await new Promise((resolve) => setTimeout(resolve, 40));
 		assert.equal(versionSummary(f.chats, id)?.title, "Do a thing");
+		await chat.send({ text: "Another thing", requestId: "title-second-turn" }, context);
+		await until(() => f.faux.state.callCount === 3 && versionSummary(f.chats, id)?.status === "idle" ? true : undefined, "the second turn");
+		await new Promise((resolve) => setTimeout(resolve, 40));
+		assert.equal(f.faux.state.callCount, 3);
 	} finally {
 		await f.close();
 	}
@@ -269,9 +259,8 @@ test("a title timeout retains the fallback and does not retry", async () => {
 			});
 			return fauxAssistantMessage("Unreachable title");
 		},
-	], { titleTimeoutMs: 30 });
+	], { titles: true, titleTimeoutMs: 30 });
 	try {
-		await f.settings.setPreference({ key: "autoTitle", enabled: true }, context);
 		const id = await f.chats.createChat({}, context);
 		const chat = await f.chat(id);
 		await chat.send({ text: "Keep the fallback", requestId: "title-timeout" }, context);
@@ -371,9 +360,8 @@ test("blank or built-in instructions select the built-in text and other text is 
 });
 
 test("clearing the title of an unsent chat still shows the first message and never generates a title", async () => {
-	const f = await fixture([fauxAssistantMessage("Answer"), fauxAssistantMessage("Unwanted title")]);
+	const f = await fixture([fauxAssistantMessage("Answer"), fauxAssistantMessage("Unwanted title")], { titles: true });
 	try {
-		await f.settings.setPreference({ key: "autoTitle", enabled: true }, context);
 		const id = await createNamedChat(f.chats, "Named");
 		await f.chats.renameChat({ id, title: "" }, context);
 		await until(() => versionSummary(f.chats, id)?.title === "" ? true : undefined, "the cleared title");

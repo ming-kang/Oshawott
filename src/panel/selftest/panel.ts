@@ -97,11 +97,7 @@ export async function testPanel(engine: EngineRefs, origin?: string) {
 	step("delivery defaults to Steer and Settings updates the busy-mode preference", defaultDelivery && document.querySelector('#settings-delivery [data-value="followUp"]')?.getAttribute("aria-checked") === "true");
 	click('#settings-delivery [data-value="steer"]');
 	await until(() => engine.settings.busyMode.value === "steer");
-	const defaultTitlePreference = engine.settings.preferences.value.autoTitle === false && !document.querySelector<HTMLInputElement>("#settings-autoTitle")?.checked;
-	click("#settings-autoTitle");
-	await until(() => engine.settings.preferences.value.autoTitle && document.querySelector<HTMLInputElement>("#settings-autoTitle")?.checked === true);
-	click("#settings-autoTitle");
-	await until(() => !engine.settings.preferences.value.autoTitle);
+	const defaultCompaction = engine.settings.preferences.value.autoCompaction && document.querySelector<HTMLInputElement>("#settings-autoCompaction")?.checked === true;
 	click("#settings-autoCompaction");
 	await until(() => !engine.settings.preferences.value.autoCompaction);
 	click("#settings-autoRetry");
@@ -110,7 +106,7 @@ export async function testPanel(engine: EngineRefs, origin?: string) {
 	await until(() => engine.settings.preferences.value.autoCompaction);
 	click("#settings-autoRetry");
 	await until(() => engine.settings.preferences.value.autoRetry);
-	step("conversation preferences default safely and round-trip through native checkboxes", defaultTitlePreference && engine.settings.preferences.value.autoCompaction && engine.settings.preferences.value.autoRetry);
+	step("conversation preferences default safely and round-trip through native checkboxes", defaultCompaction && engine.settings.preferences.value.autoCompaction && engine.settings.preferences.value.autoRetry);
 	const defaultConfirm = !engine.settings.preferences.value.confirmActions && !document.querySelector<HTMLInputElement>("#settings-confirmActions")?.checked;
 	click("#settings-confirmActions");
 	await until(() => engine.settings.preferences.value.confirmActions && document.querySelector<HTMLInputElement>("#settings-confirmActions")?.checked === true);

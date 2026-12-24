@@ -149,7 +149,6 @@ export const SettingsSheet = defineComponent({
 									<span>{t("settings.defaultModel")}</span>
 									<span class="setting-value" id="default-model-value">{defaultLabel.value}</span><Icon name="chevron" size={14} />
 								</button>
-								{preference("autoTitle")}
 								{preference("autoCompaction")}
 								{preference("autoRetry")}
 								<div class="setting-row">

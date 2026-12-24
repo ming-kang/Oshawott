@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, InMemoryCredentialStore } from "@earendil-works/pi-ai";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, InMemoryCredentialStore, type SimpleStreamOptions, type TranscriptContext } from "@earendil-works/pi-ai";
 import type { Storage } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import type { Dialog, InputStep, Tab } from "../src/contracts/browser.ts";
@@ -14,7 +14,7 @@ import { type BrowserMembers, blankPage, connectPanel, context, fakeBrowser, fak
 
 type ToolResult = { role: "toolResult"; toolName: string; isError: boolean; details?: unknown; content: { type: string; text?: string }[] };
 
-async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>; page?: Partial<PageMembers>; frames?: Record<number, Partial<PageMembers>>; fetch?: typeof fetch; workspace?: Workspace; storage?: Storage; vision?: false; now?: () => number } = {}) {
+async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>; page?: Partial<PageMembers>; frames?: Record<number, Partial<PageMembers>>; fetch?: typeof fetch; workspace?: Workspace; storage?: Storage; vision?: false; now?: () => number; titles?: true } = {}) {
 	const opened: string[] = [];
 	const clicks: number[] = [];
 	const broker = await serveBrowser(fakeBrowser({
@@ -45,7 +45,7 @@ async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>
 	const open = async () => {
 		const engine = await openEngine(broker, {
 			models, workspace: options.workspace, storage: options.storage, tab: async ({ tabId, frameId }) => linkTo(await page(tabId, frameId)), ...(options.fetch ? { fetch: options.fetch } : {}),
-			...(options.now ? { now: options.now } : {}),
+			...(options.now ? { now: options.now } : {}), ...(options.titles ? { titles: true } : {}),
 		});
 		return { engine, panel: await connectPanel(engine) };
 	};
@@ -117,6 +117,41 @@ test("a blocked page read waits for site access and resumes the same tool call",
 		assert.match(JSON.stringify(result.content), /Granted page/);
 		assert.equal(reads, 1);
 	} finally { grant(); await f.close(); }
+});
+
+test("a steered first turn that reads a page twice is titled once, from the request its turns send", async () => {
+	const read = Promise.withResolvers<void>();
+	let reads = 0;
+	const f = await fixture([tab(7, "example.com")], {
+		titles: true,
+		page: { outline: async () => {
+			if (++reads === 2) await read.promise;
+			return pageShowing(`Reading ${reads}`);
+		} },
+	});
+	try {
+		const requests: { messages: TranscriptContext["messages"]; sessionId?: string }[] = [];
+		const answer = (message: ReturnType<typeof fauxAssistantMessage>) => (request: TranscriptContext, options?: SimpleStreamOptions) => {
+			requests.push({ messages: [...request.messages], sessionId: options?.sessionId });
+			return message;
+		};
+		const snapshot = () => fauxAssistantMessage(fauxToolCall("page_snapshot", {}), { stopReason: "toolUse" });
+		f.faux.setResponses([answer(snapshot()), answer(snapshot()), answer(fauxAssistantMessage("Done.")), answer(fauxAssistantMessage("Page readings")), answer(fauxAssistantMessage("Second title"))]);
+		await f.chat.send({ text: "Read it twice", requestId: "first", tabId: 7 }, context);
+		await until(() => reads === 2 ? true : undefined, "the second reading");
+		await f.chat.send({ text: "And be quick", requestId: "steer", whenBusy: "steer" }, context);
+		read.resolve();
+		await until(() => versionSummary(f.chats, f.chatId)?.title === "Page readings" ? true : undefined, "the generated title");
+		await new Promise((resolve) => setTimeout(resolve, 40));
+		assert.equal(requests.length, 4, "both messages of the turn ask for one title");
+		const [turn, title] = requests.slice(-2) as [typeof requests[number], typeof requests[number]];
+		assert.match(JSON.stringify(turn.messages), /And be quick/);
+		assert.match(JSON.stringify(turn.messages), /\[Outdated: a later page_snapshot/);
+		assert.deepEqual(title.messages.slice(0, turn.messages.length), turn.messages);
+		assert.equal(title.messages.length, turn.messages.length + 2, "only the answer and the instruction follow");
+		assert.ok(title.sessionId);
+		assert.equal(title.sessionId, turn.sessionId);
+	} finally { read.resolve(); await f.close(); }
 });
 
 test("failed calls are counted and exported without the text they carried, until cleared", async () => {

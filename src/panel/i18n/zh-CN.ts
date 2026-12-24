@@ -175,7 +175,6 @@ export const zh: Record<Key, string> = {
 	"settings.nativeInput": "通过调试器模拟真实输入",
 	"settings.pageCode": "运行代码，每次询问",
 	"settings.conversation": "对话",
-	"settings.autoTitle": "自动命名新对话",
 	"settings.autoCompaction": "自动压缩长对话",
 	"settings.autoRetry": "自动重试失败的请求",
 	"settings.instructions": "全局指令",

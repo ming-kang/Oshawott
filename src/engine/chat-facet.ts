@@ -16,7 +16,7 @@ import {
 	requireContentVision, rollbackAttachments, safeAttachmentPath, storeAttachments,
 } from "./attachments.ts";
 import { findVersion, touchVersion } from "./chats.ts";
-import { ChatsDoc, SettingsDoc, TargetDoc } from "./docs.ts";
+import { ChatsDoc, TargetDoc } from "./docs.ts";
 import { invalid } from "./errors.ts";
 import { type EngineServices, requirePanel } from "./facet-services.ts";
 import { retarget } from "./target.ts";
@@ -26,11 +26,10 @@ import { ChatFiles, TMP } from "./workspace/chat-files.ts";
 import { UserFiles } from "./workspace/user-files.ts";
 import { chatRoot } from "./workspace/workspace.ts";
 
-async function noteFirstInput(tx: Tx, id: number, title: string): Promise<boolean> {
+async function noteFirstInput(tx: Tx, id: number, title: string): Promise<{ named: boolean }> {
 	const chat = findVersion(await tx.doc(ChatsDoc), id)?.chat;
-	if (!chat || chat.firstInput !== null) return false;
-	chat.firstInput = title;
-	return true;
+	if (chat) chat.firstInput ??= title;
+	return { named: chat?.name !== null };
 }
 
 export function serveChat(host: FacetHost<Principal>, services: EngineServices) {
@@ -70,17 +69,16 @@ export function serveChat(host: FacetHost<Principal>, services: EngineServices) 
 				const prepared = await storeAttachments(workspace, chat, attachments, requestId);
 				let kept = false;
 				try {
-					const { submissionId, admitted, untitled } = await target.commit(async (tx) => {
+					const { submissionId, admitted, named } = await target.commit(async (tx) => {
 						const admission = await admitInput(services, tx, target, {
 							type: "input", ...inputForSend(text, prepared), requestId, ...(whenBusy ? { whenBusy } : {}),
 						});
-						if (!admission.admitted) return { ...admission, untitled: false };
+						if (!admission.admitted) return { ...admission, named: true };
 						if (tabId !== undefined) retarget(await tx.doc(TargetDoc, target.id), tabId, undefined);
-						const first = await noteFirstInput(tx, id, titleOf(text.trim() || prepared.map((item) => item.name).join(", ")));
-						return { ...admission, untitled: first && (await tx.doc(SettingsDoc)).preferences.autoTitle };
+						return { ...admission, ...await noteFirstInput(tx, id, titleOf(text.trim() || prepared.map((item) => item.name).join(", "))) };
 					}, ctx);
 					kept = admitted;
-					if (untitled) services.titles.schedule(id, submissionId);
+					if (!named) services.titles.schedule(id, submissionId);
 					return submissionId;
 				} finally {
 					if (!kept) await rollbackAttachments(workspace, chat, prepared);

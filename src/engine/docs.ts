@@ -38,14 +38,15 @@ export type SettingsState = {
 
 export const SettingsDoc = defineDoc<SettingsState>({
 	kind: "oshawott.settings",
-	version: 2,
+	version: 3,
 	scope: "session",
 	initial: () => ({
 		defaultModel: null, defaultThinkingLevel: "off", busyMode: DEFAULT_BUSY_MODE, preferences: { ...PREFERENCE_DEFAULTS }, instructions: null,
 	}),
 	migrate: (value) => {
-		const v1 = value as unknown as SettingsState;
-		return { ...v1, preferences: { ...PREFERENCE_DEFAULTS, ...v1.preferences } };
+		const old = value as unknown as SettingsState;
+		const { autoTitle: _autoTitle, ...preferences } = old.preferences as Preferences & { autoTitle?: boolean };
+		return { ...old, preferences: { ...PREFERENCE_DEFAULTS, ...preferences } };
 	},
 	checkpointWhen: () => true,
 });

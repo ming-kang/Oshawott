@@ -128,7 +128,6 @@ export const en = {
 	"settings.nativeInput": "Real input via debugger",
 	"settings.pageCode": "Run code, asking each time",
 	"settings.conversation": "Conversations",
-	"settings.autoTitle": "Name new chats automatically",
 	"settings.autoCompaction": "Summarize long chats automatically",
 	"settings.autoRetry": "Retry failed requests automatically",
 	"settings.instructions": "Global instructions",

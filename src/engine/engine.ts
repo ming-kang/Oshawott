@@ -11,6 +11,7 @@ import { type Context, createHost, type Host, type HostError, type Link, type Re
 import { type ActivitySnapshot, ConversationActivity } from "./activity.ts";
 import { Badge } from "./badge.ts";
 import { Chats, findVersion } from "./chats.ts";
+import { cachedCompactionExtension, compactionOverrides } from "./compaction.ts";
 import { type ChatRecord, ChatsDoc, type ChatsState, ProvidersDoc, SettingsDoc, type SettingsState } from "./docs.ts";
 import { panelFacet } from "./facet.ts";
 import { FileDeletes } from "./file-deletes.ts";
@@ -21,7 +22,7 @@ import { adoptLegacyDocs } from "./legacy-docs.ts";
 import { LoginSessions, type OAuthSetups } from "./oauth.ts";
 import { Providers } from "./providers.ts";
 import { type FrameId, withBrowser } from "./remotes.ts";
-import { ChatTitles, TITLE_TIMEOUT_MS } from "./titles.ts";
+import { ChatTitles } from "./titles.ts";
 import { browserExtension } from "./browser-tools/extension.ts";
 import { noteToolError, ToolErrorsDoc, toolErrorsExtension } from "./tool-errors.ts";
 import { WakeTimer } from "./wake-timer.ts";
@@ -95,11 +96,13 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 	const installBrowser = () => registry.install(browserExtension({ host, confirmActions, nativeInput: () => preferences.nativeInput, models }, preferences));
 	installBrowser();
 	registry.install(filesExtension({ fetch: options.fetch ?? ((input, init) => fetch(input, init)), confirmActions }));
+	registry.install(cachedCompactionExtension(async (id, ctx) => (await harness.conversation(id, ctx))?.context(ctx)));
 	for (const extension of options.extensions ?? []) registry.install(extension);
 	registry.install(toolErrorsExtension((error) => {
 		void harness.commit(async (tx) => noteToolError(await tx.doc(ToolErrorsDoc), error), context).catch(reportOpen);
 	}));
 
+	const modelOverrides = compactionOverrides(models);
 	const wakeTimer = new WakeTimer(now, () => harness.resume());
 	const harness: Harness = await Harness.open(
 		options.storage,
@@ -108,7 +111,7 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 			registry,
 			settings: () => ({
 				retry: { enabled: preferences.autoRetry },
-				compaction: { enabled: preferences.autoCompaction },
+				compaction: { enabled: preferences.autoCompaction, modelOverrides: modelOverrides() },
 				afterFailedRun: "keep",
 			}),
 			env: async ({ conversationId, cwd }, ctx) => {
@@ -170,7 +173,7 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 		follow<ChatsState>((observer) => harness.observeDoc(ChatsDoc, observer, context), ({ chats }, ctx) => activity.setChats(chats, ctx), reportEnd, context),
 	]);
 
-	const titles = new ChatTitles({ harness, models, timeoutMs: options.titleTimeoutMs ?? TITLE_TIMEOUT_MS });
+	const titles = new ChatTitles({ harness, models, timeoutMs: options.titleTimeoutMs });
 	if (options.legacyFiles) {
 		const chats = (await harness.snapshot(ChatsDoc, context))?.chats ?? [];
 		await importLegacyFiles(workspace, chats as ChatRecord[], options.legacyFiles, onError).catch(onError);

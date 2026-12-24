@@ -1,4 +1,4 @@
-import { createModels, type fauxProvider, InMemoryCredentialStore } from "@earendil-works/pi-ai";
+import { createModels, type fauxProvider, InMemoryCredentialStore, type MutableModels } from "@earendil-works/pi-ai";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { Browser } from "../../src/contracts/browser.ts";
 import { Chat, Chats } from "../../src/contracts/chat.ts";
@@ -105,14 +105,25 @@ export function persistentStorage(): MemoryStorage {
 	});
 }
 
-export async function openEngine(broker: Host<Principal>, options: Partial<EngineOptions> & { pair?: LinkPair } = {}): Promise<Engine> {
-	const { pair, ...given } = options;
+/** A chat asks for a title after its first turn, which would take a response scripted for something else. */
+function refuseTitles(models: MutableModels) {
+	const complete = models.completeSimple.bind(models);
+	models.completeSimple = (async (model, request, options) => {
+		if (/short, specific title/.test(JSON.stringify(request.messages.at(-1)?.content))) throw new Error("This test gives no titles.");
+		return complete(model, request, options);
+	}) as typeof models.completeSimple;
+}
+
+export async function openEngine(broker: Host<Principal>, options: Partial<EngineOptions> & { pair?: LinkPair; titles?: true } = {}): Promise<Engine> {
+	const { pair, titles, ...given } = options;
 	const credentials = given.credentials ?? new InMemoryCredentialStore();
+	const models = given.models ?? createModels({ credentials });
+	if (!titles) refuseTitles(models);
 	return startEngine({
 		...given,
 		credentials,
 		storage: given.storage ?? new MemoryStorage(),
-		models: given.models ?? createModels({ credentials }),
+		models,
 		workspace: given.workspace ?? await openWorkspace(),
 		onError: given.onError ?? ignore,
 		broker: given.broker ?? (async () => linkTo(broker, pair)),
