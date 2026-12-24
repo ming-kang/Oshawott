@@ -62,9 +62,20 @@
 		padding: 0 var(--space-2);
 	}
 
-	.topbar .icon-btn {
+	.topbar .icon-btn,
+	.viewbar .icon-btn {
 		width: 32px;
 		height: 32px;
+	}
+
+	.viewbar #upload {
+		width: 32px;
+		height: 32px;
+		padding: 0;
+	}
+
+	.viewbar #upload .upload-label {
+		display: none;
 	}
 
 	.thread {
@@ -143,6 +154,7 @@
 	}
 
 	.icon-btn[aria-expanded="true"],
+	.folder-current[aria-expanded="true"],
 	.suggestion:hover,
 	.menu-item.active,
 	.menu-item:hover,

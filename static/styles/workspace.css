@@ -21,38 +21,55 @@
 	pointer-events: none;
 }
 
-.crumbs {
+.location-bar {
 	display: flex;
 	align-items: center;
-	flex: none;
+	flex: 1;
 	gap: 2px;
-	height: 32px;
-	padding: 0 var(--space-3);
-	color: var(--text-3);
+	min-width: 0;
 }
 
-.crumbs button {
+.folder-current {
+	display: flex;
+	align-items: center;
 	flex: 0 1 auto;
-	min-width: 24px;
-	padding: 2px var(--space-1);
+	gap: 4px;
+	min-width: 0;
+	height: 32px;
+	padding: 0 var(--space-2);
 	overflow: hidden;
 	border: 0;
 	border-radius: var(--radius-s);
 	background: transparent;
-	color: var(--text-2);
+	color: var(--text);
+	font: var(--font-ui);
+	font-weight: var(--weight-emphasis);
+	transition: var(--transition-press);
+}
+
+.folder-current .folder-name {
+	min-width: 0;
+	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-.crumbs button[aria-current] {
-	flex-shrink: 0.3;
-	color: var(--text);
-	font-weight: var(--weight-emphasis);
+.folder-current > .icon {
+	color: var(--text-3);
+	transition: transform var(--duration-slow) var(--ease);
+}
+
+.folder-current[aria-expanded="true"] {
+	background: var(--fill-ghost-hover);
+}
+
+.folder-current[aria-expanded="true"] > .icon {
+	transform: rotate(180deg);
 }
 
 @media (hover: hover) {
-	.crumbs button:hover {
-		color: var(--accent);
+	.folder-current:hover {
+		background: var(--fill-ghost-hover);
 	}
 }
 

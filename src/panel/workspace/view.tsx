@@ -53,29 +53,6 @@ export const UploadStrip = defineComponent({
 	},
 });
 
-const Crumbs = defineComponent({
-	props: { controller: { type: Object as PropType<PanelController>, required: true } },
-	setup(props) {
-		const { workspace } = props.controller;
-		return () => {
-			const names = workspace.folder.value.split("/").slice(2);
-			const crumbs = [t("view.workspace"), ...names].map((label, depth) => ({ label, path: [WORKSPACE, ...names.slice(0, depth)].join("/") }));
-			const shown = crumbs.length > 3 ? [crumbs[0]!, { ...crumbs.at(-3)!, label: "…" }, ...crumbs.slice(-2)] : crumbs;
-			return (
-				<nav class="crumbs" aria-label={t("workspace.folder")}>
-					{shown.map(({ label, path }, index) => (
-						<>
-							{index > 0 && <Icon name="forward" size={12} />}
-							<button type="button" title={nameOf(path)} data-path={path} aria-current={path === workspace.folder.value ? "page" : undefined}
-								onClick={() => void workspace.open(path)}>{label}</button>
-						</>
-					))}
-				</nav>
-			);
-		};
-	},
-});
-
 const EntryRow = defineComponent({
 	props: {
 		controller: { type: Object as PropType<PanelController>, required: true },
@@ -96,8 +73,10 @@ const EntryRow = defineComponent({
 		};
 		const actions = (): MenuAction[] => {
 			const { path, kind } = props.entry;
+			const openFolder: MenuAction = { id: "open-folder", icon: "folder", label: t("workspace.openFolder"), run: () => void workspace.open(parentOf(path)) };
 			return [
 				{ id: "mention", icon: "mention", label: t("workspace.mention"), run: () => controller.mention([{ path, kind }]) },
+				...(parentOf(path) !== workspace.folder.value ? [openFolder] : []),
 				{ id: "download", icon: "download", label: t("workspace.download"), run: () => void workspace.download([path]).catch(toastError) },
 				{ id: "rename", icon: "compose", label: t("rename"), run: () => props.onRename(true) },
 				{ id: "transfer", icon: "transfer", label: t("workspace.transfer"), run: () => { workspace.carried.value = [path]; } },
@@ -178,6 +157,8 @@ export const WorkspaceView = defineComponent({
 		const folders = shallowRef<HTMLInputElement>();
 		const list = shallowRef<HTMLElement>();
 		const search = shallowRef<HTMLInputElement>();
+		const searchOpen = shallowRef(false);
+		const folderButton = shallowRef<HTMLButtonElement>();
 		const dragging = shallowRef(false);
 		const renaming = shallowRef<string>();
 		const shown = shallowRef(PAGE);
@@ -191,6 +172,7 @@ export const WorkspaceView = defineComponent({
 		watch([() => controller.view.value === "workspace", () => workspace.usage.value?.revision, workspace.query], ([visible]) => {
 			if (visible && workspace.usage.value) void workspace.refresh();
 		}, { immediate: true });
+		watch(workspace.folder, () => { searchOpen.value = false; });
 		watch([workspace.folder, workspace.query], () => {
 			shown.value = PAGE;
 			renaming.value = undefined;
@@ -245,12 +227,19 @@ export const WorkspaceView = defineComponent({
 			else workspace.toggle(path);
 			anchor = path;
 		};
+		const upToParent = (event: KeyboardEvent) => {
+			if (event.key !== "ArrowUp" || !event.altKey || event.defaultPrevented || event.isComposing || overlays.current.value || overlays.confirmation.value) return;
+			if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement) return;
+			if (workspace.folder.value === WORKSPACE) return;
+			event.preventDefault();
+			void workspace.open(parentOf(workspace.folder.value));
+		};
 		const keydown = (event: KeyboardEvent) => {
 			if (event.defaultPrevented || event.target instanceof HTMLInputElement && event.target.type !== "checkbox") return;
 			const items = [...list.value!.querySelectorAll<HTMLElement>(".entry")];
 			const current = items.indexOf((event.target as HTMLElement).closest<HTMLElement>(".entry")!);
 			const path = items[current]?.dataset.path;
-			const next = event.key === "ArrowDown" ? current + 1 : event.key === "ArrowUp" ? current - 1 : event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : -1;
+			const next = event.altKey ? -1 : event.key === "ArrowDown" ? current + 1 : event.key === "ArrowUp" ? current - 1 : event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : -1;
 			if (items[next]) items[next].querySelector<HTMLElement>(".entry-main")?.focus();
 			else if (event.key === "F2" && path) renaming.value = path;
 			else if (event.key === "Delete" && path) {
@@ -261,26 +250,92 @@ export const WorkspaceView = defineComponent({
 			event.preventDefault();
 		};
 
+		const openSearch = async () => {
+			overlays.closeIf("workspace-path", false);
+			searchOpen.value = true;
+			await nextTick();
+			search.value?.focus();
+		};
+		const closeSearch = async () => {
+			searchOpen.value = false;
+			if (workspace.query.value) workspace.query.value = "";
+			await nextTick();
+			folderButton.value?.focus({ preventScroll: true });
+		};
+		const searchKeydown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
+			if (workspace.query.value) {
+				event.preventDefault();
+				event.stopPropagation();
+				workspace.query.value = "";
+			} else if (workspace.folder.value !== WORKSPACE) {
+				event.preventDefault();
+				event.stopPropagation();
+				void closeSearch();
+			}
+		};
+		const searchBox = (label: string) => (
+			<div class="chat-search"><Icon name="search" size={14} />
+				<input type="search" id="workspace-search" placeholder={label} aria-label={label} autocomplete="off" spellcheck="false"
+					value={workspace.query.value} ref={search} onInput={(event) => { workspace.query.value = (event.target as HTMLInputElement).value; }} onKeydown={searchKeydown} />
+				{workspace.query.value && <button type="button" class="icon-btn small" title={t("chat.clearSearch")} aria-label={t("chat.clearSearch")}
+					onClick={() => { workspace.query.value = ""; search.value?.focus(); }}><Icon name="x" size={14} /></button>}
+			</div>
+		);
+		const folderTools = (hideCreate: boolean) => (
+			<>
+				<button class="icon-btn" id="workspace-sort" type="button" hidden={hideCreate} title={t("workspace.sort")} aria-label={t("workspace.sort")} aria-haspopup="menu" onClick={openSort}><Icon name="sort" size={17} /></button>
+				<button class="icon-btn" id="new-folder" type="button" hidden={hideCreate} title={t("workspace.newFolder")} aria-label={t("workspace.newFolder")} onClick={() => void createFolder()}><Icon name="folderPlus" size={18} /></button>
+				<button class="btn small" id="upload" type="button" aria-label={t("workspace.upload")} aria-haspopup="menu" onClick={openUploads}><Icon name="upload" size={14} /><span class="upload-label">{t("workspace.upload")}</span></button>
+			</>
+		);
+		const openPathMenu = (event: MouseEvent) => {
+			const anchor = event.currentTarget as HTMLElement;
+			if (overlays.current.value?.anchor === anchor) return overlays.close();
+			const folder = workspace.folder.value;
+			const names = folder.slice(WORKSPACE.length + 1).split("/");
+			const paths = [WORKSPACE, ...names.map((_, index) => `${WORKSPACE}/${names.slice(0, index + 1).join("/")}`)];
+			overlays.open({
+				id: "workspace-path", kind: "popover", anchor, component: ActionMenu,
+				props: {
+					controller, label: t("workspace.folderPath"), focus: `folder-${paths.length - 1}`,
+					actions: paths.map((path, index): MenuAction => ({
+						id: `folder-${index}`, icon: "folder", label: index === 0 ? t("view.workspace") : nameOf(path), title: path,
+						indent: index, checked: path === folder,
+						run: () => { if (path !== workspace.folder.value) void workspace.open(path); },
+					})),
+				},
+			});
+		};
+
 		const toolbar = () => {
 			const selected = [...workspace.selected.value];
-			if (!selected.length) return (
-				<>
-					<div class="chat-search"><Icon name="search" size={14} />
-						<input type="search" id="workspace-search" placeholder={t("workspace.search")} aria-label={t("workspace.search")} autocomplete="off" spellcheck="false"
-							value={workspace.query.value} ref={search} onInput={(event) => { workspace.query.value = (event.target as HTMLInputElement).value; }}
-							onKeydown={(event) => {
-								if (event.key !== "Escape" || event.isComposing || !workspace.query.value) return;
-								event.preventDefault();
-								workspace.query.value = "";
-							}} />
-						{workspace.query.value && <button type="button" class="icon-btn small" title={t("chat.clearSearch")} aria-label={t("chat.clearSearch")}
-							onClick={() => { workspace.query.value = ""; search.value?.focus(); }}><Icon name="x" size={14} /></button>}
-					</div>
-					<button class="icon-btn" id="workspace-sort" type="button" hidden={workspace.query.value.trim() !== ""} title={t("workspace.sort")} aria-label={t("workspace.sort")} aria-haspopup="menu" onClick={openSort}><Icon name="sort" size={17} /></button>
-					<button class="icon-btn" id="new-folder" type="button" hidden={workspace.query.value.trim() !== ""} title={t("workspace.newFolder")} aria-label={t("workspace.newFolder")} onClick={() => void createFolder()}><Icon name="folderPlus" size={18} /></button>
-					<button class="btn small" id="upload" type="button" aria-haspopup="menu" onClick={openUploads}><Icon name="upload" size={14} />{t("workspace.upload")}</button>
-				</>
-			);
+			if (!selected.length) {
+				const current = workspace.folder.value;
+				const inFolder = current !== WORKSPACE;
+				const searching = workspace.query.value.trim() !== "";
+				if (!inFolder) return <>{searchBox(t("workspace.search"))}{folderTools(searching)}</>;
+				if (searchOpen.value || searching) return (
+					<>
+						{searchBox(t("workspace.searchAll"))}
+						<button class="btn small ghost" id="workspace-search-cancel" type="button" onClick={() => void closeSearch()}>{t("cancel")}</button>
+					</>
+				);
+				const parent = parentOf(current);
+				const upLabel = t("workspace.upTo", parent === WORKSPACE ? t("view.workspace") : nameOf(parent));
+				return (
+					<>
+						<div class="location-bar">
+							<button class="icon-btn" id="workspace-up" type="button" title={upLabel} aria-label={upLabel} onClick={() => void workspace.open(parent)}><Icon name="back" size={17} /></button>
+							<button class="folder-current" id="workspace-path" type="button" title={current} aria-label={`${t("workspace.folderPath")}: ${nameOf(current)}`} aria-haspopup="menu" ref={folderButton} onClick={openPathMenu}>
+								<span class="folder-name">{nameOf(current)}</span><Icon name="chevron" size={12} />
+							</button>
+						</div>
+						<button class="icon-btn" id="workspace-search-toggle" type="button" title={t("workspace.searchAll")} aria-label={t("workspace.searchAll")} onClick={() => void openSearch()}><Icon name="search" size={17} /></button>
+						{folderTools(false)}
+					</>
+				);
+			}
 			const act = (id: string, icon: Parameters<typeof Icon>[0]["name"], label: string, run: () => unknown) => (
 				<button class="icon-btn" type="button" data-action={id} title={label} aria-label={label} onClick={() => run()}><Icon name={icon} size={17} /></button>
 			);
@@ -303,7 +358,7 @@ export const WorkspaceView = defineComponent({
 			const carried = workspace.carried.value;
 			const searching = workspace.query.value.trim() !== "";
 			return (
-				<div class="workspace" data-dragging={dragging.value || undefined} data-drop-label={t("workspace.drop")}
+				<div class="workspace" data-dragging={dragging.value || undefined} data-drop-label={t("workspace.drop")} onKeydown={upToParent}
 					onDragover={(event) => {
 						if (!event.dataTransfer?.types.includes("Files")) return;
 						event.preventDefault();
@@ -322,7 +377,6 @@ export const WorkspaceView = defineComponent({
 					<div class="viewbar">{toolbar()}</div>
 					<input hidden type="file" multiple id="upload-files" ref={files} onChange={() => void upload(pickedFiles(files.value!))} />
 					<input hidden type="file" {...{ webkitdirectory: true }} id="upload-folder" ref={folders} onChange={() => void upload(pickedFiles(folders.value!))} />
-					{workspace.folder.value !== WORKSPACE && !searching && <Crumbs controller={controller} />}
 					<UploadStrip controller={controller} />
 					<div class="entry-list" id="entries" role="list" ref={list} data-selecting={workspace.selected.value.size > 0 || undefined} onKeydown={keydown}>
 						{workspace.error.value ? <div class="list-empty" role="alert">{workspace.error.value}</div>

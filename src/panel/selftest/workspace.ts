@@ -1,4 +1,5 @@
-import { click, until } from "./dom.ts";
+import { t } from "../i18n/index.ts";
+import { click, input as setInput, until } from "./dom.ts";
 
 type Step = { name: string; ok: boolean; detail?: string };
 
@@ -57,6 +58,110 @@ export async function testWorkspace(): Promise<Step[]> {
 		const threes = (await openFile("threes.txt")).textContent?.trim();
 		step("bash runs in a Worker, reads an uploaded file and saves another", printed === digest && threes === "5714", `${threes} lines; ${printed}`);
 		await closeFile();
+
+		const currentName = () => document.querySelector("#workspace-path .folder-name")?.textContent;
+		const makeFolder = async (name: string, relative: string) => {
+			click("#new-folder");
+			await until(() => document.querySelector(".rename-input"));
+			setInput(".rename-input", name);
+			click('.rename-form [data-action="save"]');
+			await listed(relative);
+			await until(() => !document.querySelector(".rename-input") || undefined);
+		};
+		const enterFolder = async (relative: string) => {
+			await listed(relative);
+			click(`${entry(relative)} .entry-main`);
+			const expected = relative.slice(relative.lastIndexOf("/") + 1);
+			await until(() => currentName() === expected || undefined);
+		};
+		const outer = "总结一下最近两天 Kimi 官号的动态 (version 2)";
+		const middle = "资料与附件";
+		const leaf = "深层目录";
+		const midRel = `${outer}/${middle}`;
+		const leafRel = `${midRel}/${leaf}`;
+		const rootListTop = document.querySelector("#entries")!.getBoundingClientRect().top;
+		await makeFolder(outer, outer);
+		await enterFolder(outer);
+		const folderListTop = document.querySelector("#entries")!.getBoundingClientRect().top;
+		const barHeight = document.querySelector(".viewbar")!.getBoundingClientRect().height;
+		step("a subfolder shows its location in the toolbar without moving the file list",
+			Math.abs(folderListTop - rootListTop) < 1 && Math.abs(barHeight - 44) < 1
+				&& currentName() === outer && !document.querySelector("#workspace-search") && !!document.querySelector("#workspace-up") && !!document.querySelector("#workspace-search-toggle"),
+			`list top ${rootListTop} → ${folderListTop}, toolbar ${barHeight}px`);
+
+		await makeFolder(middle, midRel);
+		await enterFolder(midRel);
+		await makeFolder(leaf, leafRel);
+		await enterFolder(leafRel);
+		choose(new File(["deep note"], "deep-note.txt"));
+		await listed(`${leafRel}/deep-note.txt`);
+		click("#workspace-path");
+		await until(() => document.querySelector('.action-menu [data-action="folder-3"]'));
+		const menuItems = [...document.querySelectorAll<HTMLElement>('.action-menu .menu-item')];
+		const menuLabels = menuItems.map((item) => item.querySelector(".menu-item-name")?.textContent).join("\n");
+		const menuTitles = menuItems.map((item) => item.getAttribute("title")).join("\n");
+		const menuChecks = menuItems.map((item) => item.getAttribute("aria-checked")).join(",");
+		const focusedCurrent = (document.activeElement as HTMLElement | null)?.dataset.action === "folder-3";
+		click('[data-action="folder-1"]');
+		await until(() => currentName() === outer && !document.querySelector(".action-menu") || undefined);
+		step("the location menu lists every ancestor and jumps straight to one",
+			menuLabels === [t("view.workspace"), outer, middle, leaf].join("\n")
+				&& menuTitles === ["/workspace", `/workspace/${outer}`, `/workspace/${midRel}`, `/workspace/${leafRel}`].join("\n")
+				&& menuChecks === "false,false,false,true" && focusedCurrent && currentName() === outer,
+			`${menuLabels.replaceAll("\n", " / ")} [${menuChecks}]`);
+
+		await enterFolder(midRel);
+		await enterFolder(leafRel);
+		const leafUpLabel = document.querySelector("#workspace-up")?.getAttribute("aria-label");
+		click("#workspace-up");
+		await until(() => currentName() === middle || undefined);
+		const pathButton = document.querySelector<HTMLButtonElement>("#workspace-path")!;
+		pathButton.focus();
+		pathButton.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true, cancelable: true }));
+		await until(() => currentName() === outer || undefined);
+		step("the up button and Alt+Up move to the parent folder",
+			leafUpLabel === t("workspace.upTo", middle) && currentName() === outer, `${leafUpLabel}; now ${currentName()}`);
+
+		click("#workspace-search-toggle");
+		const searchInput = await until(() => {
+			const field = document.querySelector<HTMLInputElement>("#workspace-search");
+			return field && document.activeElement === field ? field : undefined;
+		});
+		const searchChrome = searchInput.placeholder === t("workspace.searchAll") && !!document.querySelector("#workspace-search-cancel")
+			&& !document.querySelector("#workspace-path") && !document.querySelector("#upload");
+		setInput("#workspace-search", "deep-note.txt");
+		await listed(`${leafRel}/deep-note.txt`);
+		click(`${entry(`${leafRel}/deep-note.txt`)} [data-action="more"]`);
+		const openFolder = await until(() => document.querySelector<HTMLElement>('.action-menu [data-action="open-folder"]'));
+		const openFolderLabel = openFolder.querySelector(".menu-item-name")?.textContent;
+		openFolder.click();
+		await until(() => currentName() === leaf && !document.querySelector("#workspace-search") || undefined);
+		await listed(`${leafRel}/deep-note.txt`);
+		step("search in a subfolder covers the whole workspace and opens a match's containing folder",
+			searchChrome && openFolderLabel === t("workspace.openFolder") && currentName() === leaf, `${openFolderLabel}; now ${currentName()}`);
+
+		click("#workspace-search-toggle");
+		const escapeInput = await until(() => {
+			const field = document.querySelector<HTMLInputElement>("#workspace-search");
+			return field && document.activeElement === field ? field : undefined;
+		});
+		setInput("#workspace-search", "deep-note");
+		await until(() => document.querySelector(entry(`${leafRel}/deep-note.txt`)) || undefined);
+		escapeInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+		await until(() => document.querySelector<HTMLInputElement>("#workspace-search")?.value === "" || undefined);
+		const afterClear = !document.querySelector("#workspace-path") && !!document.querySelector("#workspace-search") && document.activeElement === document.querySelector("#workspace-search");
+		escapeInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+		await until(() => currentName() === leaf && document.activeElement?.id === "workspace-path" || undefined);
+		click("#workspace-search-toggle");
+		await until(() => document.activeElement?.id === "workspace-search" || undefined);
+		click("#workspace-search-cancel");
+		await until(() => currentName() === leaf && !document.querySelector("#workspace-search") || undefined);
+		step("Escape clears subfolder search before closing it, and Cancel closes it directly", afterClear && currentName() === leaf);
+
+		click("#workspace-path");
+		await until(() => document.querySelector('.action-menu [data-action="folder-0"]'));
+		click('[data-action="folder-0"]');
+		await until(() => !document.querySelector("#workspace-path") && !!document.querySelector("#workspace-search") && !document.querySelector(".action-menu") || undefined);
 	} catch (error) {
 		step("workspace browser self-test", false, String(error));
 	}

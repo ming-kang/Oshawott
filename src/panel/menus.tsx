@@ -119,6 +119,7 @@ export const ThinkingMenu = defineComponent({
 
 export type MenuAction = {
 	readonly id: string; readonly icon: IconName; readonly label: string;
+	readonly title?: string; readonly indent?: number;
 	readonly danger?: boolean; readonly checked?: boolean;
 	/** Keeps the menu open for the confirmation it asks for. */
 	readonly asks?: boolean;
@@ -134,7 +135,8 @@ export const ActionMenu = defineComponent({
 	setup(props) {
 		const menu = shallowRef<HTMLElement>();
 		onMounted(() => {
-			(menu.value?.querySelector<HTMLElement>(props.focus ? `[data-action="${props.focus}"]` : ".menu-item"))?.focus({ preventScroll: true });
+			const items = [...(menu.value?.querySelectorAll<HTMLElement>(".menu-item") ?? [])];
+			(items.find((item) => item.dataset.action === props.focus) ?? items[0])?.focus({ preventScroll: true });
 		});
 		return () => (
 			<div class="popover action-menu" role="menu" aria-label={props.label} ref={menu}
@@ -147,9 +149,10 @@ export const ActionMenu = defineComponent({
 						: (Math.max(0, current) + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
 					buttons[next]?.focus();
 				}}>
-				{props.actions.map(({ id, icon, label, danger, checked, asks, run }) => (
-					<button class={{ "menu-item": true, danger: !!danger }} type="button" data-action={id} aria-haspopup={asks ? "dialog" : undefined}
-						role={checked === undefined ? "menuitem" : "menuitemradio"} aria-checked={checked}
+				{props.actions.map(({ id, icon, label, title, indent, danger, checked, asks, run }) => (
+					<button key={id} class={{ "menu-item": true, danger: !!danger }} type="button" data-action={id} title={title}
+						style={indent ? { paddingLeft: `${8 + Math.min(indent, 8) * 12}px` } : undefined}
+						aria-haspopup={asks ? "dialog" : undefined} role={checked === undefined ? "menuitem" : "menuitemradio"} aria-checked={checked}
 						onClick={(event) => {
 							if (!asks) props.controller.overlays.close();
 							run(event);
