@@ -111,6 +111,11 @@ div.setting-row {
 	border-radius: calc(var(--radius-s) + 2px);
 }
 
+#settings-confirmActions,
+#settings-pageCode {
+	flex-basis: 148px;
+}
+
 .setting-row .segmented button {
 	font: var(--font-ui-secondary);
 	font-weight: var(--weight-medium);

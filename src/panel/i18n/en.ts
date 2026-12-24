@@ -129,7 +129,7 @@ export const en = {
 	"settings.never": "Never",
 	"settings.askFirst": "Ask first",
 	"settings.nativeInput": "Real input via debugger",
-	"settings.pageCode": "Run code",
+	"settings.pageCode": "Run code in the page",
 	"settings.conversation": "Conversations",
 	"settings.autoCompaction": "Summarize long chats automatically",
 	"settings.autoRetry": "Retry failed requests automatically",
