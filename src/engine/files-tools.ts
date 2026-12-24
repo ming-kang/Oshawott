@@ -311,7 +311,7 @@ export function filesExtension(options: FilesToolsOptions): Extension {
 					"Use read, write and edit to look at and change single files; bash to search, transform, count, pack or unpack files, also very large ones; " +
 					"and a codemode script for JavaScript and for calling other tools, as in `await tools.read({ path })`. " +
 					"There, `tools.read_text({ path, offset, limit })` gives complete text, including huge single-line JSON: offsets count bytes; concatenate its text chunks until eof. " +
-					"Use fetch for the web (saveTo keeps a whole download as a file; for several URLs at once, Promise.allSettled " +
+					"Use fetch for public pages, files and APIs that need no login (saveTo keeps a whole download as a file; for several URLs at once, Promise.allSettled " +
 					"in a codemode script keeps one failure from losing the rest). " +
 					"When your answer presents a file, link it as [name](</workspace/path>): the user can preview and download it from that link.",
 				{ tag: false },

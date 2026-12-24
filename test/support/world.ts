@@ -109,7 +109,7 @@ export function persistentStorage(): MemoryStorage {
 function refuseTitles(models: MutableModels) {
 	const complete = models.completeSimple.bind(models);
 	models.completeSimple = (async (model, request, options) => {
-		if (/short, specific title/.test(JSON.stringify(request.messages.at(-1)?.content))) throw new Error("This test gives no titles.");
+		if (/write a title for the chat list/.test(JSON.stringify(request.messages.at(-1)?.content))) throw new Error("This test gives no titles.");
 		return complete(model, request, options);
 	}) as typeof models.completeSimple;
 }

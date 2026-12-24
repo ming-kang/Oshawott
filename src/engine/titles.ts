@@ -5,10 +5,12 @@ import { askFromCache } from "./cached-request.ts";
 import { findVersion } from "./chats.ts";
 import { ChatsDoc } from "./docs.ts";
 
-export const TITLE_TIMEOUT_MS = 60_000;
+const TITLE_TIMEOUT_MS = 60_000;
 const TITLE_REQUEST =
-	"Reply with only a short, specific title for this conversation, in the user's language: at most 48 characters, " +
-	"no quotes, no Markdown, no trailing period. Do not call tools.";
+	"Stop here and write a title for the chat list. Name what this chat is about, specifically enough to find it again: the subject, " +
+	"site or product rather than the act (\"Harbor tides this week\", not \"Page summary\"). Use the language the user writes in, whatever " +
+	"the language of the page. At most 6 words, or 16 characters in Chinese, Japanese or Korean; no quotes, Markdown, emoji or " +
+	"closing punctuation. Do not go on with the task or call tools. Reply with the title alone.";
 
 export function titleOf(text: string): string {
 	const line = text.trim().split("\n")[0]!.replace(/\s+/g, " ");
