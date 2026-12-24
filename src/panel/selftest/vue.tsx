@@ -196,6 +196,15 @@ export async function testVueComponents(fixture: HTMLElement, step: Step, escape
 		const summary = await until(() => fold.querySelector(".md"));
 		step("a compaction opens to its summary, and waiting for one does not claim to be thinking",
 			summary.querySelector("h2, h3")?.textContent === "Goal" && !summary.textContent?.includes("summary>") && !transcript.element.querySelector(".typing"), summary.textContent ?? "");
+		const long: EntryRecord = { id: 8 as EntryId, conversationId, kind: "pi.user", model: [{ role: "user", content: "A line of notes\n".repeat(40), timestamp: 0 }] };
+		await transcript.update({ kind: "conversation", view: { ...view, entries: [...entries, long], docs: {} }, ready: true });
+		const showAll = await until(() => transcript.element.querySelector<HTMLButtonElement>(".user-text-toggle"));
+		const texts = [...transcript.element.querySelectorAll<HTMLElement>(".user-text")];
+		const clipped = texts.map((text) => text.scrollHeight > text.clientHeight + 1);
+		showAll.click();
+		await nextTick();
+		step("only a long user message is folded, and it opens in full",
+			clipped.join() === "false,true" && texts[1]!.scrollHeight <= texts[1]!.clientHeight + 1, clipped.join());
 		await transcript.update({ kind: "empty", ready: true });
 		step("switching to a new chat clears committed rows and cards", !transcript.element.querySelector(".msg, .tool") && !transcript.busy);
 		transcript.dispose();

@@ -82,7 +82,7 @@ button:disabled {
 	flex: none;
 	fill: none;
 	stroke: currentColor;
-	stroke-width: 1.7;
+	stroke-width: 1.6;
 	stroke-linecap: round;
 	stroke-linejoin: round;
 }
@@ -140,9 +140,10 @@ button:disabled {
 	flex: none;
 	height: 32px;
 	padding: 0 var(--space-3);
-	border: var(--border-width) solid var(--line-strong);
+	border: var(--border-width) solid var(--line);
 	border-radius: var(--radius-s);
 	background: var(--surface);
+	box-shadow: var(--shadow-1);
 	color: var(--text);
 	font: var(--font-ui);
 	font-weight: var(--weight-medium);
@@ -152,7 +153,8 @@ button:disabled {
 
 @media (hover: hover) {
 	.btn:hover:not(:disabled) {
-		background: var(--fill-ghost-hover);
+		border-color: var(--line-strong);
+		background: var(--surface-2);
 	}
 
 	.btn.primary:hover:not(:disabled) {
@@ -166,13 +168,14 @@ button:disabled {
 	}
 
 	.btn.ghost:hover:not(:disabled) {
+		border-color: transparent;
 		background: var(--fill-ghost-hover);
 		color: var(--text);
 	}
 }
 
 .btn:active:not(:disabled) {
-	background: var(--fill-ghost-active);
+	background: var(--surface-3);
 }
 
 .btn.small {
@@ -200,7 +203,12 @@ button:disabled {
 .btn.ghost {
 	border-color: transparent;
 	background: var(--fill-ghost);
+	box-shadow: none;
 	color: var(--text-2);
+}
+
+.btn.ghost:active:not(:disabled) {
+	background: var(--fill-ghost-active);
 }
 
 .btn:disabled {

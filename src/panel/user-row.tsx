@@ -1,4 +1,4 @@
-import { computed, defineComponent, nextTick, onBeforeUnmount, shallowRef, watch, type PropType } from "vue";
+import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, shallowRef, watch, type PropType } from "vue";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { isImageAttachment, type AttachmentRef } from "../lib/attachments.ts";
@@ -53,8 +53,28 @@ const UserText = defineComponent({
 	props: { text: { type: String, required: true } },
 	setup(props) {
 		const parts = computed(() => splitMentions(props.text));
-		return () => <div class="user-text">{parts.value.map(({ text, path, folder }) => path === undefined ? text
-			: <span data-file={path}><button class="mention" type="button" data-file-action={folder ? "folder" : "open"} title={path}>{text}</button></span>)}</div>;
+		const body = shallowRef<HTMLElement>();
+		const long = shallowRef(false);
+		const open = shallowRef(false);
+		const measure = () => {
+			const element = body.value;
+			if (element && !open.value) long.value = element.scrollHeight > element.clientHeight + 1;
+		};
+		const observer = new ResizeObserver(measure);
+		// Folding text that now fits changes no size, so the observer would not report it.
+		watch(open, measure, { flush: "post" });
+		onMounted(() => observer.observe(body.value!));
+		onBeforeUnmount(() => observer.disconnect());
+		return () => (
+			<>
+				<div class="user-text" data-fold={open.value ? undefined : long.value ? "long" : "short"} ref={body}
+					onFocusin={(event) => { if (long.value && (event.target as Element).matches(":focus-visible")) open.value = true; }}>{parts.value.map(({ text, path, folder }) => path === undefined ? text
+					: <span data-file={path}><button class="mention" type="button" data-file-action={folder ? "folder" : "open"} title={path}>{text}</button></span>)}</div>
+				{long.value && <button class="user-text-toggle" type="button" aria-expanded={open.value} onClick={() => { open.value = !open.value; }}>
+					{t(open.value ? "msg.showLess" : "msg.showAll")}<Icon name="chevron" size={14} />
+				</button>}
+			</>
+		);
 	},
 });
 

@@ -13,9 +13,9 @@
 	z-index: 5;
 	display: grid;
 	place-items: center;
-	border: 2px dashed var(--accent);
-	border-radius: var(--radius-m);
-	background: color-mix(in srgb, var(--bg) 88%, transparent);
+	border: var(--border-width) dashed var(--accent);
+	border-radius: var(--radius-l);
+	background: color-mix(in srgb, var(--surface) 92%, transparent);
 	color: var(--accent);
 	font-weight: var(--weight-emphasis);
 	pointer-events: none;
@@ -72,7 +72,9 @@
 }
 
 .viewbar:has(.selection) {
-	padding-left: var(--space-2);
+	margin: 0 var(--space-2);
+	padding: 0 var(--space-1);
+	border-radius: var(--radius-m);
 	background: var(--accent-soft);
 }
 
@@ -96,8 +98,9 @@
 .entry-list {
 	flex: 1;
 	min-height: 0;
-	padding: var(--space-1) var(--space-2) var(--space-3);
+	padding: var(--space-2) var(--space-2) var(--space-4);
 	overflow-y: auto;
+	mask-image: linear-gradient(to bottom, transparent, #000 var(--space-2), #000 calc(100% - var(--space-4)), transparent);
 }
 
 .entry-list > .btn {
@@ -118,6 +121,17 @@
 
 .entry[data-selected] {
 	background: var(--accent-soft);
+}
+
+/* Neighbouring selected rows read as one block. */
+.entry[data-selected] + .entry[data-selected] {
+	border-top-left-radius: 0;
+	border-top-right-radius: 0;
+}
+
+.entry[data-selected]:has(+ .entry[data-selected]) {
+	border-bottom-right-radius: 0;
+	border-bottom-left-radius: 0;
 }
 
 @media (hover: hover) {
@@ -250,7 +264,6 @@
 
 .workspace-foot {
 	flex: none;
-	border-top: var(--border-width) solid var(--line);
 }
 
 .usage {
@@ -258,7 +271,7 @@
 	align-items: center;
 	gap: var(--space-2);
 	height: 44px;
-	padding: 0 var(--space-2) 0 var(--space-3);
+	padding: 0 var(--space-3);
 	color: var(--danger);
 	font: var(--font-ui-secondary);
 	font-variant-numeric: tabular-nums;
@@ -351,8 +364,7 @@
 .file-preview pre {
 	min-height: 100%;
 	margin: 0;
-	padding: var(--space-3);
-	background: var(--code-bg);
+	padding: var(--space-3) var(--space-4) var(--space-4);
 	font: var(--font-mono-sm);
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
@@ -421,12 +433,13 @@
 	left: -1px;
 	z-index: 6;
 	max-height: min(300px, 45vh);
-	padding: var(--space-1);
+	padding: var(--menu-inset);
 	overflow-y: auto;
 	border: var(--border-width) solid var(--line);
 	border-radius: var(--radius-m);
 	background: var(--raised);
 	box-shadow: var(--shadow-pop);
+	animation: pop-above var(--duration-base) var(--ease);
 }
 
 .mention-menu .menu-item .icon {

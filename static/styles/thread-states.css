@@ -38,6 +38,7 @@
 	border: var(--border-width) solid var(--line);
 	border-radius: var(--radius-m);
 	background: var(--surface);
+	box-shadow: var(--shadow-1);
 	color: var(--text);
 	font: var(--font-ui);
 	animation: rise var(--duration-slow) var(--ease);
@@ -65,18 +66,8 @@
 	overflow-wrap: anywhere;
 }
 
-.notice[data-tone="error"] {
-	border-color: color-mix(in srgb, var(--danger) 22%, var(--line));
-	background: var(--danger-soft);
-}
-
 .notice[data-tone="error"] .notice-icon {
 	color: var(--danger);
-}
-
-.notice[data-tone="warn"] {
-	border-color: color-mix(in srgb, var(--warn) 25%, var(--line));
-	background: var(--warn-soft);
 }
 
 .notice[data-tone="warn"] .notice-icon {
@@ -165,9 +156,8 @@
 	margin: 0;
 	padding: var(--space-2) var(--space-8) var(--space-2) var(--space-2);
 	overflow: auto;
-	border: var(--border-width) solid var(--line);
 	border-radius: var(--radius-s);
-	background: var(--surface);
+	background: var(--sunken);
 	color: var(--text-2);
 	font: var(--font-mono-sm);
 	line-height: var(--leading-snug);
@@ -313,7 +303,7 @@
 	position: absolute;
 	bottom: var(--space-2);
 	left: 50%;
-	z-index: 3;
+	z-index: 2;
 	display: grid;
 	place-items: center;
 	width: 32px;
@@ -324,9 +314,16 @@
 	background: var(--surface);
 	box-shadow: var(--shadow-2);
 	color: var(--text-2);
-	font: var(--font-ui-secondary);
 	transform: translateX(-50%);
-	animation: rise var(--duration-base) var(--ease);
+	transition: var(--transition-press);
+	animation: jump-in var(--duration-slow) var(--ease);
+}
+
+@keyframes jump-in {
+	from {
+		opacity: 0;
+		transform: translate(-50%, 12px) scale(0.92);
+	}
 }
 
 @media (hover: hover) {
@@ -345,29 +342,67 @@
 	padding: var(--space-4) 0;
 }
 
+.empty > * {
+	animation: greet 320ms var(--ease) backwards;
+}
+
+.empty > :nth-child(2) {
+	animation-delay: 40ms;
+}
+
+.empty > :nth-child(3) {
+	animation-delay: 80ms;
+}
+
+@keyframes greet {
+	from {
+		opacity: 0;
+		transform: translateY(8px);
+	}
+}
+
+.greeting {
+	margin: var(--space-4) 0 0;
+	font: var(--weight-emphasis) var(--text-display) / 1.2 var(--serif);
+	text-align: center;
+	text-wrap: balance;
+}
+
 .empty > .btn {
-	margin-top: var(--space-5);
+	margin-top: var(--space-6);
 }
 
 .suggestions {
-	display: grid;
-	gap: var(--space-2);
+	display: flex;
+	flex-direction: column;
 	width: 100%;
-	max-width: 380px;
-	margin-top: var(--space-5);
+	max-width: 300px;
+	margin-top: var(--space-6);
 }
 
 .suggestion {
+	position: relative;
 	display: flex;
 	align-items: center;
 	gap: var(--space-3);
-	min-height: 44px;
+	min-height: 42px;
 	padding: var(--space-2) var(--space-3);
-	border: var(--border-width) solid var(--line);
+	border: 0;
 	border-radius: var(--radius-m);
-	background: var(--surface);
+	background: transparent;
+	color: var(--text-2);
 	text-align: left;
 	transition: var(--transition-press);
+}
+
+.suggestion + .suggestion::before {
+	content: "";
+	position: absolute;
+	top: 0;
+	right: var(--space-3);
+	left: var(--space-3);
+	border-top: var(--border-width) solid var(--line);
+	transition: var(--transition-fade);
 }
 
 .suggestion > span {
@@ -376,7 +411,8 @@
 }
 
 .suggestion > .icon:first-child {
-	color: var(--accent);
+	color: var(--text-3);
+	transition: color var(--duration-fast) var(--ease);
 }
 
 .suggestion > .icon:last-child {
@@ -391,8 +427,17 @@
 
 @media (hover: hover) {
 	.suggestion:hover {
-		border-color: var(--line-strong);
 		background: var(--fill-ghost-hover);
+		color: var(--text);
+	}
+
+	.suggestion:hover > .icon:first-child {
+		color: var(--accent);
+	}
+
+	.suggestion:hover::before,
+	.suggestion:hover + .suggestion::before {
+		opacity: 0;
 	}
 
 	.suggestion:hover > .icon:last-child {

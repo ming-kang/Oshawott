@@ -6,6 +6,15 @@
 	.chat-more {
 		opacity: 1;
 	}
+
+	/* The actions always show here, so the status sits beside them. */
+	.chat-select {
+		padding-right: 56px;
+	}
+
+	.chat-select .chat-status-dot {
+		right: 42px;
+	}
 }
 
 @media (pointer: coarse) {
@@ -115,6 +124,7 @@
 		color: CanvasText;
 	}
 
+	.composer:has(#prompt:focus),
 	.menu-search:focus-within {
 		outline: var(--focus-ring-width) solid Highlight;
 		outline-offset: calc(-1 * var(--focus-ring-offset));

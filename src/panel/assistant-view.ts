@@ -19,14 +19,14 @@ export class AssistantView {
 		return new Map([...this.#parts.values()].flatMap((part) => part.type === "toolCall" ? [[part.id, part.card] as const] : []));
 	}
 
+	/** Steps are thinking and tool calls: what the answer took rather than what it says. */
 	update(message: AssistantMessage, live: boolean) {
 		const parts = new Map<string, Part>();
 		const groups = new Map<number, HTMLElement>();
 		const nodes: Node[] = [];
 		let group: HTMLElement | undefined;
 		let groupCards: Node[] = [];
-		let hasTool = false;
-		let hasNonTool = false;
+		const steps: boolean[] = [];
 		const flushGroup = () => { if (group) reconcileChildren(group, groupCards); group = undefined; groupCards = []; };
 		for (const [index, block] of message.content.entries()) {
 			const last = index === message.content.length - 1;
@@ -52,7 +52,7 @@ export class AssistantView {
 			}
 			parts.set(key, part);
 			if (part.type === "thinking" && block.type === "thinking") {
-				hasNonTool = true;
+				steps.push(true);
 				const thinking = live && last;
 				part.element.toggleAttribute("data-live", thinking);
 				const label = t(thinking ? "thinking.live" : "thinking.title");
@@ -63,11 +63,11 @@ export class AssistantView {
 				if (follow) body.scrollTop = body.scrollHeight;
 				nodes.push(part.element);
 			} else if (part.type === "text" && block.type === "text") {
-				hasNonTool = true;
+				steps.push(false);
 				part.markdown.update(block.text, live && last);
 				nodes.push(part.element);
 			} else if (part.type === "toolCall" && block.type === "toolCall") {
-				hasTool = true;
+				steps.push(true);
 				part.card.setArguments(block.arguments);
 				part.card.setStatus(live ? "streaming" : "pending");
 				if (!group) {
@@ -83,7 +83,7 @@ export class AssistantView {
 		this.#parts = parts;
 		this.#groups = groups;
 		reconcileChildren(this.element, nodes);
-		return hasTool && !hasNonTool;
+		return { startsWithStep: steps[0] ?? false, endsWithStep: steps.at(-1) ?? false };
 	}
 
 	dispose() {

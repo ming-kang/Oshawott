@@ -1,37 +1,36 @@
 :root {
 	color-scheme: light dark;
-	--bg: light-dark(#ffffff, #292927);
-	--canvas: light-dark(#f7f7f5, #292927);
-	--surface: light-dark(#ffffff, #30302e);
-	--surface-2: light-dark(#f4f4f2, #373734);
-	--surface-3: light-dark(#e9e9e6, #444440);
-	--raised: light-dark(#ffffff, #3d3d39);
-	--line: light-dark(#e9e9e6, #42423e);
-	--line-strong: light-dark(#d6d6d1, #5a5a54);
-	--text: light-dark(#1b1b1a, #e8e8e2);
-	--text-2: light-dark(#5f5f5a, #c5c5bc);
-	--text-3: light-dark(#6f6f69, #b2b2a8);
-	--accent: light-dark(#1f6fe0, #80b8ff);
-	--accent-strong: light-dark(#185bc0, #a5ceff);
-	--accent-soft: light-dark(rgba(31, 111, 224, 0.08), rgba(128, 184, 255, 0.12));
-	--accent-ring: light-dark(rgba(31, 111, 224, 0.14), rgba(128, 184, 255, 0.2));
+	--bg: light-dark(#f8f8f6, #1f1f1d);
+	--surface: light-dark(#ffffff, #2c2c2a);
+	--surface-2: light-dark(#f1f0ec, #363633);
+	--surface-3: light-dark(#e7e6e0, #454541);
+	--raised: light-dark(#ffffff, #333330);
+	--line: light-dark(#e7e6e0, #3a3a37);
+	--line-strong: light-dark(#d5d4cc, #56564f);
+	--text: light-dark(#282722, #e8e7e1);
+	--text-2: light-dark(#5c5b54, #c1c0b7);
+	--text-3: light-dark(#6d6c64, #a5a49b);
+	--accent: light-dark(#1c68d4, #80b8ff);
+	--accent-strong: light-dark(#1755b0, #a5ceff);
+	--accent-soft: light-dark(rgba(28, 104, 212, 0.08), rgba(128, 184, 255, 0.12));
+	--accent-ring: light-dark(rgba(28, 104, 212, 0.16), rgba(128, 184, 255, 0.22));
 	--on-accent: light-dark(#ffffff, #0b1a2c);
-	--user: light-dark(#f2f2ef, #3a3a36);
-	--user-text: light-dark(#1b1b1a, #e8e8e2);
-	--code-bg: light-dark(#f7f7f5, #2e2e2b);
-	--danger: light-dark(#b63830, #ff948a);
-	--danger-soft: light-dark(rgba(209, 69, 59, 0.07), rgba(255, 148, 138, 0.09));
-	--warn: light-dark(#995b00, #edba6b);
-	--warn-soft: light-dark(rgba(214, 140, 30, 0.1), rgba(237, 186, 107, 0.11));
-	--success: light-dark(#187a47, #78dba2);
+	--user: light-dark(#eeece5, #30302d);
+	--sunken: light-dark(#f2f1ec, #272725);
+	--danger: light-dark(#b2352d, #ff948a);
+	--danger-soft: light-dark(rgba(200, 62, 52, 0.07), rgba(255, 148, 138, 0.09));
+	--warn: light-dark(#8f5500, #edba6b);
+	--warn-soft: light-dark(rgba(206, 134, 28, 0.11), rgba(237, 186, 107, 0.11));
+	--success: light-dark(#17734a, #78dba2);
 	--success-soft: light-dark(rgba(47, 158, 98, 0.1), rgba(120, 219, 162, 0.12));
-	--backdrop: light-dark(rgba(20, 20, 19, 0.18), rgba(0, 0, 0, 0.32));
-	--shadow-1: 0 1px 2px light-dark(rgba(0, 0, 0, 0.04), rgba(0, 0, 0, 0.22));
-	--shadow-2: 0 1px 2px light-dark(rgba(0, 0, 0, 0.04), rgba(0, 0, 0, 0.18)), 0 6px 20px -8px light-dark(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.35));
-	--shadow-pop: 0 10px 30px -8px light-dark(rgba(20, 20, 19, 0.18), rgba(0, 0, 0, 0.4)), 0 2px 8px -2px light-dark(rgba(20, 20, 19, 0.08), rgba(0, 0, 0, 0.22));
+	--backdrop: light-dark(rgba(40, 39, 34, 0.2), rgba(0, 0, 0, 0.4));
+	--shadow-1: 0 1px 2px light-dark(rgba(40, 39, 34, 0.06), rgba(0, 0, 0, 0.24));
+	--shadow-2: 0 1px 2px light-dark(rgba(40, 39, 34, 0.04), rgba(0, 0, 0, 0.18)), 0 4px 20px -4px light-dark(rgba(40, 39, 34, 0.08), rgba(0, 0, 0, 0.32));
+	--shadow-pop: 0 12px 32px -8px light-dark(rgba(40, 39, 34, 0.2), rgba(0, 0, 0, 0.5)), 0 2px 8px -2px light-dark(rgba(40, 39, 34, 0.08), rgba(0, 0, 0, 0.24));
 	--font: "PingFang SC", system-ui, -apple-system, "Segoe UI", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
 	--mono: "Commit Mono", ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Consolas, "Liberation Mono", monospace;
-	--ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+	--serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Noto Serif SC", "Songti SC", "Noto Serif CJK SC", STSong, SimSun, serif;
+	--ease: cubic-bezier(0.22, 1, 0.36, 1);
 	--ease-in: cubic-bezier(0.4, 0, 1, 1);
 }
 
@@ -49,6 +48,7 @@
 	--text-body: 13px;
 	--text-lead: 14px;
 	--text-title: 16px;
+	--text-display: 22px;
 	--leading-tight: 1.4;
 	--leading-snug: 1.5;
 	--leading-normal: 1.6;
@@ -70,13 +70,21 @@
 	--space-5: 20px;
 	--space-6: 24px;
 	--space-8: 32px;
+	--answer-gap: 10px;
+	--step-gap: 2px;
+	/* Where a step's label starts, past its icon. */
+	--step-indent: 23px;
 }
 
 :root {
-	--radius-s: 6px;
-	--radius-m: 10px;
-	--radius-l: 14px;
+	--radius-xs: 6px;
+	--radius-s: 8px;
+	--radius-m: 12px;
+	--radius-l: 20px;
 	--radius-pill: 999px;
+	/* Menu rows sit concentrically inside their popover. */
+	--menu-inset: 5px;
+	--menu-item-radius: calc(var(--radius-m) - var(--menu-inset));
 	--border-width: 1px;
 	--focus-ring-width: 2px;
 	--focus-ring-offset: 2px;
@@ -85,21 +93,23 @@
 
 :root {
 	--fill-ghost: transparent;
-	--fill-ghost-hover: light-dark(rgba(27, 27, 26, 0.05), rgba(232, 232, 226, 0.08));
-	--fill-ghost-active: light-dark(rgba(27, 27, 26, 0.09), rgba(232, 232, 226, 0.13));
+	--fill-ghost-hover: light-dark(rgba(40, 39, 34, 0.05), rgba(232, 231, 225, 0.07));
+	--fill-ghost-active: light-dark(rgba(40, 39, 34, 0.09), rgba(232, 231, 225, 0.12));
 	--fill-quiet: var(--fill-ghost-hover);
 	--fill-quiet-hover: var(--fill-ghost-active);
-	--fill-track: light-dark(rgba(27, 27, 26, 0.05), rgba(0, 0, 0, 0.22));
+	--fill-track: light-dark(rgba(40, 39, 34, 0.06), rgba(232, 231, 225, 0.07));
+	--fill-thumb: light-dark(#ffffff, rgba(232, 231, 225, 0.16));
 	--opacity-disabled: 0.45;
 }
 
 :root {
 	--duration-fast: 120ms;
-	--duration-base: 150ms;
+	--duration-base: 180ms;
 	--duration-slow: 220ms;
 	--duration-drawer: 280ms;
 	--transition-press: background var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease),
 		border-color var(--duration-fast) var(--ease);
+	--fade-end: linear-gradient(to right, #000 calc(100% - 20px), transparent);
 	--transition-fade: opacity var(--duration-base) var(--ease);
 	--transition-popup: transform var(--duration-base) var(--ease), opacity var(--duration-base) var(--ease);
 }

@@ -1,12 +1,44 @@
 .tools {
 	display: flex;
 	flex-direction: column;
-	gap: 2px;
-	margin: -2px 0;
+	gap: var(--step-gap);
 }
 
-.thread > .msg.assistant[data-tools-only] + .msg.assistant[data-tools-only] {
-	margin-top: calc(2px - var(--space-4));
+.thread > .msg.assistant[data-step-last] + .msg.assistant[data-step-first] {
+	margin-top: calc(var(--step-gap) - var(--space-4));
+}
+
+.thinking:has(+ .tools),
+.tools:has(+ .thinking) {
+	margin-bottom: calc(var(--step-gap) - var(--answer-gap));
+}
+
+/* The rail that joins the icons of consecutive steps. */
+.tool::after,
+.thinking::after,
+.run-fold::after {
+	content: "";
+	position: absolute;
+	top: 25px;
+	left: 7px;
+	display: none;
+	width: 1px;
+	background: var(--line-strong);
+	pointer-events: none;
+}
+
+.thinking[open]::after {
+	bottom: var(--space-2);
+	display: block;
+}
+
+.tool:not(:last-child)::after,
+.tools:has(+ .thinking) > .tool:last-child::after,
+.thinking:has(+ .tools)::after,
+.run-fold[aria-expanded="true"]::after,
+.msg[data-step-last]:has(+ .msg[data-step-first]:not([data-fold="hidden"], [data-fold="auto"])) :is(.tools:last-child > .tool:last-child, .thinking:last-child)::after {
+	bottom: calc(-1 * var(--step-gap) - 4px);
+	display: block;
 }
 
 .tool {
@@ -21,7 +53,7 @@
 	min-height: 28px;
 	margin-left: -4px;
 	padding: 3px 6px 3px 4px;
-	border-radius: var(--radius-s);
+	border-radius: var(--radius-xs);
 	list-style: none;
 	cursor: pointer;
 	user-select: none;
@@ -35,6 +67,10 @@
 @media (hover: hover) {
 	.tool > summary:hover {
 		background: var(--fill-ghost-hover);
+	}
+
+	.tool > summary:hover .tool-label {
+		color: var(--text);
 	}
 
 	.tool > summary:hover .tool-meta {
@@ -65,8 +101,13 @@
 
 .tool-label {
 	flex: none;
-	color: var(--text);
+	color: var(--text-2);
 	font-weight: var(--weight-medium);
+	transition: color var(--duration-fast) var(--ease);
+}
+
+.tool[open] > summary .tool-label {
+	color: var(--text);
 }
 
 .tool-meta {
@@ -143,14 +184,27 @@
 .tool-body {
 	max-height: 280px;
 	overflow-y: auto;
-	margin: 2px 0 8px;
-	border: var(--border-width) solid var(--line);
 	border-radius: var(--radius-s);
-	background: var(--code-bg);
+	background: var(--sunken);
+}
+
+.tool > .tool-body {
+	margin: 2px 0 8px var(--step-indent);
 }
 
 .tool[data-status="error"] .tool-body {
-	border-color: color-mix(in srgb, var(--danger) 45%, var(--line-strong));
+	background: color-mix(in srgb, var(--danger) 5%, var(--sunken));
+}
+
+:is(.tool, .thinking, .compaction, .notice-recovered)[open] > :not(summary) {
+	animation: unfold var(--duration-slow) var(--ease);
+}
+
+@keyframes unfold {
+	from {
+		opacity: 0;
+		transform: translateY(-4px);
+	}
 }
 
 .tool-panel-actions {
@@ -163,7 +217,7 @@
 	gap: 2px;
 	margin-bottom: calc(-1 * var(--space-2));
 	padding: 2px;
-	background: var(--code-bg);
+	background: inherit;
 }
 
 .tool-panel-content {
@@ -486,7 +540,7 @@
 .tool-error {
 	flex: 1 1 100%;
 	order: 10;
-	margin: 1px 0 2px 23px;
+	margin: 1px 0 2px var(--step-indent);
 	color: var(--danger);
 	font: var(--font-ui-secondary);
 	font-weight: normal;
@@ -500,6 +554,7 @@
 }
 
 .run-fold {
+	position: relative;
 	display: flex;
 	align-items: center;
 	align-self: flex-start;
@@ -509,7 +564,7 @@
 	margin-left: -4px;
 	padding: 3px 8px 3px 4px;
 	border: 0;
-	border-radius: var(--radius-s);
+	border-radius: var(--radius-xs);
 	background: none;
 	color: var(--text-3);
 	font: var(--font-ui-secondary);
@@ -537,9 +592,12 @@
 	transform: none;
 }
 
+.run-fold::after {
+	left: 11px;
+}
+
 .thread > .msg.assistant[data-fold] {
-	gap: 6px;
-	margin-top: calc(2px - var(--space-4));
+	margin-top: calc(var(--step-gap) - var(--space-4));
 }
 
 .thread > .msg.assistant:is([data-fold="hidden"], [data-fold="auto"]:not(:has(.tool[open]))) {

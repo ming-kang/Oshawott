@@ -51,6 +51,11 @@ const CompactionRow = defineComponent({
 const PAGE_SUGGESTIONS = [["summarize", "eye"], ["table", "table"], ["form", "form"]] as const;
 const SUGGESTIONS = [["news", "search"], ["tabs", "tabs"], ["files", "folder"]] as const;
 
+const greeting = () => {
+	const hour = new Date().getHours();
+	return t(hour < 5 ? "greeting.night" : hour < 12 ? "greeting.morning" : hour < 18 ? "greeting.afternoon" : "greeting.evening");
+};
+
 const EmptyState = defineComponent({
 	props: { controller: { type: Object as PropType<PanelController>, required: true } },
 	setup(props) {
@@ -69,7 +74,8 @@ const EmptyState = defineComponent({
 		};
 		return () => (
 			<div class="empty">
-				<Mascot size={56} />
+				<Mascot size={52} />
+				<h1 class="greeting">{greeting()}</h1>
 				{store.ready.value ? suggestions() : session.status === "new" && (
 					<button class="btn primary" type="button" aria-haspopup="dialog"
 						onClick={() => store.needsSetup.value ? controller.openProviderEditor() : controller.openSettings()}>

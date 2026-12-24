@@ -50,14 +50,14 @@
 @keyframes pop-above {
 	from {
 		opacity: 0;
-		transform: translateY(6px) scale(0.98);
+		transform: translateY(6px) scale(0.96);
 	}
 }
 
 @keyframes pop-below {
 	from {
 		opacity: 0;
-		transform: translateY(-6px) scale(0.98);
+		transform: translateY(-6px) scale(0.96);
 	}
 }
 
@@ -67,7 +67,8 @@
 	gap: var(--space-2);
 	flex: none;
 	height: 40px;
-	padding: 0 var(--space-3);
+	margin: 0 var(--space-2);
+	padding: 0 6px;
 	border-bottom: var(--border-width) solid var(--line);
 	color: var(--text-3);
 	cursor: text;
@@ -92,19 +93,19 @@
 
 .menu-list {
 	overflow-y: auto;
-	padding: var(--space-1);
+	padding: var(--menu-inset);
 }
 
 .menu-group {
 	overflow-wrap: anywhere;
-	padding: var(--space-1) var(--space-2) var(--space-1);
+	padding: var(--space-1) var(--space-2) 2px;
 	color: var(--text-3);
-	font: var(--font-ui-secondary);
+	font: var(--font-ui-tertiary);
 	font-weight: var(--weight-medium);
 }
 
 .menu-group:not(:first-child) {
-	margin-top: var(--space-1);
+	margin-top: var(--space-2);
 }
 
 .menu-item {
@@ -115,11 +116,15 @@
 	min-height: 32px;
 	padding: var(--space-1) var(--space-2);
 	border: 0;
-	border-radius: var(--radius-s);
+	border-radius: var(--menu-item-radius);
 	background: var(--fill-ghost);
 	font: var(--font-ui);
 	text-align: left;
 	transition: var(--transition-press);
+}
+
+.menu-item > .icon:first-child {
+	color: var(--text-3);
 }
 
 .menu-item.active {
@@ -151,8 +156,17 @@
 }
 
 .menu-foot {
+	position: relative;
 	flex: none;
-	padding: var(--space-1);
+	padding: var(--menu-inset);
+}
+
+.menu-foot::before {
+	content: "";
+	position: absolute;
+	top: 0;
+	right: var(--space-3);
+	left: var(--space-3);
 	border-top: var(--border-width) solid var(--line);
 }
 
@@ -160,8 +174,10 @@
 	justify-content: flex-start;
 	gap: var(--space-2);
 	width: 100%;
+	height: 32px;
 	padding: 0 var(--space-2);
-	font-weight: inherit;
+	border-radius: var(--menu-item-radius);
+	font: var(--font-ui);
 }
 
 .menu-item[aria-selected="true"] {
@@ -217,10 +233,19 @@
 	color: var(--text);
 	box-shadow: var(--shadow-pop);
 	overflow-wrap: anywhere;
+	animation: pop-dialog var(--duration-slow) var(--ease);
+}
+
+@keyframes pop-dialog {
+	from {
+		opacity: 0;
+		transform: scale(0.96);
+	}
 }
 
 .confirm-dialog::backdrop {
 	background: var(--backdrop);
+	animation: fade var(--duration-slow) var(--ease);
 }
 
 .confirm-body {

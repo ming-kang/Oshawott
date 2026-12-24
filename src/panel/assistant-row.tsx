@@ -27,7 +27,7 @@ export const AssistantRow = defineComponent({
 	setup(props) {
 		const assistant = new AssistantView();
 		const registered = new Set<string>();
-		const presentation = shallowRef({ live: false, toolsOnly: false, copy: "", timestamp: 0 });
+		const presentation = shallowRef({ live: false, startsWithStep: false, endsWithStep: false, copy: "", timestamp: 0 });
 		watch(() => props.item, (item) => {
 			let message: AssistantMessage | undefined;
 			let live = false;
@@ -37,11 +37,11 @@ export const AssistantRow = defineComponent({
 				if (candidate?.role === "assistant") message = candidate;
 			}
 			if (!message) return;
-			const toolsOnly = assistant.update(message, live);
+			const ends = assistant.update(message, live);
 			for (const [id, card] of assistant.cards) { props.cards.set(id, card); registered.add(id); }
 			const copy = live || message.content.some((block) => block.type === "toolCall") ? ""
 				: message.content.filter((block) => block.type === "text").map((block) => block.text).join("\n\n").trim();
-			presentation.value = { live, toolsOnly, copy, timestamp: message.timestamp };
+			presentation.value = { live, ...ends, copy, timestamp: message.timestamp };
 			void nextTick(props.syncCards);
 		}, { immediate: true });
 		onBeforeUnmount(() => {
@@ -52,7 +52,7 @@ export const AssistantRow = defineComponent({
 		return () => (
 			<>
 				<div class="msg assistant" data-live={presentation.value.live ? "" : undefined}
-					data-tools-only={presentation.value.toolsOnly ? "" : undefined} data-fold={props.fold}>
+					data-step-first={presentation.value.startsWithStep ? "" : undefined} data-step-last={presentation.value.endsWithStep ? "" : undefined} data-fold={props.fold}>
 					<NativeView element={assistant.element} />
 					{presentation.value.copy && <div class="msg-actions">
 						<CopyButton text={presentation.value.copy} />
@@ -84,7 +84,7 @@ export const ToolResultRow = defineComponent({
 		const images = message.content.filter((block) => block.type === "image");
 		const diagnostics = ToolResultEntry.is(props.entry) ? props.entry.data?.diagnostics : undefined;
 		let orphan: ToolCard | undefined;
-		const element = h("div", { class: "msg assistant", "data-tools-only": "" }, h("div", { class: "tools" }));
+		const element = h("div", { class: "msg assistant", "data-step-first": "", "data-step-last": "" }, h("div", { class: "tools" }));
 		watch(() => props.cards.get(message.toolCallId), (card) => {
 			if (card) card.setResult(text, message.isError, message.details, diagnostics, images);
 			else if (!orphan) {
