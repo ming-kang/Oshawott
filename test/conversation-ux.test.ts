@@ -70,6 +70,8 @@ test("list status distinguishes queued waits and ignores intentional aborts", ()
 	assert.equal(chatStatus({ live }, []), "retrying", "a retry waits even while the run is live");
 	const aborted = { runFailure: { reason: "aborted", taskId: 1, inputs: [] } } as unknown as LiveState;
 	assert.equal(chatStatus({ live: aborted }, []), "idle");
+	const uncompacted = { compactionFailure: { taskId: 1, trigger: "threshold", error: "busy" } } as unknown as LiveState;
+	assert.equal(chatStatus({ live: uncompacted }, []), "idle", "the next request compacts again");
 	const failed = { runFailure: { reason: "model_error", taskId: 1, inputs: [] } } as unknown as LiveState;
 	assert.equal(chatStatus({ live: failed, inbox }, []), "failed", "a real failure remains visible even with queued follow-ups");
 });

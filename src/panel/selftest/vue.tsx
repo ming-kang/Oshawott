@@ -187,6 +187,15 @@ export async function testVueComponents(fixture: HTMLElement, step: Step, escape
 			transcript.element.querySelectorAll(".notice-recovered").length === 1 && transcript.element.querySelectorAll(".notice").length === 1
 				&& transcript.element.querySelector(".notice-recovered-label")?.textContent?.includes(t("error.retriedTimes", 2)) === true,
 			transcript.element.querySelector(".notice-recovered-label")?.textContent);
+		const compacted: EntryRecord = { id: 7 as EntryId, conversationId, kind: "pi.compaction", model: [{ role: "user", content: [{ type: "text", text: "Compacted into this:\n\n<summary>\n## Goal\nKeep the tides\n</summary>" }], timestamp: 0 }] };
+		await transcript.update({ kind: "conversation", view: { ...view, entries: [...entries, result, answered, compacted], docs: {
+			"pi.live": { run: { taskId: 1 as TaskId, inputs: [], turns: 0 }, compactions: [{ taskId: 2 as TaskId, trigger: "threshold", blocking: true, attempt: 1 }] },
+		} }, ready: true });
+		const fold = transcript.element.querySelector<HTMLDetailsElement>(".compaction")!;
+		fold.open = true;
+		const summary = await until(() => fold.querySelector(".md"));
+		step("a compaction opens to its summary, and waiting for one does not claim to be thinking",
+			summary.querySelector("h2, h3")?.textContent === "Goal" && !summary.textContent?.includes("summary>") && !transcript.element.querySelector(".typing"), summary.textContent ?? "");
 		await transcript.update({ kind: "empty", ready: true });
 		step("switching to a new chat clears committed rows and cards", !transcript.element.querySelector(".msg, .tool") && !transcript.busy);
 		transcript.dispose();

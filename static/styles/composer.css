@@ -74,7 +74,8 @@
 }
 
 .tab-info,
-.tab-working {
+.tab-working,
+.tab-compacting {
 	display: flex;
 	align-items: center;
 	gap: 6px;
@@ -98,7 +99,8 @@
 }
 
 .tab-note,
-.tab-working {
+.tab-working,
+.tab-compacting {
 	flex: none;
 	max-width: 60%;
 }

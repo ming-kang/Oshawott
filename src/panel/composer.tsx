@@ -40,6 +40,7 @@ export const Composer = defineComponent({
 		}, { immediate: true });
 
 		const tabState = () => {
+			if (store.live.value?.compactions?.length) return <span class="tab-compacting" role="status"><span class="spinner" />{t("tab.compacting")}</span>;
 			const title = working.value?.title;
 			if (title) {
 				const label = t("tab.working", title);

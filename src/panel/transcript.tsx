@@ -1,10 +1,11 @@
-import { computed, defineComponent, onMounted, shallowReactive, shallowRef, watch, type PropType } from "vue";
-import type { EntryId } from "@earendil-works/pi-durable";
+import { computed, defineComponent, onBeforeUnmount, onMounted, shallowReactive, shallowRef, watch, type PropType } from "vue";
+import type { EntryId, EntryRecord } from "@earendil-works/pi-durable";
 import { USER_ENTRY } from "../lib/user-message.ts";
 import { AssistantRow, ToolResultRow } from "./assistant-row.tsx";
-import { Icon, Mascot } from "./components.tsx";
+import { CopyButton, Icon, Mascot, NativeView } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { t } from "./i18n/index.ts";
+import { MarkdownView } from "./markdown-dom.ts";
 import { ErrorNotice, FailureNotice } from "./notices.tsx";
 import type { ToolCard } from "./tool-card.ts";
 import { toolLook } from "./tool-views/index.ts";
@@ -22,6 +23,29 @@ const HistoryButton = defineComponent({
 			props.item.kind === "gap" ? props.controller.store.fillGap(props.item.gap) : props.controller.store.loadEarlier()));
 		return () => <button class="btn small transcript-history" type="button" disabled={pending.value} onClick={() => void load()}>
 			{pending.value && <span class="spinner" />}{t("transcript.loadEarlier")}</button>;
+	},
+});
+
+const CompactionRow = defineComponent({
+	props: { entry: { type: Object as PropType<EntryRecord>, required: true } },
+	setup(props) {
+		const summary = computed(() => {
+			const message = props.entry.model?.[0];
+			const content = message?.role === "user" ? message.content : "";
+			const text = typeof content === "string" ? content : content.map((block) => block.type === "text" ? block.text : "").join("");
+			return (/<summary>([\s\S]*)<\/summary>/.exec(text)?.[1] ?? text).trim();
+		});
+		const view = shallowRef<MarkdownView>();
+		onBeforeUnmount(() => view.value?.dispose());
+		return () => (
+			<details class="compaction" onToggle={() => { view.value ??= new MarkdownView(summary.value); }}>
+				<summary class="divider"><span class="compaction-label">{t("divider.compaction")}<Icon name="chevron" size={12} /></span></summary>
+				<div class="tool-panel">
+					<div class="tool-panel-content">{view.value && <NativeView element={view.value.element} />}</div>
+					<div class="tool-panel-actions"><CopyButton text={summary.value} /></div>
+				</div>
+			</details>
+		);
 	},
 });
 
@@ -95,7 +119,8 @@ export const Transcript = defineComponent({
 			if (entry.kind === "pi.user" || entry.kind === USER_ENTRY) return <UserRow controller={props.controller} entry={entry} versions={versions.value.get(entry.id)} key={item.key} />;
 			if (entry.kind === "pi.assistant") return <AssistantRow controller={props.controller} item={item} cards={cards} syncCards={syncCards} notice={notice} forkFrom={forkFrom} disabled={store.forking.value || !store.ready.value} key={item.key} />;
 			if (entry.kind === "pi.tool-result") return <ToolResultRow entry={entry} cards={cards} key={item.key} />;
-			if (entry.kind === "pi.reset" || entry.kind === "pi.compaction") return <div class="divider" key={item.key}><span>{t(entry.kind === "pi.reset" ? "divider.reset" : "divider.compaction")}</span></div>;
+			if (entry.kind === "pi.reset") return <div class="divider" key={item.key}><span>{t("divider.reset")}</span></div>;
+			if (entry.kind === "pi.compaction") return <CompactionRow entry={entry} key={item.key} />;
 			return null;
 		};
 		return () => {
@@ -108,6 +133,7 @@ export const Transcript = defineComponent({
 			const empty = view ? !hasVisibleAnswer(items.value) && !busy : fresh;
 			const running = (live?.tools ?? []).some((slot) => slot.status === "running");
 			const partial = items.value.some((item) => item.kind === "live");
+			const compacting = live?.compactions?.some((compaction) => compaction.blocking);
 			const { rows, lastError } = model.value;
 			return (
 				<div class="thread" ref={props.controller.scroll.thread} onClick={(event) => props.controller.followFileLink(event)}>
@@ -124,9 +150,8 @@ export const Transcript = defineComponent({
 						</details>
 					) : row(entry.row.item, entry.row.notice, entry.row.forkFrom)) : !fresh && <div class="connecting"><span class="spinner" />{t("connecting")}</div>}
 					{empty && <EmptyState controller={props.controller} />}
-					{busy && !partial && !running && !retry && <div class="typing" role="status"><span /><span>{t("thinking.live")}</span></div>}
+					{busy && !partial && !running && !retry && !compacting && <div class="typing" role="status"><span /><span>{t("thinking.live")}</span></div>}
 					{retry && lastError === undefined && <ErrorNotice controller={props.controller} tone="warn" raw={retry.error} retryAt={retry.at} />}
-					{live?.compactions?.length ? <div class="divider" data-live="true"><span>{t("live.compacting")}</span></div> : null}
 					{failure && <FailureNotice controller={props.controller} failure={failure} raw={failure.reason === "model_error" ? lastError : undefined} />}
 				</div>
 			);

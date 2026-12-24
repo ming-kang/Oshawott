@@ -24,7 +24,7 @@ export function chatStatus(docs: Docs | undefined, tasks: readonly TaskGraphNode
 	const running = Boolean(live?.run || live?.compactions?.length)
 		|| tasks.some((task) => task.state.status === "pending" || task.state.status === "running" || task.state.status === "completing");
 	if (running) return "running";
-	if (live?.compactionFailure || (live?.runFailure && live.runFailure.reason !== "aborted" && live.runFailure.reason !== "reset")) return "failed";
+	if (live?.runFailure && live.runFailure.reason !== "aborted" && live.runFailure.reason !== "reset") return "failed";
 	if (docs?.inbox?.items.some((item) => item.mode === "steer" || item.mode === "followUp")
 		|| tasks.some((task) => task.state.status === "waiting" || task.state.status === "sleeping")) return "waiting";
 	return "idle";
