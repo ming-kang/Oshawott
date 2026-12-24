@@ -24,6 +24,9 @@ const errorHeadline = (description: ErrorDescription) => {
 	}
 };
 
+/** What the provider says about these only repeats the headline. */
+const SELF_EXPLANATORY: ReadonlySet<ErrorDescription["kind"]> = new Set(["overloaded", "server", "network", "timeout"]);
+
 const RetryButton = defineComponent({
 	props: { controller: { type: Object as PropType<PanelController>, required: true } },
 	setup(props) {
@@ -62,7 +65,7 @@ export const ErrorNotice = defineComponent({
 				<div class="notice-body">
 					{!props.recovered && <div class="notice-headline">{headline()}
 						{props.retryAt !== undefined && <span class="notice-retry">{t("live.retryIn", Math.max(0, Math.round((props.retryAt - now.value) / 1000)))}</span>}</div>}
-					{description().summary && <div class="notice-summary">{description().summary}</div>}
+					{!SELF_EXPLANATORY.has(description().kind) && description().summary && <div class="notice-summary">{description().summary}</div>}
 					<details class="notice-raw">
 						<summary><Icon name="chevron" size={13} />{t("error.showRaw")}</summary>
 						<div class="notice-raw-body">

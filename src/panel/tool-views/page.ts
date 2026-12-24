@@ -3,7 +3,7 @@ import { clip } from "../../lib/text.ts";
 import { t } from "../i18n/index.ts";
 import { codeBlock } from "../tool-highlight.ts";
 import { h } from "../ui.ts";
-import { clampedText, count, detailsOf, joined, kvBody, type KvRow, kvRows, record, type ToolArgs, type ToolBodyView, type ToolResult, type ToolView } from "./view.ts";
+import { clampedText, detailsOf, joined, kvBody, type KvRow, kvRows, pictures, record, stacked, type ToolArgs, type ToolBodyView, type ToolResult, type ToolView } from "./view.ts";
 
 const refOrSelectorMeta = (args: ToolArgs): string => String(args.ref ?? args.selector ?? "");
 const TYPED_META_CHARS = 40;
@@ -94,27 +94,20 @@ export const pageViews: Record<string, ToolView> = {
 		body: snapshotBody,
 		resultMeta: (result) => {
 			const snapshot = detailsOf(result, "page_snapshot");
-			return snapshot && joined(snapshot.title, t("tool.elements", snapshot.elementCount));
+			return snapshot?.title;
 		},
 	},
 	page_inspect: {
 		icon: "code", label: () => t("tool.inspect"),
 		argsMeta: refOrSelectorMeta, body: inspectBody,
-		resultMeta: (result, argsMeta) => {
-			const inspected = detailsOf(result, "page_inspect");
-			if (!inspected) return undefined;
-			const { matched, elements: { length: shown } } = inspected;
-			return joined(argsMeta, shown < matched ? t("tool.inspected", shown, matched) : t("tool.elements", matched));
-		},
 	},
 	page_screenshot: {
 		icon: "camera", label: () => t("tool.screenshot"),
 		argsMeta: (args) => Array.isArray(args.region) ? `[${args.region.join(", ")}]` : "",
+		body: (_args, result) => result?.images?.length ? { content: stacked(...pictures(result)), copyText: result.text } : undefined,
 		resultMeta: ({ details }) => {
-			const shot = record(record(details)?.screenshot);
 			const saved = record(details)?.savedTo;
-			return joined(shot && count(shot.width) && count(shot.height) ? `${shot.width}×${shot.height}` : undefined,
-				typeof saved === "string" ? saved : undefined);
+			return typeof saved === "string" ? saved : undefined;
 		},
 	},
 	page_click: pageAction({ icon: "pointer", label: () => t("tool.click"), argsMeta: at }, { current: atArgs }),
@@ -153,10 +146,6 @@ export const pageViews: Record<string, ToolView> = {
 	page_extract: {
 		icon: "list", label: () => t("tool.extract"),
 		argsMeta: (args) => String(args.selector ?? ""),
-		resultMeta: (result, argsMeta) => {
-			const data = detailsOf(result, "page_extract");
-			return data && joined(argsMeta, t("tool.extracted", data.count, data.matched));
-		},
 		body: kvBody((_args, result) => [[t("tool.kv.url"), detailsOf(result, "page_extract")?.url, true]]),
 	},
 	page_wait: {
@@ -164,7 +153,7 @@ export const pageViews: Record<string, ToolView> = {
 		argsMeta: (args) => String(args.selector ?? args.text ?? (args.timeoutMs ? `${args.timeoutMs} ms` : "")),
 		resultMeta: (result, argsMeta) => {
 			const data = detailsOf(result, "page_wait");
-			return data && joined(argsMeta, t(data.ok ? "tool.ready" : "tool.timedOut"));
+			return data && !data.ok ? joined(argsMeta, t("tool.timedOut")) : undefined;
 		},
 		body: kvBody((_args, result) => [[t("tool.kv.detail"), detailsOf(result, "page_wait")?.detail]]),
 	},

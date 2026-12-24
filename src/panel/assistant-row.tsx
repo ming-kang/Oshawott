@@ -10,10 +10,16 @@ import { ToolCard } from "./tool-card.ts";
 import type { ErrorNoticeSpec, TranscriptItem } from "./transcript-model.ts";
 import { h } from "./ui.ts";
 
+/** `auto` hides a step of a folded run unless its card is open. */
+export type StepFold = "shown" | "auto" | "hidden";
+
+const SENT_AT = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
 export const AssistantRow = defineComponent({
 	props: {
 		controller: { type: Object as PropType<PanelController>, required: true }, item: { type: Object as PropType<TranscriptItem>, required: true },
 		cards: { type: Object as PropType<Map<string, ToolCard>>, required: true }, syncCards: { type: Function as PropType<() => void>, required: true },
+		fold: String as PropType<StepFold>,
 		notice: { type: Object as PropType<ErrorNoticeSpec> },
 		forkFrom: Number,
 		disabled: Boolean,
@@ -21,7 +27,7 @@ export const AssistantRow = defineComponent({
 	setup(props) {
 		const assistant = new AssistantView();
 		const registered = new Set<string>();
-		const presentation = shallowRef({ live: false, toolsOnly: false, copy: "" });
+		const presentation = shallowRef({ live: false, toolsOnly: false, copy: "", timestamp: 0 });
 		watch(() => props.item, (item) => {
 			let message: AssistantMessage | undefined;
 			let live = false;
@@ -35,7 +41,7 @@ export const AssistantRow = defineComponent({
 			for (const [id, card] of assistant.cards) { props.cards.set(id, card); registered.add(id); }
 			const copy = live || message.content.some((block) => block.type === "toolCall") ? ""
 				: message.content.filter((block) => block.type === "text").map((block) => block.text).join("\n\n").trim();
-			presentation.value = { live, toolsOnly, copy };
+			presentation.value = { live, toolsOnly, copy, timestamp: message.timestamp };
 			void nextTick(props.syncCards);
 		}, { immediate: true });
 		onBeforeUnmount(() => {
@@ -46,13 +52,14 @@ export const AssistantRow = defineComponent({
 		return () => (
 			<>
 				<div class="msg assistant" data-live={presentation.value.live ? "" : undefined}
-					data-tools-only={presentation.value.toolsOnly ? "" : undefined}>
+					data-tools-only={presentation.value.toolsOnly ? "" : undefined} data-fold={props.fold}>
 					<NativeView element={assistant.element} />
 					{presentation.value.copy && <div class="msg-actions">
 						<CopyButton text={presentation.value.copy} />
 						{props.forkFrom !== undefined && <button class="icon-btn small" type="button" data-action="regenerate"
 							title={t("msg.regenerate")} aria-label={t("msg.regenerate")} disabled={props.disabled}
 							onClick={() => void props.controller.fork(props.forkFrom as EntryId)}><Icon name="refresh" size={14} /></button>}
+						<time datetime={new Date(presentation.value.timestamp).toISOString()}>{SENT_AT.format(presentation.value.timestamp)}</time>
 					</div>}
 				</div>
 				{props.notice && props.notice.mode !== "suppressed" && (
@@ -74,14 +81,15 @@ export const ToolResultRow = defineComponent({
 		const message = props.entry.model?.[0];
 		if (message?.role !== "toolResult") return () => null;
 		const text = message.content.map((block) => block.type === "text" ? block.text : "").join("");
+		const images = message.content.filter((block) => block.type === "image");
 		const diagnostics = ToolResultEntry.is(props.entry) ? props.entry.data?.diagnostics : undefined;
 		let orphan: ToolCard | undefined;
 		const element = h("div", { class: "msg assistant", "data-tools-only": "" }, h("div", { class: "tools" }));
 		watch(() => props.cards.get(message.toolCallId), (card) => {
-			if (card) card.setResult(text, message.isError, message.details, diagnostics);
+			if (card) card.setResult(text, message.isError, message.details, diagnostics, images);
 			else if (!orphan) {
 				orphan = new ToolCard(message.toolName, {});
-				orphan.setResult(text, message.isError, message.details, diagnostics);
+				orphan.setResult(text, message.isError, message.details, diagnostics, images);
 				element.firstElementChild?.append(orphan.element);
 			}
 		}, { immediate: true });

@@ -2,7 +2,7 @@ import { clip } from "../../lib/text.ts";
 import { hostOf } from "../../lib/urls.ts";
 import { t } from "../i18n/index.ts";
 import { h } from "../ui.ts";
-import { detailsOf, hostPathOf, joined, kvBody, type ToolArgs, type ToolBodyView, type ToolResult, type ToolView } from "./view.ts";
+import { detailsOf, hostPathOf, kvBody, type ToolArgs, type ToolBodyView, type ToolResult, type ToolView } from "./view.ts";
 
 const tabIdMeta = (args: ToolArgs): string => (args.tabId !== undefined ? `#${args.tabId}` : "");
 const tabsListBody = (_args: ToolArgs, result?: ToolResult): ToolBodyView | undefined => {
@@ -25,7 +25,7 @@ const tabOf = (result?: ToolResult) => detailsOf(result, "tab")?.tab;
 
 const openedTabResultMeta = (result: ToolResult): string | undefined => {
 	const tab = tabOf(result);
-	return tab && joined(clip(tab.title, 36), hostOf(tab.url));
+	return tab && (clip(tab.title, 48) || hostOf(tab.url));
 };
 
 const openedTabBody = kvBody((args, result) => {
@@ -39,10 +39,6 @@ const openedTabBody = kvBody((args, result) => {
 export const tabViews: Record<string, ToolView> = {
 	tabs_list: {
 		icon: "tabs", label: () => t("tool.tabs"),
-		resultMeta: (result) => {
-			const list = detailsOf(result, "tabs_list")?.tabs;
-			return list && t("tool.tabCount", list.length);
-		},
 		body: tabsListBody,
 	},
 	tab_open: { icon: "external", label: () => t("tool.open"), argsMeta: (args) => hostPathOf(args.url), resultMeta: openedTabResultMeta, body: openedTabBody },

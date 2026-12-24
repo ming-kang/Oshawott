@@ -206,6 +206,11 @@
 	flex: none;
 	max-width: 38%;
 }
+
+.thinking-btn[data-level="off"] .model-name {
+	display: none;
+}
+
 .model-btn:disabled {
 	cursor: default;
 	opacity: 0.65;

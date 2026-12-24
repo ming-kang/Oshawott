@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai";
 import { ROOT_CONVERSATION_ID, type EntryRecord, type LiveState, type TaskId, type TranscriptView } from "@earendil-works/pi-durable";
 import { groupToolRuns, transcriptItems, transcriptRows } from "../src/panel/transcript-model.ts";
 
@@ -79,6 +79,7 @@ const user = (id: number): EntryRecord => ({
 	model: [{ role: "user", content: "hi", timestamp: 0 }],
 });
 const runsOf = (entries: EntryRecord[], busy = false) => groupToolRuns(transcriptItems(view(entries)), busy);
+const folded = (rows: ReturnType<typeof groupToolRuns>) => rows.flatMap((row) => row.kind === "item" ? [row.step && !row.step.recent] : []);
 
 test("retry and final failure reuse the tail notice, while a response folds earlier errors", () => {
 	const failed = (id: number): EntryRecord => ({
@@ -106,13 +107,9 @@ test("a tool-only run past the threshold folds into one group", () => {
 		{ id: 6 as EntryRecord["id"], conversationId: ROOT_CONVERSATION_ID, byTaskId: taskId, kind: "pi.assistant", model: [fauxAssistantMessage("All done")] },
 	];
 	const rows = runsOf(entries);
-	assert.equal(rows.length, 2);
-	assert.equal(rows[0]?.kind, "run");
-	if (rows[0]?.kind !== "run") return;
-	assert.equal(rows[0].calls.length, 4);
-	assert.equal(rows[0].failures, 1);
-	assert.equal(rows[0].items.length, 5);
-	assert.equal(rows[1]?.kind, "item");
+	assert.deepEqual(rows.map((row) => row.kind), ["run", "item", "item", "item", "item", "item", "item"]);
+	assert.deepEqual(rows[0]?.kind === "run" && [rows[0].steps, rows[0].failures], [4, 1]);
+	assert.deepEqual(folded(rows), [true, true, true, true, true, undefined]);
 });
 
 test("a run at or below the threshold stays flat", () => {
@@ -127,12 +124,24 @@ test("a text block or a user message breaks a run", () => {
 		user(8),
 		calls(9, ["f", "g", "h", "i"]), result(10, "9-0", "f"), result(11, "9-1", "g"), result(12, "9-2", "h"), result(13, "9-3", "i"),
 	]);
-	const kinds = rows.map((row) => row.kind);
-	assert.deepEqual(kinds, ["run", "item", "item", "item", "run"]);
+	assert.equal(rows.filter((row) => row.kind === "run").length, 2);
+	assert.deepEqual(folded(rows), [true, true, true, true, true, undefined, undefined, undefined, true, true, true, true, true]);
 });
 
-test("a run still at the committed tail stays open while busy", () => {
-	const entries = [calls(1, ["a", "b", "c", "d"]), result(2, "1-0", "a"), result(3, "1-1", "b"), result(4, "1-2", "c"), result(5, "1-3", "d")];
-	assert.deepEqual(runsOf(entries, true).map((row) => row.kind), ["item", "item", "item", "item", "item"]);
-	assert.equal(runsOf(entries, false)[0]?.kind, "run");
+test("a working run keeps its latest calls in view until the answer starts", () => {
+	const entries = [
+		calls(1, ["a"]), result(2, "1-0", "a"), calls(3, ["b", "c"]), result(4, "3-0", "b"), result(5, "3-1", "c"), calls(6, ["d"]), result(7, "6-0", "d"),
+	];
+	const streamed = (...content: Parameters<typeof fauxAssistantMessage>[0][]) => {
+		const live = streaming();
+		live.generation!.message!.content = content.flatMap((part) => fauxAssistantMessage(part).content) as never;
+		return groupToolRuns(transcriptItems(view(entries, live)), true);
+	};
+	const working = runsOf(entries, true);
+	assert.deepEqual(folded(working), [true, true, false, false, false, false, false]);
+	const next = streamed([fauxToolCall("e", {}, { id: "e" })]);
+	assert.equal(next[0]?.key, working[0]?.key);
+	assert.deepEqual(folded(next), [true, true, true, true, true, false, false, false]);
+	assert.deepEqual(folded(streamed([fauxThinking("Hmm")])), [true, true, false, false, false, false, false, undefined]);
+	assert.deepEqual(folded(streamed("Done")), [true, true, true, true, true, true, true, undefined]);
 });

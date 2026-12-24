@@ -111,7 +111,9 @@ const EntryRow = defineComponent({
 		};
 		return () => {
 			const { path, kind, size, mtimeMs } = props.entry;
-			const details = [props.showFolder && parentOf(path).slice(WORKSPACE.length + 1), kind === "file" && formatBytes(size), shortDate(mtimeMs)].filter(Boolean);
+			const sort = workspace.sort.value;
+			const detail = props.showFolder ? parentOf(path).slice(WORKSPACE.length + 1)
+				: sort === "time" ? shortDate(mtimeMs) : sort === "size" && kind === "file" ? formatBytes(size) : "";
 			return (
 				<div class="entry" role="listitem" data-path={path} data-kind={kind} data-selected={props.selected || undefined}
 					onContextmenu={(event) => { event.preventDefault(); openMenu(); }}>
@@ -130,7 +132,7 @@ const EntryRow = defineComponent({
 					) : <>
 						<button class="entry-main" type="button" title={path.slice(WORKSPACE.length + 1)} onClick={open}>
 							<span class="entry-name">{name.value}</span>
-							<span class="entry-detail">{details.join(" · ")}</span>
+							{detail && <span class="entry-detail">{detail}</span>}
 						</button>
 						<button class="icon-btn small entry-more" type="button" data-action="more" title={t("more")} aria-label={`${t("more")}: ${name.value}`} aria-haspopup="menu"
 							ref={more} onClick={openMenu}><Icon name="more" size={16} /></button>
@@ -151,11 +153,13 @@ const UsageBar = defineComponent({
 			const part = usage.used / usage.limit;
 			const label = t("workspace.usage", formatBytes(usage.used), formatBytes(usage.limit));
 			return (
-				<footer class="workspace-foot" data-full={part >= NEARLY_FULL || undefined}>
+				<footer class="workspace-foot">
 					{usage.unimported > 0 && <div class="composer-notice" role="status"><Icon name="alert" size={15} /><span>{t("workspace.unimported", usage.unimported)}</span></div>}
 					<div class="usage">
-						<div class="bar" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(part * 100)}><span style={{ width: `${Math.min(part, 1) * 100}%` }} /></div>
-						<span>{label}</span>
+						{part >= NEARLY_FULL && <>
+							<div class="bar" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(part * 100)}><span style={{ width: `${Math.min(part, 1) * 100}%` }} /></div>
+							<span>{label}</span>
+						</>}
 						<button class="btn small ghost" id="trash-toggle" type="button" aria-haspopup="dialog" onClick={(event) => controller.openTrash(event.currentTarget as HTMLElement)}>
 							<Icon name="trash" size={14} />{t("workspace.trash")}</button>
 					</div>

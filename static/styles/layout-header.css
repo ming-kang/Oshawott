@@ -105,8 +105,6 @@
 	overflow-y: auto;
 	overscroll-behavior: contain;
 	scrollbar-gutter: stable;
-	scrollbar-width: thin;
-	scrollbar-color: var(--line-strong) transparent;
 }
 
 .thread {

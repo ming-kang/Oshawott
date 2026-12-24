@@ -2,7 +2,7 @@ import { t } from "../i18n/index.ts";
 import { prettyJson } from "../json.ts";
 import { codeBlock } from "../tool-highlight.ts";
 import { h } from "../ui.ts";
-import { clampedText, stacked, type ToolArgs, type ToolBodyView, type ToolResult, type ToolView } from "./view.ts";
+import { clampedText, pictures, stacked, type ToolArgs, type ToolBodyView, type ToolResult, type ToolView } from "./view.ts";
 
 /** The `codemode` result header Durable's output formatter writes. */
 export function parseCodemodeResult(text: string): { ok: boolean; output: string } | undefined {
@@ -26,6 +26,7 @@ const codemodeBody = (args: ToolArgs, result?: ToolResult): ToolBodyView | undef
 	} else if (result) {
 		blocks.push(h("pre", { class: result.isError ? "tool-raw-pre error" : "tool-raw-pre" }, clampedText(result.text)));
 	}
+	blocks.push(...pictures(result));
 	if (!blocks.length) return undefined;
 	return {
 		content: stacked(...blocks),

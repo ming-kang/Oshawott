@@ -75,19 +75,6 @@
 		padding: 0;
 	}
 
-	.empty h2 {
-		margin: var(--space-2) 0 var(--space-3);
-	}
-
-	.suggestion {
-		padding-block: var(--space-2);
-	}
-
-	.suggestion > .icon {
-		display: none;
-	}
-
-	.thinking-btn[data-level="off"] .model-name,
 	.thinking-btn .icon:last-child {
 		display: none;
 	}
@@ -97,11 +84,15 @@
 		padding-left: 12px;
 	}
 
+}
+
+@media (max-width: 350px) {
 	.setting-row .segmented {
 		flex: 1 1 100%;
 	}
 
 	div.setting-row {
+		flex-wrap: wrap;
 		padding-block: var(--space-2);
 	}
 }

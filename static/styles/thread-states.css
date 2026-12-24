@@ -263,12 +263,8 @@
 	transform: none;
 }
 
-.compaction > .tool-panel {
-	max-height: 280px;
+.compaction > .tool-body {
 	margin-top: var(--space-1);
-	overflow-y: auto;
-	scrollbar-width: thin;
-	scrollbar-color: var(--line-strong) transparent;
 }
 
 .compaction .md {
@@ -353,24 +349,20 @@
 	margin-top: var(--space-5);
 }
 
-.empty h2 {
-	margin: var(--space-3) 0 var(--space-5);
-	font-size: var(--text-title);
-	font-weight: var(--weight-emphasis);
-}
-
 .suggestions {
 	display: grid;
 	gap: var(--space-2);
 	width: 100%;
 	max-width: 380px;
+	margin-top: var(--space-5);
 }
 
 .suggestion {
 	display: flex;
 	align-items: center;
 	gap: var(--space-3);
-	padding: 10px var(--space-3);
+	min-height: 44px;
+	padding: var(--space-2) var(--space-3);
 	border: var(--border-width) solid var(--line);
 	border-radius: var(--radius-m);
 	background: var(--surface);
@@ -378,39 +370,22 @@
 	transition: var(--transition-press);
 }
 
-.suggestion-icon {
-	display: grid;
-	place-items: center;
-	flex: none;
-	width: 32px;
-	height: 32px;
-	border-radius: var(--radius-s);
-	background: var(--accent-soft);
-	color: var(--accent);
-}
-
-.suggestion-text {
-	display: grid;
+.suggestion > span {
 	flex: 1;
 	min-width: 0;
 }
 
-.suggestion-name {
-	font-weight: var(--weight-medium);
+.suggestion > .icon:first-child {
+	color: var(--accent);
 }
 
-.suggestion-prompt {
-	color: var(--text-3);
-	font: var(--font-ui-secondary);
-}
-
-.suggestion > .icon {
+.suggestion > .icon:last-child {
 	color: var(--text-3);
 	opacity: 0;
 	transition: var(--transition-fade);
 }
 
-.suggestion:focus-visible > .icon {
+.suggestion:focus-visible > .icon:last-child {
 	opacity: 1;
 }
 
@@ -420,7 +395,7 @@
 		background: var(--fill-ghost-hover);
 	}
 
-	.suggestion:hover > .icon {
+	.suggestion:hover > .icon:last-child {
 		opacity: 1;
 	}
 }

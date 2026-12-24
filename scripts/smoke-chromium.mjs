@@ -88,9 +88,10 @@ try {
 
 	const confirmActions = async (on) => {
 		await panel.click("#settings-toggle");
-		await until("the confirmation switch", () => panel.$eval("#settings-confirmActions", (input) => !input.disabled || undefined).catch(() => undefined));
-		await panel.$eval("#settings-confirmActions", (input) => input.click());
-		await until("the confirmation preference saved", () => panel.$eval("#settings-confirmActions", (input, expected) => input.checked === expected && !input.disabled || undefined, on).catch(() => undefined));
+		const choice = `#settings-confirmActions [data-value="${on ? "ask" : "unasked"}"]`;
+		await until("the confirmation choice", () => panel.$eval(choice, (button) => !button.disabled || undefined).catch(() => undefined));
+		await panel.$eval(choice, (button) => button.click());
+		await until("the confirmation preference saved", () => panel.$eval(choice, (button) => button.ariaChecked === "true" && !button.disabled || undefined).catch(() => undefined));
 		await panel.click("#settings-back");
 	};
 	const approval = () => until("the approval request", () =>

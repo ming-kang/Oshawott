@@ -2,11 +2,16 @@
 *::before,
 *::after {
 	box-sizing: border-box;
+	scrollbar-width: thin;
 }
 
 html,
 body {
 	height: 100%;
+}
+
+html {
+	scrollbar-color: var(--line-strong) transparent;
 }
 
 body {

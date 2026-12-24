@@ -1,8 +1,10 @@
+import type { ImageContent } from "@earendil-works/pi-ai";
 import type { ToolDiagnostic } from "@earendil-works/pi-durable";
 import { readToolDetails, TOOL_PREVIEW_CHARS, type ToolDetails } from "../../contracts/tool-details.ts";
 import { clip } from "../../lib/text.ts";
 import { hostOf } from "../../lib/urls.ts";
 import { resolvePath, WORKSPACE } from "../../lib/workspace-path.ts";
+import { t } from "../i18n/index.ts";
 import { h, type IconName } from "../ui.ts";
 
 export interface ToolResult {
@@ -10,6 +12,7 @@ export interface ToolResult {
 	readonly isError: boolean;
 	readonly details?: unknown;
 	readonly diagnostics?: readonly ToolDiagnostic[];
+	readonly images?: readonly ImageContent[];
 }
 
 export interface ToolBodyView {
@@ -68,6 +71,13 @@ export function kvRows(rows: readonly KvRow[]): HTMLElement | undefined {
 }
 
 export const stacked = (...blocks: Node[]) => h("div", { class: "tv-stack" }, ...blocks);
+
+export const pictures = (result: ToolResult | undefined): Node[] => (result?.images ?? []).map(({ data, mimeType }) => {
+	const button = h("button", { class: "tool-picture", type: "button", title: t("tool.zoom"), "aria-label": t("tool.zoom"), "aria-pressed": "false" },
+		h("img", { src: `data:${mimeType};base64,${data}`, alt: "" }));
+	button.addEventListener("click", () => button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true")));
+	return button;
+});
 
 export function withError(content: Node | undefined, result: ToolResult | undefined): Node | undefined {
 	if (!result?.isError) return content;

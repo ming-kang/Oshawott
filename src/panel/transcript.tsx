@@ -1,14 +1,13 @@
 import { computed, defineComponent, onBeforeUnmount, onMounted, shallowReactive, shallowRef, watch, type PropType } from "vue";
 import type { EntryId, EntryRecord } from "@earendil-works/pi-durable";
 import { USER_ENTRY } from "../lib/user-message.ts";
-import { AssistantRow, ToolResultRow } from "./assistant-row.tsx";
+import { AssistantRow, type StepFold, ToolResultRow } from "./assistant-row.tsx";
 import { CopyButton, Icon, Mascot, NativeView } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { t } from "./i18n/index.ts";
 import { MarkdownView } from "./markdown-dom.ts";
 import { ErrorNotice, FailureNotice } from "./notices.tsx";
 import type { ToolCard } from "./tool-card.ts";
-import { toolLook } from "./tool-views/index.ts";
 import { hasVisibleAnswer, transcriptItems, transcriptRows, transcriptVersions, type ErrorNoticeSpec, type TranscriptItem } from "./transcript-model.ts";
 import { useAction } from "./ui.ts";
 import { UserRow } from "./user-row.tsx";
@@ -40,9 +39,9 @@ const CompactionRow = defineComponent({
 		return () => (
 			<details class="compaction" onToggle={() => { view.value ??= new MarkdownView(summary.value); }}>
 				<summary class="divider"><span class="compaction-label">{t("divider.compaction")}<Icon name="chevron" size={12} /></span></summary>
-				<div class="tool-panel">
-					<div class="tool-panel-content">{view.value && <NativeView element={view.value.element} />}</div>
+				<div class="tool-body">
 					<div class="tool-panel-actions"><CopyButton text={summary.value} /></div>
+					<div class="tool-panel-content">{view.value && <NativeView element={view.value.element} />}</div>
 				</div>
 			</details>
 		);
@@ -58,22 +57,15 @@ const EmptyState = defineComponent({
 		const { controller } = props;
 		const { store, session, tabs } = controller;
 		const suggestions = () => {
-			const page = tabs.current.value?.available;
-			return (
-				<>
-					<h2>{t(page ? "suggest.page" : "suggest.any")}</h2>
-					<div class="suggestions">{(page ? PAGE_SUGGESTIONS : SUGGESTIONS).map(([id, icon]) => {
-						const prompt = t(`suggest.${id}.prompt`);
-						return (
-							<button class="suggestion" type="button" key={id} onClick={() => void controller.send(prompt)}>
-								<span class="suggestion-icon"><Icon name={icon} /></span>
-								<span class="suggestion-text"><span class="suggestion-name">{t(`suggest.${id}`)}</span><span class="suggestion-prompt">{prompt}</span></span>
-								<Icon name="send" size={14} />
-							</button>
-						);
-					})}</div>
-				</>
-			);
+			const offered = tabs.current.value?.available ? PAGE_SUGGESTIONS : SUGGESTIONS;
+			return <div class="suggestions">{offered.map(([id, icon]) => {
+				const prompt = t(`suggest.${id}`);
+				return (
+					<button class="suggestion" type="button" key={id} onClick={() => void controller.send(prompt)}>
+						<Icon name={icon} /><span>{prompt}</span><Icon name="send" size={14} />
+					</button>
+				);
+			})}</div>;
 		};
 		return () => (
 			<div class="empty">
@@ -112,12 +104,17 @@ export const Transcript = defineComponent({
 		};
 		watch([store.live, items], syncCards, { flush: "post" });
 		onMounted(syncCards);
-		const row = (item: TranscriptItem, notice?: ErrorNoticeSpec, forkFrom?: EntryId) => {
+		const foldOf = (step: { run: string; recent: boolean } | undefined): StepFold | undefined => {
+			if (!step) return undefined;
+			const open = runStates.get(step.run);
+			return open || step.recent ? "shown" : open === undefined ? "auto" : "hidden";
+		};
+		const row = (item: TranscriptItem, fold?: StepFold, notice?: ErrorNoticeSpec, forkFrom?: EntryId) => {
 			if (item.kind === "earlier" || item.kind === "gap") return <HistoryButton controller={props.controller} item={item} key={item.key} />;
-			if (item.kind === "live") return <AssistantRow controller={props.controller} item={item} cards={cards} syncCards={syncCards} key={item.key} />;
+			if (item.kind === "live") return <AssistantRow controller={props.controller} item={item} cards={cards} syncCards={syncCards} fold={fold} key={item.key} />;
 			const entry = item.entry;
 			if (entry.kind === "pi.user" || entry.kind === USER_ENTRY) return <UserRow controller={props.controller} entry={entry} versions={versions.value.get(entry.id)} key={item.key} />;
-			if (entry.kind === "pi.assistant") return <AssistantRow controller={props.controller} item={item} cards={cards} syncCards={syncCards} notice={notice} forkFrom={forkFrom} disabled={store.forking.value || !store.ready.value} key={item.key} />;
+			if (entry.kind === "pi.assistant") return <AssistantRow controller={props.controller} item={item} cards={cards} syncCards={syncCards} fold={fold} notice={notice} forkFrom={forkFrom} disabled={store.forking.value || !store.ready.value} key={item.key} />;
 			if (entry.kind === "pi.tool-result") return <ToolResultRow entry={entry} cards={cards} key={item.key} />;
 			if (entry.kind === "pi.reset") return <div class="divider" key={item.key}><span>{t("divider.reset")}</span></div>;
 			if (entry.kind === "pi.compaction") return <CompactionRow entry={entry} key={item.key} />;
@@ -138,17 +135,12 @@ export const Transcript = defineComponent({
 			return (
 				<div class="thread" ref={props.controller.scroll.thread} onClick={(event) => props.controller.followFileLink(event)}>
 					{view ? rows.map((entry) => entry.kind === "run" ? (
-						<details class="run-fold" key={entry.key} open={runStates.get(entry.key) ?? false}
-							onToggle={(event) => { runStates.set(entry.key, (event.currentTarget as HTMLDetailsElement).open); }}>
-							<summary>
-								<span class="run-fold-icons">{[...new Set(entry.calls.map((call) => call.name))].slice(0, 6).map((name) => <Icon name={toolLook(name, {}).icon} size={13} />)}</span>
-								<span class="run-fold-label">{t("run.actions", entry.calls.length)}</span>
-								{entry.failures > 0 && <span class="run-fold-failures">{t("run.failed", entry.failures)}</span>}
-								<span class="run-fold-chevron"><Icon name="chevron" size={14} /></span>
-							</summary>
-							<div class="run-fold-body">{entry.items.map(({ item, notice, forkFrom }) => row(item, notice, forkFrom))}</div>
-						</details>
-					) : row(entry.row.item, entry.row.notice, entry.row.forkFrom)) : !fresh && <div class="connecting"><span class="spinner" />{t("connecting")}</div>}
+						<button class="run-fold" type="button" key={entry.key} aria-expanded={runStates.get(entry.key) ?? false}
+							onClick={() => runStates.set(entry.key, !runStates.get(entry.key))}>
+							<span class="run-fold-chevron"><Icon name="chevron" size={12} /></span>
+							<span>{entry.failures ? t("run.stepsFailed", entry.steps, entry.failures) : t("run.steps", entry.steps)}</span>
+						</button>
+					) : row(entry.item, foldOf(entry.step), entry.row.notice, entry.row.forkFrom)) : !fresh && <div class="connecting"><span class="spinner" />{t("connecting")}</div>}
 					{empty && <EmptyState controller={props.controller} />}
 					{busy && !partial && !running && !retry && !compacting && <div class="typing" role="status"><span /><span>{t("thinking.live")}</span></div>}
 					{retry && lastError === undefined && <ErrorNotice controller={props.controller} tone="warn" raw={retry.error} retryAt={retry.at} />}

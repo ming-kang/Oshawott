@@ -1,6 +1,5 @@
 import { computed, defineComponent, onBeforeUnmount, shallowRef, watch, type PropType } from "vue";
 import type { OpenedFile } from "../../contracts/workspace.ts";
-import { formatBytes } from "../../lib/bytes.ts";
 import { shownName } from "../../lib/attachments.ts";
 import { BACKGROUND_CONTEXT } from "../../lib/chord.ts";
 import { isWithin, nameOf, WORKSPACE } from "../../lib/workspace-path.ts";
@@ -86,7 +85,7 @@ export const FileSheet = defineComponent({
 			<button class="icon-btn" type="button" data-action={id} title={label} aria-label={label} disabled={pending.value} onClick={() => void act()}><Icon name={icon} size={17} /></button>
 		);
 		return () => {
-			const { path, size } = file.value;
+			const { path } = file.value;
 			const name = shownName(path);
 			const shared = isWithin(WORKSPACE, path);
 			const shown = preview.value;
@@ -94,7 +93,7 @@ export const FileSheet = defineComponent({
 				<section class="sheet" id="file" aria-label={name} data-path={path}>
 					<div class="panel-head">
 						<button class="icon-btn" id="file-back" type="button" title={t("back")} aria-label={t("back")} onClick={() => overlays.close()}><Icon name="back" size={18} /></button>
-						<span class="panel-title" title={shared ? path : name}>{name}<small>{formatBytes(size)}</small></span>
+						<span class="panel-title" title={shared ? path : name}>{name}</span>
 						{shared ? action("mention", "mention", t("workspace.mention"), () => controller.mention([{ path, kind: "file" }])) : action("keep", "folderPlus", t("workspace.save"), keep)}
 						{shared && props.fromChat && action("show", "folder", t("workspace.show"), () => controller.showInWorkspace(path))}
 						{action("download", "download", t("workspace.download"), save)}

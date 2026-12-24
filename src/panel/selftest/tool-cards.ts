@@ -1,5 +1,6 @@
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { type ConversationView, type EntryId, type EntryRecord, type LiveState, ROOT_CONVERSATION_ID, type TaskId } from "@earendil-works/pi-durable";
+import { nextTick } from "vue";
 import { t } from "../i18n/index.ts";
 import { TranscriptFixture } from "./fixtures.tsx";
 import { ToolCard } from "../tool-card.ts";
@@ -12,11 +13,11 @@ export async function testToolCards() {
 		await new Promise((resolve) => setTimeout(resolve, 0));
 	};
 	const fetched = new ToolCard("fetch", { url: "https://args.example/items.json" });
-	fetched.setResult("Downloaded (no HTTP summary).", false, { http: { status: 201, bytes: 1536 } });
+	fetched.setResult("Downloaded (no HTTP summary).", false, { http: { status: 404, bytes: 1536 } });
 	const httpMeta = metaOf(fetched);
-	fetched.setResult("HTTP 200 OK · text/plain · 999 bytes", false);
+	fetched.setResult("HTTP 404 Not Found · text/plain · 999 bytes", false);
 	const proseIgnored = metaOf(fetched) === "args.example/items.json";
-	fetched.setResult("HTTP 200 OK · text/plain · 999 bytes", false, { http: { status: "200", bytes: -1 } });
+	fetched.setResult("Not found.", false, { http: { status: "404", bytes: -1 } });
 	const malformedHttpIgnored = metaOf(fetched) === "args.example/items.json";
 
 	const snapshot = new ToolCard("page_snapshot", {});
@@ -27,14 +28,12 @@ export async function testToolCards() {
 	const untypedSnapshotIgnored = metaOf(snapshot) === "";
 
 	const inspect = new ToolCard("page_inspect", { selector: ".item" });
-	const inspectArgs = metaOf(inspect);
 	const inspectText = "URL: https://example.com/\nMatched: 3\n\n[e1] div visible\n<div>Full HTML</div>";
 	inspect.setResult(inspectText, false, {
 		kind: "page_inspect", url: "https://example.com/", matched: 3, truncated: true, previewTruncated: true,
 		elements: [{ ref: "e1", tag: "div", visible: true, truncated: false, html: "<div>Full…" }],
 	});
 	await open(inspect);
-	const inspectMeta = metaOf(inspect);
 	const inspectPreview = inspect.element.querySelector(".tv-inspect-item")?.textContent?.includes("<div>Full…")
 		&& inspect.element.querySelector(".tv-note")?.textContent === t("truncated");
 	inspect.element.querySelector<HTMLButtonElement>(".tool-toggle")?.click();
@@ -88,7 +87,7 @@ export async function testToolCards() {
 		entries.push({
 			id: 2 as EntryId, conversationId, kind: "pi.tool-result", data: { diagnostics: [] },
 			model: [{ role: "toolResult", toolCallId: "fetched", toolName: "fetch", content: [{ type: "text", text: "Done." }],
-				details: { http: { status: 206, bytes: 2048 } }, isError: false, timestamp: 0 }],
+				details: { http: { status: 503, bytes: 2048 } }, isError: false, timestamp: 0 }],
 		}, ...["failed", "orphan"].map((toolCallId, index): EntryRecord => ({
 			id: (3 + index) as EntryId, conversationId, kind: "pi.tool-result", data: { diagnostics: [] },
 			model: [{ role: "toolResult", toolCallId, toolName: "read", content: [{ type: "text", text: "File not found." }],
@@ -97,7 +96,7 @@ export async function testToolCards() {
 		await transcript.update({ kind: "conversation", view: { ...view, docs: {} }, ready: true });
 		const rendered = [...transcript.element.querySelectorAll<HTMLDetailsElement>(".tool")];
 		forwarded = wasRunning && rendered.length === 3 && rendered[0] === running && running.dataset.status === "done"
-			&& running.querySelector(".tool-meta")?.textContent === "args.example · HTTP 206 · 2 KiB"
+			&& running.querySelector(".tool-meta")?.textContent === "args.example · HTTP 503"
 			&& rendered.slice(1).every((card) => card.dataset.status === "error" && Boolean(card.querySelector(".tool-error")));
 	} finally {
 		transcript.dispose();
@@ -121,26 +120,32 @@ export async function testToolCards() {
 	document.body.append(folded.element);
 	try {
 		await folded.update({ kind: "conversation", view: { conversation: { id: conversationId }, entries: runEntries, docs: {} }, ready: true });
-		const fold = folded.element.querySelector<HTMLDetailsElement>(".run-fold");
-		const cards = [...(fold?.querySelectorAll<HTMLDetailsElement>(".tool") ?? [])];
-		foldOk = fold !== null && fold.open === false && cards.length === 4
+		const fold = folded.element.querySelector<HTMLButtonElement>(".run-fold");
+		const cards = [...folded.element.querySelectorAll<HTMLDetailsElement>(".tool")];
+		const shown = () => cards.every((card) => card.getClientRects().length > 0);
+		const foldedFirst = !shown();
+		fold?.click();
+		await nextTick();
+		const opened = shown();
+		cards[0]!.open = true;
+		fold?.click();
+		await nextTick();
+		foldOk = foldedFirst && opened && !shown() && cards.length === 4
 			&& cards.filter((card) => card.dataset.status === "done").length === 3
 			&& cards.some((card) => card.dataset.status === "error")
-			&& fold.querySelector(".run-fold-label")?.textContent === t("run.actions", 4)
-			&& fold.querySelector(".run-fold-failures")?.textContent === t("run.failed", 1);
+			&& fold?.textContent === t("run.stepsFailed", 4, 1);
 	} finally {
 		folded.dispose();
 		folded.element.remove();
 	}
 	return [
-		{ name: "fetch metadata combines target and details, ignoring prose or malformed details", ok: httpMeta === "args.example/items.json · HTTP 201 · 1.5 KiB" && proseIgnored && malformedHttpIgnored, detail: httpMeta },
-		{ name: "inspect cards keep the target and how many elements were shown", ok: inspectArgs === ".item" && inspectMeta === `.item · ${t("tool.inspected", 1, 3)}`, detail: inspectMeta },
+		{ name: "fetch metadata adds a failed status from the details, ignoring prose or malformed details", ok: httpMeta === "args.example/items.json · HTTP 404" && proseIgnored && malformedHttpIgnored, detail: httpMeta },
 		{ name: "shortened inspect cards say the preview is truncated and can switch to the original tool output", ok: Boolean(inspectPreview && inspectRaw) },
-		{ name: "snapshot metadata uses details, not model-facing JSON", ok: snapshotMeta === `UI title · ${t("tool.elements", 3)}` && untypedSnapshotIgnored, detail: snapshotMeta },
+		{ name: "snapshot metadata uses details, not model-facing JSON", ok: snapshotMeta === "UI title" && untypedSnapshotIgnored, detail: snapshotMeta },
 		{ name: "edit and write cards render diff and file content cleanly with raw fallback toggle", ok: hasDiff && rawToggleWorks && writeOmitsJson },
 		{ name: "action cards show their places, also in chats from before `at`", ok: metaOf(dragged) === "b1 → 4, 5" && metaOf(draggedBefore) === metaOf(dragged), detail: metaOf(draggedBefore) },
 		{ name: "Transcript forwards result details to running and orphaned cards", ok: forwarded },
 		{ name: "failed cards surface the first error line under the summary", ok: errorLine === "Connection refused" && codeErrorLine === "Error: boom", detail: `${errorLine} / ${codeErrorLine}` },
-		{ name: "long tool runs fold into one counted group, still delivering results", ok: foldOk },
+		{ name: "long tool runs fold under one counted header that opens and closes them, still delivering results", ok: foldOk },
 	];
 }

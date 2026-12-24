@@ -8,6 +8,7 @@
 	min-width: 0;
 	padding: var(--space-4);
 	overflow-y: auto;
+	scrollbar-gutter: stable;
 }
 
 .section-heading {
@@ -95,7 +96,6 @@
 }
 
 div.setting-row {
-	flex-wrap: wrap;
 	padding-block: 6px;
 }
 
@@ -105,8 +105,7 @@ div.setting-row {
 }
 
 .setting-row .segmented {
-	flex: 0 0 212px;
-	max-width: 100%;
+	flex: 0 0 188px;
 	gap: 2px;
 	padding: 2px;
 	border-radius: calc(var(--radius-s) + 2px);

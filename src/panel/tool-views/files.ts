@@ -4,13 +4,12 @@ import { t } from "../i18n/index.ts";
 import { prettyJson } from "../json.ts";
 import { codeBlock } from "../tool-highlight.ts";
 import { h } from "../ui.ts";
-import { clampedText, count, detailsOf, hostPathOf, joined, kvRows, record, stacked, type ToolArgs, type ToolBodyView, type ToolResult, type ToolView, withError } from "./view.ts";
+import { clampedText, count, detailsOf, hostPathOf, joined, kvRows, pictures, record, stacked, type ToolArgs, type ToolBodyView, type ToolResult, type ToolView, withError } from "./view.ts";
 
 const pathMeta = (args: ToolArgs): string => String(args.path ?? "");
-const fetchStatusMeta = (details: unknown): string | undefined => {
-	const http = record(record(details)?.http);
-	return http && count(http.status) && http.status >= 100 && http.status <= 599 && count(http.bytes)
-		? `HTTP ${http.status} · ${formatBytes(http.bytes)}` : undefined;
+const failedStatus = (details: unknown): string | undefined => {
+	const status = record(record(details)?.http)?.status;
+	return count(status) && status >= 400 && status <= 599 ? `HTTP ${status}` : undefined;
 };
 
 const fetchBody = (args: ToolArgs, result?: ToolResult): ToolBodyView | undefined => {
@@ -52,6 +51,7 @@ const lsBody = (_args: ToolArgs, result?: ToolResult): ToolBodyView | undefined 
 
 const readBody = (args: ToolArgs, result?: ToolResult): ToolBodyView | undefined => {
 	if (!result || result.isError) return undefined;
+	if (result.images?.length) return { content: stacked(...pictures(result)), copyText: result.text };
 	const path = String(args.path ?? "");
 	const language = path ? languageForPath(path) : undefined;
 	const notes = (result.diagnostics ?? []).map((diagnostic) => diagnostic.message).filter(Boolean);
@@ -125,14 +125,6 @@ const editBody = (args: ToolArgs, result?: ToolResult): ToolBodyView | undefined
 
 const readView: ToolView = {
 	icon: "file", label: () => t("tool.read"), argsMeta: pathMeta,
-	resultMeta: ({ text, details }, argsMeta) => {
-		if (!text) return undefined;
-		const truncation = record(record(details)?.truncation);
-		const lines = count(truncation?.totalLines) && count(truncation?.outputLines)
-			? `${truncation.outputLines} / ${truncation.totalLines}`
-			: text.split("\n").length;
-		return joined(argsMeta, t("tool.lines", lines));
-	},
 	body: readBody,
 };
 
@@ -141,20 +133,12 @@ export const fileViews: Record<string, ToolView> = {
 	read_text: readView,
 	write: {
 		icon: "file", label: () => t("tool.write"), argsMeta: pathMeta,
-		resultMeta: (result, argsMeta) => {
-			const details = detailsOf(result, "write");
-			return details && joined(argsMeta, formatBytes(details.bytes));
-		},
 		savedFile: (args) => args.path,
 		body: writeBody,
 	},
 	edit: { icon: "compose", label: () => t("tool.edit"), argsMeta: pathMeta, savedFile: (args) => args.path, body: editBody },
 	ls: {
 		icon: "folder", label: () => t("tool.ls"), argsMeta: (args) => String(args.path ?? "/workspace"),
-		resultMeta: (result, argsMeta) => {
-			const listing = detailsOf(result, "ls");
-			return listing && joined(argsMeta, t("tool.items", listing.entries.length));
-		},
 		body: lsBody,
 	},
 	fetch: {
@@ -165,7 +149,7 @@ export const fileViews: Record<string, ToolView> = {
 			return method ? `${method} ${target}` : target;
 		},
 		resultMeta: ({ details }, argsMeta) => {
-			const status = fetchStatusMeta(details);
+			const status = failedStatus(details);
 			return status && joined(argsMeta, status);
 		},
 		savedFile: (args) => args.saveTo,

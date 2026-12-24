@@ -22,8 +22,8 @@ test("an action names the element it touched and keeps its input", () => {
 	assert.equal(toolViewFor("page_scroll")?.resultMeta?.({ text: "Done.", isError: false }, "300px"), undefined, "without an element the card keeps the argument summary");
 });
 
-test("the wait result stays readable after the target tab changes sites", () => {
-	const result = { text: 'The target tab changed sites.\n{"ok":true}', isError: false, details: { kind: "page_wait", ok: true, detail: "" } };
+test("a wait that timed out says so after the target tab changes sites", () => {
+	const result = { text: 'The target tab changed sites.\n{"ok":false}', isError: false, details: { kind: "page_wait", ok: false, detail: "" } };
 	assert.notEqual(toolViewFor("page_wait")?.resultMeta?.(result, "#ready"), undefined);
 });
 

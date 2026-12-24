@@ -90,8 +90,6 @@
 	flex-direction: column;
 	gap: 1px;
 	min-height: 0;
-	scrollbar-width: thin;
-	scrollbar-color: var(--line-strong) transparent;
 }
 
 .chat-list > * {

@@ -48,9 +48,9 @@ try {
 	};
 
 	await until("the empty state", () => panel.$(".suggestion"));
-	const firstSuggestion = zh ? "总结页面" : "Summarize";
+	const firstSuggestion = zh ? "总结这个页面" : "Summarize this page";
 	await until("the requested UI language", () =>
-		panel.$eval(".suggestion-name", (n, expected) => (n.textContent === expected ? n.textContent : undefined), firstSuggestion),
+		panel.$eval(".suggestion", (n, expected) => (n.textContent === expected ? n.textContent : undefined), firstSuggestion),
 	);
 	await until("the tab chip", () => panel.$eval("#tab-chip .name", (n) => n.textContent || undefined));
 	await both("empty");
@@ -181,7 +181,7 @@ try {
 		document.body.dataset.busy === "false" && document.querySelector(".run-fold") || undefined,
 	), 30_000);
 	await both("run-folded");
-	await panel.$eval(".run-fold", (d) => (d.open = true));
+	await panel.click(".run-fold");
 	await panel.$eval('.tool[data-tool="page_snapshot"]', (d) => (d.open = true));
 	await panel.$eval('.tool[data-tool="codemode"]', (d) => (d.open = true));
 	await both("run-expanded");

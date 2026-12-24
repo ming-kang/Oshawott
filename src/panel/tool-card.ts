@@ -1,4 +1,5 @@
 import { prettyJsonValue } from "./json.ts";
+import type { ImageContent } from "@earendil-works/pi-ai";
 import type { ToolDiagnostic } from "@earendil-works/pi-durable";
 import { TOOL_PREVIEW_CHARS } from "../contracts/tool-details.ts";
 import { t } from "./i18n/index.ts";
@@ -16,7 +17,6 @@ export class ToolCard {
 	readonly #meta: HTMLElement;
 	readonly #state: HTMLElement;
 	readonly #body: HTMLElement;
-	readonly #panel: HTMLElement;
 	readonly #summary: HTMLElement;
 	#args: Record<string, unknown>;
 	#initialMeta: string;
@@ -35,8 +35,7 @@ export class ToolCard {
 		this.#initialMeta = meta ?? "";
 		this.#meta = h("span", { class: "tool-meta" }, this.#initialMeta);
 		this.#state = h("span", { class: "tool-state", role: "status" });
-		this.#panel = h("div", { class: "tool-panel" });
-		this.#body = h("div", { class: "tool-body" }, this.#panel);
+		this.#body = h("div", { class: "tool-body" });
 		this.#summary = h("summary", null,
 			h("span", { class: "tool-icon" }, icon(iconName, 14)),
 			h("span", { class: "tool-label" }, label),
@@ -80,12 +79,9 @@ export class ToolCard {
 		}[status];
 		this.#state.title = title;
 		if (status === "stopped") return this.#state.replaceChildren(title);
-		this.#state.replaceChildren(
-			status === "running" || status === "pending" || status === "streaming"
-				? h("span", { class: "spinner", "aria-hidden": "true" })
-				: icon(status === "done" ? "check" : "alert", 13),
-			h("span", { class: "sr-only" }, title),
-		);
+		const spoken = h("span", { class: "sr-only" }, title);
+		if (status === "done") return this.#state.replaceChildren(spoken);
+		this.#state.replaceChildren(status === "error" ? icon("alert", 13) : h("span", { class: "spinner", "aria-hidden": "true" }), spoken);
 	}
 
 	setOutput(output: string | undefined) {
@@ -94,11 +90,11 @@ export class ToolCard {
 		this.#renderPanel();
 	}
 
-	setResult(text: string, isError: boolean, details?: unknown, diagnostics: readonly ToolDiagnostic[] = []) {
+	setResult(text: string, isError: boolean, details?: unknown, diagnostics: readonly ToolDiagnostic[] = [], images: readonly ImageContent[] = []) {
 		this.#outputText = undefined;
 		this.#errorLine?.remove();
 		this.#errorLine = undefined;
-		this.#result = { text, isError, details, diagnostics };
+		this.#result = { text, isError, details, diagnostics, images };
 		this.#raw = false;
 		const view = toolViewFor(this.#name);
 		this.#renderPanel();
@@ -166,6 +162,6 @@ export class ToolCard {
 			actions.push(toggle);
 		}
 		actions.push(copyButton(copySource, t("copy")));
-		this.#panel.replaceChildren(h("div", { class: "tool-panel-content" }, content), h("div", { class: "tool-panel-actions" }, ...actions));
+		this.#body.replaceChildren(h("div", { class: "tool-panel-actions" }, ...actions), h("div", { class: "tool-panel-content" }, content));
 	}
 }

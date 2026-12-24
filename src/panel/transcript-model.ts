@@ -83,19 +83,25 @@ export function transcriptItems(view: TranscriptView, previous: readonly Transcr
 	return items;
 }
 
+/** A run's steps follow its header as rows of their own, so a card keeps its element when its run starts to fold. */
 type TranscriptRow =
-	| { key: string; kind: "item"; item: TranscriptItem }
-	| { key: string; kind: "run"; items: readonly TranscriptItem[]; calls: readonly { id: string; name: string }[]; failures: number };
+	| { key: string; kind: "item"; item: TranscriptItem; step?: { run: string; recent: boolean } }
+	| { key: string; kind: "run"; steps: number; failures: number };
 
 const RUN_FOLD_THRESHOLD = 3;
+const RECENT_CALLS = 2;
 
-const toolCalls = (item: TranscriptItem): { id: string; name: string }[] => {
-	if (item.kind !== "entry" || item.entry.kind !== "pi.assistant") return [];
-	const message = item.entry.model?.[0];
-	if (message?.role !== "assistant" || message.stopReason === "error") return [];
-	const hasText = message.content.some((block) => block.type === "text" && block.text.trim());
-	if (hasText) return [];
-	return message.content.flatMap((block) => block.type === "toolCall" ? [{ id: block.id, name: block.name }] : []);
+const assistantMessage = (item: TranscriptItem) => {
+	const message = item.kind === "live" ? item.message : item.kind === "entry" && item.entry.kind === "pi.assistant" ? item.entry.model?.[0] : undefined;
+	return message?.role === "assistant" ? message : undefined;
+};
+
+const hasText = (message: AssistantMessage) => message.content.some((block) => block.type === "text" && block.text.trim());
+
+const toolCalls = (item: TranscriptItem): number => {
+	const message = assistantMessage(item);
+	if (!message || message.stopReason === "error" || hasText(message)) return 0;
+	return message.content.filter((block) => block.type === "toolCall").length;
 };
 
 const isToolResult = (item: TranscriptItem): boolean =>
@@ -103,36 +109,37 @@ const isToolResult = (item: TranscriptItem): boolean =>
 
 export function groupToolRuns(items: readonly TranscriptItem[], busy: boolean): TranscriptRow[] {
 	const rows: TranscriptRow[] = [];
-	const lastEntry = items.findLast((item) => item.kind === "entry");
 	let run: TranscriptItem[] = [];
-	let calls: { id: string; name: string }[] = [];
+	let steps = 0;
 	let failures = 0;
-	const flush = () => {
+	const flush = (working = false) => {
 		if (!run.length) return;
-		if (calls.length > RUN_FOLD_THRESHOLD && !(busy && run.at(-1) === lastEntry)) {
-			rows.push({ key: `run:${run[0]!.key}`, kind: "run", items: run, calls, failures });
-		} else {
-			for (const item of run) rows.push({ key: item.key, kind: "item", item });
+		const key = steps > RUN_FOLD_THRESHOLD ? `run:${run[0]!.key}` : undefined;
+		if (key) rows.push({ key, kind: "run", steps, failures });
+		let recentFrom = run.length;
+		if (working) for (let shown = 0; shown < RECENT_CALLS && recentFrom > 0;) shown += toolCalls(run[--recentFrom]!);
+		for (const [index, item] of run.entries()) {
+			rows.push({ key: item.key, kind: "item", item, ...(key ? { step: { run: key, recent: index >= recentFrom } } : {}) });
 		}
 		run = [];
-		calls = [];
+		steps = 0;
 		failures = 0;
 	};
 	for (const item of items) {
-		const itemCalls = toolCalls(item);
-		if (itemCalls.length) {
+		const calls = toolCalls(item);
+		if (calls) {
 			run.push(item);
-			calls.push(...itemCalls);
+			steps += calls;
 		} else if (run.length && isToolResult(item)) {
 			run.push(item);
 			const message = item.kind === "entry" ? item.entry.model?.[0] : undefined;
 			if (message?.role === "toolResult" && message.isError) failures++;
 		} else {
-			flush();
+			flush(item.kind === "live" && !hasText(item.message));
 			rows.push({ key: item.key, kind: "item", item });
 		}
 	}
-	flush();
+	flush(busy);
 	return rows;
 }
 
@@ -199,8 +206,6 @@ export function transcriptRows(items: readonly TranscriptItem[], live: LiveState
 	flush();
 	return {
 		lastError: errorRaw(lastEntry),
-		rows: groupToolRuns(items, busy).map((row) => row.kind === "run"
-			? { ...row, items: row.items.map((item) => presentation.get(item)!) }
-			: { ...row, row: presentation.get(row.item)! }),
+		rows: groupToolRuns(items, busy).map((row) => row.kind === "run" ? row : { ...row, row: presentation.get(row.item)! }),
 	};
 }

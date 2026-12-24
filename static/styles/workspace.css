@@ -98,8 +98,6 @@
 	min-height: 0;
 	padding: var(--space-1) var(--space-2) var(--space-3);
 	overflow-y: auto;
-	scrollbar-width: thin;
-	scrollbar-color: var(--line-strong) transparent;
 }
 
 .entry-list > .btn {
@@ -110,11 +108,11 @@
 	display: flex;
 	align-items: center;
 	gap: 2px;
-	min-height: 46px;
+	min-height: 40px;
 	padding-right: var(--space-1);
 	border-radius: var(--radius-s);
 	content-visibility: auto;
-	contain-intrinsic-size: auto 46px;
+	contain-intrinsic-size: auto 40px;
 	user-select: none;
 }
 
@@ -168,8 +166,8 @@
 
 .entry-main {
 	display: flex;
-	flex-direction: column;
-	justify-content: center;
+	align-items: center;
+	gap: var(--space-2);
 	flex: 1;
 	align-self: stretch;
 	min-width: 0;
@@ -188,7 +186,12 @@
 	white-space: nowrap;
 }
 
+.entry-name {
+	flex: 1;
+}
+
 .entry-detail {
+	max-width: 45%;
 	color: var(--text-3);
 	font: var(--font-ui-tertiary);
 	font-variant-numeric: tabular-nums;
@@ -256,7 +259,7 @@
 	gap: var(--space-2);
 	height: 44px;
 	padding: 0 var(--space-2) 0 var(--space-3);
-	color: var(--text-3);
+	color: var(--danger);
 	font: var(--font-ui-secondary);
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
@@ -268,10 +271,6 @@
 
 .usage .btn {
 	margin-left: auto;
-}
-
-.workspace-foot[data-full] .usage {
-	color: var(--danger);
 }
 
 .bar {
@@ -288,7 +287,7 @@
 	background: var(--accent);
 }
 
-.workspace-foot[data-full] .bar span {
+.usage .bar span {
 	background: var(--danger);
 }
 
@@ -335,12 +334,6 @@
 	overflow: auto;
 	overflow-wrap: anywhere;
 	list-style: none;
-}
-
-.panel-title small {
-	margin-left: var(--space-2);
-	color: var(--text-3);
-	font: var(--font-ui-tertiary);
 }
 
 .file-preview {

@@ -1,6 +1,5 @@
 import { defineComponent, shallowRef, watch, type PropType } from "vue";
 import type { TrashedEntry } from "../../contracts/workspace.ts";
-import { formatBytes } from "../../lib/bytes.ts";
 import { BACKGROUND_CONTEXT } from "../../lib/chord.ts";
 import { TRASH_KEPT_MS } from "../../lib/file-limits.ts";
 import { nameOf } from "../../lib/workspace-path.ts";
@@ -41,12 +40,12 @@ export const TrashSheet = defineComponent({
 				</div>
 				<div class="entry-list" role="list">
 					{error.value ? <div class="list-empty" role="alert">{error.value}</div> : items.value?.length === 0 && <div class="list-empty" role="status">{t("workspace.trashEmpty")}</div>}
-					{items.value?.map(({ id, from, kind, size, at }) => (
+					{items.value?.map(({ id, from, kind, at }) => (
 						<div class="entry" role="listitem" data-path={from} key={id}>
 							<span class="entry-mark"><Icon name={kind === "directory" ? "folder" : "file"} size={18} /></span>
 							<span class="entry-main" title={from}>
 								<span class="entry-name">{nameOf(from)}</span>
-								<span class="entry-detail">{formatBytes(size)} · {t("workspace.daysLeft", daysLeft(at))}</span>
+								<span class="entry-detail">{t("workspace.daysLeft", daysLeft(at))}</span>
 							</span>
 							<button class="btn small" type="button" data-action="restore" disabled={pending.value} aria-label={`${t("workspace.restore")}: ${nameOf(from)}`}
 								onClick={() => void run(() => props.controller.engine.workspace.restore({ ids: [id] }, context))}>{t("workspace.restore")}</button>

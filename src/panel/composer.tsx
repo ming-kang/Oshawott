@@ -52,8 +52,7 @@ export const Composer = defineComponent({
 				);
 			}
 			const tab = tabs.current.value;
-			if (!tab) return null;
-			return <span class="tab-note">{tab.available ? new URL(tab.url).host.replace(/^www\./, "") : t("tab.unavailable")}</span>;
+			return tab && !tab.available ? <span class="tab-note">{t("tab.unavailable")}</span> : null;
 		};
 		const context = () => {
 			const tab = tabs.current.value;

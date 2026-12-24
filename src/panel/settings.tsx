@@ -81,16 +81,23 @@ export const SettingsSheet = defineComponent({
 			const source = controller.engine.settings;
 			if (source.busyMode.value !== mode) await source.setBusyMode(mode, context);
 		});
+		const setPreference = (key: Preference, enabled: boolean) => void runPreference(() => controller.engine.settings.setPreference({ key, enabled }, context));
 		const preference = (key: Preference) => (
 			<label class="setting-row">
 				<span>{t(`settings.${key}`)}</span>
 				<input type="checkbox" id={`settings-${key}`} checked={controller.store.preferences.value[key]}
 					disabled={preferencePending.value || !controller.session.engine}
-					onChange={(event) => {
-						const enabled = (event.target as HTMLInputElement).checked;
-						void runPreference(() => controller.engine.settings.setPreference({ key, enabled }, context));
-					}} />
+					onChange={(event) => setPreference(key, (event.target as HTMLInputElement).checked)} />
 			</label>
+		);
+		const permission = (key: "confirmActions" | "pageCode", unasked: string) => (
+			<div class="setting-row">
+				<span>{t(`settings.${key}`)}</span>
+				<Segmented id={`settings-${key}`} label={t(`settings.${key}`)} selected={controller.store.preferences.value[key] ? "ask" : "unasked"}
+					disabled={preferencePending.value || !controller.session.engine}
+					options={[{ value: "unasked", label: unasked }, { value: "ask", label: t("settings.askFirst") }]}
+					onChoose={(choice) => setPreference(key, choice === "ask")} />
+			</div>
 		);
 		const mutateInstructions = async (instructions?: string) => {
 			const source = controller.engine.settings;
@@ -200,9 +207,9 @@ export const SettingsSheet = defineComponent({
 						<section class="settings-group">
 							<div class="section-heading"><h3>{t("settings.pages")}</h3></div>
 							<div class="card settings-card">
-								{preference("confirmActions")}
+								{permission("confirmActions", t("settings.actFreely"))}
+								{permission("pageCode", t("settings.never"))}
 								{ext.debugger && preference("nativeInput")}
-								{preference("pageCode")}
 							</div>
 						</section>
 						<section class="settings-group">
@@ -220,13 +227,13 @@ export const SettingsSheet = defineComponent({
 										options={[{ value: "system" as LanguagePreference, label: t("settings.theme.system") }, { value: "zh-CN" as LanguagePreference, label: "中文" }, { value: "en" as LanguagePreference, label: "English" }]}
 										onChoose={chooseLanguage} />
 								</div>
-								<div class="setting-row" id="settings-tool-errors">
+								{toolErrors > 0 && <div class="setting-row" id="settings-tool-errors">
 									<span class="setting-label">{t("settings.toolErrors", toolErrors)}</span>
 									<button class="btn small ghost" id="tool-errors-clear" type="button" aria-haspopup="dialog"
-										disabled={!toolErrors || !controller.session.engine} onClick={clearToolErrors}>{t("settings.toolErrorsClear")}</button>
+										disabled={!controller.session.engine} onClick={clearToolErrors}>{t("settings.toolErrorsClear")}</button>
 									<button class="btn small" id="tool-errors-export" type="button"
-										disabled={!toolErrors || exporting.pending.value || !controller.session.engine} onClick={() => void exportToolErrors()}>{t("settings.toolErrorsExport")}</button>
-								</div>
+										disabled={exporting.pending.value || !controller.session.engine} onClick={() => void exportToolErrors()}>{t("settings.toolErrorsExport")}</button>
+								</div>}
 							</div>
 						</section>
 						<footer class="about">Oshawott {ext.runtime.getManifest().version}</footer>
