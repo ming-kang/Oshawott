@@ -8,11 +8,11 @@ import { OpenedFile } from "./workspace.ts";
 
 export const PANEL_LINK_LIMITS = { part: 256 * 1024 * 1024, decoded: 512 * 1024 * 1024 } as const;
 
-/** `allowSite` covers eligible actions on that exact origin until the user's next message. */
-export const ApprovalDecision = oneOf("allow", "deny", "allowSite");
+/** Whether to run this one tool call. */
+export const ApprovalDecision = oneOf("allow", "deny");
 export type ApprovalDecision = Static<typeof ApprovalDecision>;
 export const ApprovalView = obj({
-	id: str(), tool: str(), target: str(), site: str(), origin: opt(str()), code: opt(str()),
+	id: str(), tool: str(), target: str(), site: str(), code: opt(str()),
 	/** The headers and body of a request. */
 	sends: opt(str()),
 });

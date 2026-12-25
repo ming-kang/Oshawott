@@ -1,4 +1,3 @@
-import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import {
 	type BinaryReader, type DirReader, err, ExecutionError, type ExecutionEnv, FileError, type FileErrorCode, type FileInfo, type FileListEntry,
 	type FileListing, type FileWatcher, LineScanner, type ListFilesOptions, ok, type Result, type ShellExecOptions, type ShellExecResult,
@@ -595,7 +594,7 @@ export class ChatFiles implements ExecutionEnv {
 	async cleanup(_context: Context): Promise<void> {}
 }
 
-export function chatFiles(api: ToolExecutionApi): ChatFiles {
+export function chatFiles(api: { readonly env?: unknown }): ChatFiles {
 	if (!(api.env instanceof ChatFiles)) throw new Error("This chat has no files.");
 	return api.env;
 }

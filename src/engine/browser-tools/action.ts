@@ -2,8 +2,8 @@ import { defineTool } from "@earendil-works/pi-durable";
 import type { Dialog, InputStep, NativeUnavailable } from "../../contracts/browser.ts";
 import type { Performed, Point, Spot } from "../../contracts/page.ts";
 import type { Context, Schema } from "../../lib/chord.ts";
-import { withdrawApproval } from "../approvals.ts";
-import { BrowserCall, type BrowserToolsOptions, type PageRef, prepared, reply, requirePage } from "./call.ts";
+import { type Capability, permissionTool } from "../permissions.ts";
+import { BrowserCall, type BrowserToolsOptions, originOf, type PageRef, prepared, reply, requirePage, siteOf } from "./call.ts";
 import { type Frames, framesAt, offsetOf } from "./frames.ts";
 import { ActionResult, receiptOf } from "./receipt.ts";
 
@@ -51,6 +51,9 @@ interface ActionTool<Args extends { tabId?: number }> {
 	readonly parameters: Schema<Args>;
 	prepare?(args: Readonly<Record<string, unknown>>): object;
 	readonly safe?: true;
+	readonly capability?: Capability;
+	/** The action's summary when `plan` needs resources a permission gate cannot read (such as file bytes). */
+	readonly permissionDoes?: (args: Args) => string;
 	plan(args: Args, call: BrowserCall): PageAction | Promise<PageAction>;
 }
 
@@ -75,14 +78,13 @@ async function perform(call: BrowserCall, page: PageRef, tabId: number, frames: 
 }
 
 export function actionTool<Args extends { tabId?: number }>(options: BrowserToolsOptions, tool: ActionTool<Args>) {
-	const { name, description, parameters, prepare, safe } = tool;
-	return defineTool({
+	const { name, description, parameters, prepare, safe, capability = "page:act", permissionDoes } = tool;
+	const definition = defineTool({
 		name, description, parameters,
 		structuredOutputSchema: ActionResult,
 		executionMode: "sequential",
 		replay: safe ? "safe" : "unsafe",
 		...(prepare ? { prepareArguments: prepared(prepare) } : {}),
-		...(safe ? {} : { cancel: withdrawApproval }),
 		execute: async (args, api, context) => {
 			const call = new BrowserCall(options, api, context);
 			const action = await tool.plan(args, call);
@@ -94,16 +96,6 @@ export function actionTool<Args extends { tabId?: number }>(options: BrowserTool
 			const frames = await framesAt(call, tabId, on, action.to);
 			const at = { tabId, frameId: frames[0].frameId };
 			const element = on && await call.read(at, (page, context) => page.describe(on, context));
-			if (!safe) {
-				const target = element ? `${element.name || element.role} (${element.role})` : tab.title;
-				const documentActedOn = frames.length > 1 ? frames[0].url : tab.url;
-				const park = await call.approve(action.code !== undefined || options.confirmActions(), {
-					tool: name, target: action.does === undefined ? target : `${target}: ${action.does}`,
-					url: documentActedOn, note,
-					...(action.code === undefined ? {} : { code: action.code, once: true }),
-				});
-				if (park) return park;
-			}
 			const native = options.nativeInput();
 			const attachDebuggerBeforeMeasuring = () => call.browser((browser) => browser.watch({ tabId, native }, context));
 			const [tabs, { cursor, reason }] = await Promise.all([
@@ -125,5 +117,26 @@ export function actionTool<Args extends { tabId?: number }>(options: BrowserTool
 				...(element ? { details: { kind: "page_action" as const, element: { role: element.role, name: element.name } } } : {}),
 			};
 		},
+	});
+	if (safe) return definition;
+	return permissionTool(definition, async (args, { call }) => {
+		const { tab } = await call.locate(args.tabId);
+		requirePage(tab);
+		const ref = (args as { ref?: string }).ref;
+		const { on, to, does, code } = permissionDoes
+			? { on: ref !== undefined ? { ref } : undefined, to: undefined, does: permissionDoes(args), code: undefined }
+			: await tool.plan(args, call);
+		const frames = await framesAt(call, tab.tabId, on, to);
+		const at = { tabId: tab.tabId, frameId: frames[0].frameId };
+		const element = on && await call.read(at, (page, c) => page.describe(on, c));
+		const title = element ? `${element.name || element.role} (${element.role})` : tab.title;
+		const documentActedOn = frames.length > 1 ? frames[0].url : tab.url;
+		return {
+			capability,
+			target: does === undefined ? title : `${title}: ${does}`,
+			site: siteOf(documentActedOn),
+			place: originOf(documentActedOn) ?? documentActedOn,
+			...(code === undefined ? {} : { code }),
+		};
 	});
 }

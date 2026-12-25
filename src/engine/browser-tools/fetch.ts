@@ -3,7 +3,7 @@ import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { int, map, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import type { PageRequest } from "../../contracts/page.ts";
 import { httpOrigin } from "../../lib/urls.ts";
-import { approval, withdrawApproval } from "../approvals.ts";
+import { permissionTool } from "../permissions.ts";
 import { Fetched, fetched, MAX_FETCH_CHARS } from "../fetched.ts";
 import { chatFiles } from "../workspace/chat-files.ts";
 import { BrowserCall, type BrowserToolsOptions, prepared, requirePage } from "./call.ts";
@@ -32,7 +32,7 @@ function sentWith({ headers = {}, body }: PageRequest): string | undefined {
 	return [lines, body].filter(Boolean).join("\n\n") || undefined;
 }
 
-export const fetchTool = (options: BrowserToolsOptions) => defineTool({
+export const fetchTool = (options: BrowserToolsOptions) => permissionTool(defineTool({
 	name: "page_fetch",
 	description:
 		"Request a URL of the site open in the tab, signed in as the user is there. Use it to read many pages of an API the site " +
@@ -51,19 +51,12 @@ export const fetchTool = (options: BrowserToolsOptions) => defineTool({
 	structuredOutputSchema: Fetched,
 	replay: "unsafe",
 	prepareArguments: prepared((args) => typeof args.method === "string" ? { ...args, method: args.method.toUpperCase() } : args),
-	cancel: withdrawApproval,
 	execute: async (args, api, context) => {
 		const call = new BrowserCall(options, api, context);
 		const { tab, note } = await call.locate(args.tabId);
 		requirePage(tab);
 		const request = requestOf(tab.url, args);
-		const { origin, method } = request;
-		const sends = sentWith(request);
-		const park = await approval(api, method === "POST" && options.confirmActions(), {
-			tool: "page_fetch", target: `${method} ${request.url}`, site: origin, ...(sends === undefined ? {} : { sends }),
-		}, context, note);
-		if (park) return park;
-
+		const { method } = request;
 		const unknown = method === "POST" ? ` ${OUTCOME_UNKNOWN}` : "";
 		const answer = await call.page({ tabId: tab.tabId, frameId: 0 }, (page) => call.answer(tab.tabId, ANSWER_MS, false, (context) => page.fetch(request, context)))
 			.catch((error: unknown) => { throw new Error(`${error instanceof Error ? error.message : String(error)}${unknown}`, { cause: error }); });
@@ -78,4 +71,14 @@ export const fetchTool = (options: BrowserToolsOptions) => defineTool({
 		const { body: _saved, ...head } = response;
 		return fetched({ ...head, savedTo: path, bytes: size }, { url: request.url, hint });
 	},
+}), async (args, { call }) => {
+	if (args.method !== "POST") return null;
+	const { tab } = await call.locate(args.tabId);
+	requirePage(tab);
+	const request = requestOf(tab.url, args);
+	const sends = sentWith(request);
+	return {
+		capability: "page:fetch-post", target: `POST ${request.url}`, site: request.origin, place: request.origin,
+		...(sends === undefined ? {} : { sends }),
+	};
 });

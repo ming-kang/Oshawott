@@ -2,8 +2,8 @@ import { defineTool } from "@earendil-works/pi-durable";
 import { bool, obj, opt, str } from "@earendil-works/pi-schema";
 import type { Dialog, NativeUnavailable } from "../../contracts/browser.ts";
 import type { ToolDetails } from "../../contracts/tool-details.ts";
-import { withdrawApproval } from "../approvals.ts";
-import { BrowserCall, type BrowserToolsOptions, reply } from "./call.ts";
+import { permissionTool } from "../permissions.ts";
+import { BrowserCall, type BrowserToolsOptions, originOf, reply, siteOf } from "./call.ts";
 import { tabId } from "./params.ts";
 import { ActionResult, receiptOf } from "./receipt.ts";
 
@@ -18,7 +18,10 @@ function noDialog(native: boolean, reason: NativeUnavailable | undefined, tabId:
 
 const askedBy = ({ type, message }: Dialog) => type === "beforeunload" ? "the question whether to leave the page" : `${type} “${message.slice(0, 120)}”`;
 
-export const dialogTool = (options: BrowserToolsOptions) => defineTool({
+const answerLabel = (type: Dialog["type"] | undefined, accept: boolean, text?: string) =>
+	!accept ? "Cancel" : type === "prompt" && text !== undefined ? `OK with “${text.slice(0, 80)}”` : "OK";
+
+export const dialogTool = (options: BrowserToolsOptions) => permissionTool(defineTool({
 	name: "page_dialog",
 	description:
 		"Answer the confirm, prompt or leave-page question that freezes the tab's page: until then the other page tools fail on " +
@@ -31,7 +34,6 @@ export const dialogTool = (options: BrowserToolsOptions) => defineTool({
 	structuredOutputSchema: ActionResult,
 	executionMode: "sequential",
 	replay: "unsafe",
-	cancel: withdrawApproval,
 	execute: async ({ accept, text, tabId: named }, api, context) => {
 		const call = new BrowserCall(options, api, context);
 		const located = await call.locate(named);
@@ -42,9 +44,6 @@ export const dialogTool = (options: BrowserToolsOptions) => defineTool({
 		const dialog = await call.browser((browser) => browser.dialog({ tabId, waitMs: ALREADY_OPEN_DIALOG_REPORT_MS }, context));
 		if (!dialog) throw new Error(noDialog(native, reason, tabId));
 		const asked = askedBy(dialog);
-		const answer = !accept ? "Cancel" : dialog.type === "prompt" && text !== undefined ? `OK with “${text.slice(0, 80)}”` : "OK";
-		const park = await call.approve(options.confirmActions(), { tool: "page_dialog", target: `${asked}: ${answer}`, url: tab.url, note });
-		if (park) return park;
 		await call.browser((browser) => browser.answerDialog({ tabId, accept, text }, context));
 		const receipt = await receiptOf(call, located, { cursor });
 		const detail = `${accept ? "Accepted" : "Dismissed"} ${asked}.`;
@@ -54,4 +53,9 @@ export const dialogTool = (options: BrowserToolsOptions) => defineTool({
 			details: { kind: "page_dialog", dialog, accept } satisfies ToolDetails,
 		};
 	},
+}), async ({ accept, text, tabId: named }, { call, context }) => {
+	const { tab } = await call.locate(named);
+	const dialog = await call.browser((browser) => browser.dialog({ tabId: tab.tabId, waitMs: ALREADY_OPEN_DIALOG_REPORT_MS }, context)).catch(() => null);
+	const label = dialog ? `${askedBy(dialog)}: ${answerLabel(dialog.type, accept, text)}` : `Answer a dialog on ${tab.title || tab.url}: ${answerLabel(undefined, accept, text)}`;
+	return { capability: "page:dialog", target: label, site: siteOf(tab.url), place: originOf(tab.url) ?? tab.url };
 });

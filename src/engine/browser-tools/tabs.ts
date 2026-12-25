@@ -5,9 +5,9 @@ import type { ToolDetails } from "../../contracts/tool-details.ts";
 import { about } from "../../lib/chord.ts";
 import { KeyedSerial } from "../../lib/serial.ts";
 import { isHttpUrl } from "../../lib/urls.ts";
-import { withdrawApproval } from "../approvals.ts";
+import { permissionTool } from "../permissions.ts";
 import { bindOrigin, forgetTab, recordOpened, retarget } from "../target.ts";
-import { BrowserCall, type BrowserToolsOptions, originOf, reply } from "./call.ts";
+import { BrowserCall, type BrowserToolsOptions, originOf, reply, siteOf } from "./call.ts";
 import { tabId } from "./params.ts";
 
 const URL_HELP = "http or https; a bare host such as example.com or localhost:3000 opens as https.";
@@ -47,7 +47,7 @@ export function tabTools(options: BrowserToolsOptions) {
 				return { output: reply(JSON.stringify(tabs)), structuredOutput: tabs, details: { kind: "tabs_list", tabs } satisfies ToolDetails };
 			},
 		}),
-		defineTool({
+		permissionTool(defineTool({
 			name: "tab_open",
 			description:
 				"Open a URL in a new tab and make it the target of the page tools; returns once the page has loaded. " +
@@ -55,12 +55,9 @@ export function tabTools(options: BrowserToolsOptions) {
 			parameters: obj({ url: str({ description: URL_HELP }), active: opt(bool({ description: "Default true: bring it to the front." })) }),
 			structuredOutputSchema: TabSchema,
 			executionMode: "sequential",
-			cancel: withdrawApproval,
 			execute: async (args, api, context) => {
 				const call = new BrowserCall(options, api, context);
 				const url = openableUrl(args.url);
-				const park = await call.approve(options.confirmActions(), { tool: "tab_open", target: url, url });
-				if (park) return park;
 				return openings.run(api.conversationId, async () => {
 					const group = (await call.target())?.groupId;
 					const session = await call.browser((browser) => browser.session(context));
@@ -72,8 +69,11 @@ export function tabTools(options: BrowserToolsOptions) {
 					return shown(tab);
 				});
 			},
+		}), ({ url: raw }) => {
+			const url = openableUrl(raw);
+			return { capability: "tab:open", target: url, site: siteOf(url), place: originOf(url) ?? url };
 		}),
-		defineTool({
+		permissionTool(defineTool({
 			name: "tab_navigate",
 			description:
 				"Load a URL in the tab, or move in its history; returns once the page has loaded, which has none of the " +
@@ -81,20 +81,20 @@ export function tabTools(options: BrowserToolsOptions) {
 			parameters: obj({ url: opt(str({ description: URL_HELP })), history: opt(about(HistoryMove, "Instead of a url.")), tabId }),
 			structuredOutputSchema: TabSchema,
 			executionMode: "sequential",
-			cancel: withdrawApproval,
 			execute: async (args, api, context) => {
 				const call = new BrowserCall(options, api, context);
 				const { tab, note, isTarget } = await call.locate(args.tabId);
 				const to = destinationOf(args);
 				const { tabId } = tab;
-				const park = await call.approve(options.confirmActions(), "url" in to
-					? { tool: "tab_navigate", target: to.url, url: to.url, note }
-					: { tool: "tab_navigate", target: HISTORY_LABELS[to.history], url: tab.url, once: to.history !== "reload", note });
-				if (park) return park;
 				const next = await call.browser((browser) => browser.navigateTab({ tabId, to, native: options.nativeInput() }, context));
 				if (isTarget) await call.editTarget((doc) => bindOrigin(doc, originOf(next.url)));
 				return shown(next, note);
 			},
+		}), async (args, { call }) => {
+			const to = destinationOf(args);
+			if ("url" in to) return { capability: "tab:navigate", target: to.url, site: siteOf(to.url), place: originOf(to.url) ?? to.url };
+			const { tab } = await call.locate(args.tabId);
+			return { capability: "tab:navigate", target: HISTORY_LABELS[to.history], site: siteOf(tab.url), place: originOf(tab.url) ?? tab.url };
 		}),
 		defineTool({
 			name: "tab_activate",
@@ -109,25 +109,29 @@ export function tabTools(options: BrowserToolsOptions) {
 				return shown(tab);
 			},
 		}),
-		defineTool({
+		permissionTool(defineTool({
 			name: "tab_close",
 			description: "Close a tab, by id. Closing a tab this chat did not open always asks for confirmation.",
 			parameters: obj({ tabId: int() }),
 			structuredOutputSchema: obj({ closed: int() }),
 			executionMode: "sequential",
-			cancel: withdrawApproval,
 			execute: async ({ tabId }, api, context) => {
 				const call = new BrowserCall(options, api, context);
 				const tab = await call.browser((browser) => browser.getTab({ tabId }, context));
 				if (!tab) throw new Error(`No tab ${tabId}: tabs_list shows the open ones.`);
-				const session = await call.browser((browser) => browser.session(context));
-				const owned = (await call.target())?.opened.some((item) => item.tabId === tabId && item.session === session) === true;
-				const park = await call.approve(!owned || options.confirmActions(), { tool: "tab_close", target: tab.title || tab.url, url: tab.url, once: true });
-				if (park) return park;
 				await call.browser((browser) => browser.closeTab({ tabId }, context));
 				await call.editTarget((doc) => forgetTab(doc, tabId));
 				return { output: reply(`Closed tab ${tabId}.`), structuredOutput: { closed: tabId } };
 			},
+		}), async ({ tabId: id }, { call, context }) => {
+			const tab = await call.browser((browser) => browser.getTab({ tabId: id }, context));
+			if (!tab) throw new Error(`No tab ${id}: tabs_list shows the open ones.`);
+			const session = await call.browser((browser) => browser.session(context));
+			const owned = (await call.target())?.opened.some((item) => item.tabId === id && item.session === session) === true;
+			return {
+				capability: owned ? "tab:close-owned" : "tab:close-foreign",
+				target: tab.title || tab.url, site: siteOf(tab.url), place: originOf(tab.url) ?? tab.url,
+			};
 		}),
 	];
 }

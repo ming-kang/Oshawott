@@ -23,6 +23,7 @@ import { LoginSessions, type OAuthSetups } from "./oauth.ts";
 import { Providers } from "./providers.ts";
 import { type FrameId, withBrowser } from "./remotes.ts";
 import { scriptsExtension } from "./scripts.ts";
+import { permissionsExtension } from "./approvals.ts";
 import { ChatTitles } from "./titles.ts";
 import { browserExtension } from "./browser-tools/extension.ts";
 import { noteToolError, ToolErrorsDoc, toolErrorsExtension } from "./tool-errors.ts";
@@ -93,11 +94,15 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 	const browser = <T>(fn: (browser: Reference<typeof Browser>) => Promise<T>) => hostLoaded.promise.then(() => withBrowser(host, context, fn));
 
 	const registry = createRegistry();
-	const confirmActions = () => preferences.confirmActions;
-	const installBrowser = () => registry.install(browserExtension({ host, confirmActions, nativeInput: () => preferences.nativeInput, models }, preferences));
+	const installBrowser = () => registry.install(browserExtension({ host, nativeInput: () => preferences.nativeInput, models }, preferences));
 	installBrowser();
-	registry.install(filesExtension({ fetch: options.fetch ?? ((input, init) => fetch(input, init)), confirmActions }));
+	registry.install(filesExtension({ fetch: options.fetch ?? ((input, init) => fetch(input, init)) }));
 	registry.install(scriptsExtension(host));
+	registry.install(permissionsExtension({
+		browser: { host, nativeInput: () => preferences.nativeInput, models },
+		confirmActions: () => preferences.confirmActions,
+		commit: (change, ctx) => harness.commit(change, ctx),
+	}));
 	registry.install(cachedCompactionExtension(async (id, ctx) => (await harness.conversation(id, ctx))?.context(ctx)));
 	for (const extension of options.extensions ?? []) registry.install(extension);
 	registry.install(toolErrorsExtension((error) => {

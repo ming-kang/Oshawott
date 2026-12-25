@@ -243,10 +243,6 @@
 	overflow-wrap: anywhere;
 }
 
-.approval-actions [data-decision="allowSite"] {
-	margin-right: auto;
-}
-
 .approval-actions {
 	display: flex;
 	flex-wrap: wrap;

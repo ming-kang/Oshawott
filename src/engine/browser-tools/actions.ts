@@ -188,5 +188,6 @@ export const pageActions = (options: BrowserToolsOptions) => [
 				start: async (page, { receiptId }, context) => ({ done: await page.upload({ ref, files, receiptId }, context) }),
 			};
 		},
+		permissionDoes: ({ paths }) => paths.map((path) => path.split("/").at(-1)).join(", "),
 	}),
 ];

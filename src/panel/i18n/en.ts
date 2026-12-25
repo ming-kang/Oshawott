@@ -231,7 +231,6 @@ export const en = {
 	"approval.title": "Waiting for your approval",
 	"approval.ask": "Allow: {0}?",
 	"approval.allow": "Allow once",
-	"approval.site": "Allow site until next message",
 	"approval.deny": "Deny",
 	"approval.code": "Code to run",
 	"approval.sends": "Headers and body sent",

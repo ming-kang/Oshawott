@@ -7,7 +7,7 @@ import { readBody } from "../lib/bytes.ts";
 import type { Context } from "../lib/chord.ts";
 import { MAX_FETCH_PREVIEW_BYTES } from "../lib/file-limits.ts";
 import { sized } from "../lib/text.ts";
-import { approval, withdrawApproval } from "./approvals.ts";
+import { permissionTool } from "./permissions.ts";
 import { DEFAULT_MAX_CHARS, Fetched, fetched, MAX_FETCH_CHARS } from "./fetched.ts";
 import { forgiving } from "./forgiving.ts";
 import { DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS } from "./shell/shell.ts";
@@ -170,11 +170,10 @@ function stallTimer(host: string) {
 
 interface FilesToolsOptions {
 	readonly fetch: typeof fetch;
-	readonly confirmActions?: () => boolean;
 }
 
-function fetchTool({ fetch: request, confirmActions }: FilesToolsOptions) {
-	return defineTool({
+function fetchTool({ fetch: request }: FilesToolsOptions) {
+	return permissionTool(defineTool({
 		name: "fetch",
 		description:
 			"Request a URL over HTTP(S), without the user's cookies or logins. Returns the status and the body as text, " +
@@ -195,7 +194,6 @@ function fetchTool({ fetch: request, confirmActions }: FilesToolsOptions) {
 			const { method } = args as { method?: unknown };
 			return (typeof method === "string" ? { ...args as object, method: method.toUpperCase() } : args) as never;
 		},
-		cancel: withdrawApproval,
 		execute: async (args, api, context) => {
 			let url: URL;
 			try {
@@ -205,10 +203,6 @@ function fetchTool({ fetch: request, confirmActions }: FilesToolsOptions) {
 			}
 			if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("Only http and https URLs can be fetched.");
 			const method = args.method ?? "GET";
-			if (method !== "GET" && method !== "HEAD") {
-				const park = await approval(api, confirmActions?.() === true, { tool: "fetch", target: `${method} ${url.href}`, site: url.host, origin: url.origin }, context);
-				if (park) return park;
-			}
 			const stall = stallTimer(url.host);
 			const signal = AbortSignal.any([stall.signal, ...(context.abortSignal ? [context.abortSignal] : [])]);
 			const receive = async (response: Response) => {
@@ -235,6 +229,11 @@ function fetchTool({ fetch: request, confirmActions }: FilesToolsOptions) {
 				contentType: response.headers.get("content-type") ?? "", ...received,
 			}, { url: url.href, maxChars: args.maxChars });
 		},
+	}), (args) => {
+		const method = args.method ?? "GET";
+		if (method === "GET" || method === "HEAD") return null;
+		const url = new URL(args.url);
+		return { capability: "net:fetch-write", target: `${method} ${url.href}`, site: url.host, place: url.origin };
 	});
 }
 

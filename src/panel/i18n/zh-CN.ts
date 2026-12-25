@@ -278,7 +278,6 @@ export const zh: Record<Key, string> = {
 	"approval.title": "等待你确认",
 	"approval.ask": "允许「{0}」吗？",
 	"approval.allow": "允许一次",
-	"approval.site": "下条消息前允许此网站",
 	"approval.deny": "拒绝",
 	"approval.code": "要运行的代码",
 	"approval.sends": "发送的请求头和内容",

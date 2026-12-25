@@ -2,7 +2,6 @@ import { defineExtension, type Extension, hook, type HookApi, LiveDoc, NestedCal
 import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
 import type { Context, Host } from "../lib/chord.ts";
 import type { Principal } from "../contracts/hosts.ts";
-import { DECLINED, withdrawApproval } from "./approvals.ts";
 import type { Receipt } from "./browser-tools/receipt.ts";
 import { renderReceipt } from "./browser-tools/render.ts";
 import { TargetDoc } from "./docs.ts";
@@ -23,8 +22,6 @@ const endedCalls = async (api: HookApi, task: TaskId, context: Context) =>
 	((await api.snapshot(LiveDoc, api.conversationId, context))?.nestedTools ?? []).filter((slot) => slot.parentTaskId === task && slot.status === "done");
 
 type EndedCall = Awaited<ReturnType<typeof endedCalls>>[number];
-
-const wasDeclined = ({ summary }: EndedCall) => summary?.isError === true && summary.error?.includes(DECLINED) === true;
 
 const succeeded = (api: HookApi, task: TaskId, calls: readonly EndedCall[], context: Context): Promise<ScriptCall[]> =>
 	Promise.all(calls.filter(({ summary }) => summary?.isError === false).map(async ({ name, callId, arguments: { tabId } }) => {
@@ -69,30 +66,19 @@ async function manyTabs(host: Host<Principal>, api: HookApi, context: Context): 
 	return open < MANY_TABS ? [] : [`${open} tabs this chat opened are still open: go on in one with tab_navigate, or close those no longer needed.`];
 }
 
-/** Tells the model what a script leaves out of its result, and ends a script's actions once the user declines one. */
+/** Tells the model what a script leaves in the browser that its own result leaves out. */
 export function scriptsExtension(host: Host<Principal>): Extension {
 	return defineExtension({
 		name: "oshawott.scripts",
 		hooks: [hook(ToolTask, {
-			beforeTool: async (call, api, context) => {
-				if (!call.parent) return undefined;
-				const tool = (await api.agent(context)).callable.find(({ name }) => name === call.name);
-				if (tool?.cancel !== withdrawApproval) return undefined;
-				return (await endedCalls(api, call.parent.taskId, context)).some(wasDeclined) ? { block: "Not run: the user declined an earlier action of this script." } : undefined;
-			},
 			afterTool: async (call, result, api, context) => {
 				if (call.name !== CODEMODE_TOOL_NAME || result.diagnostics?.some(({ code }) => code !== undefined && CUT_OFF.has(code))) return undefined;
 				const ended = await endedCalls(api, api.taskId, context);
 				const calls = await succeeded(api, api.taskId, ended, context);
 				const openedTabs = calls.some(({ name, value }) => name === "tab_open" || value?.page?.newTabs?.length);
 				const left = [...leftBehind(calls), ...(openedTabs ? await manyTabs(host, api, context).catch(() => []) : [])];
-				const output = result.output ?? [];
-				const told = output.some((part) => part.type === "text" && part.text.includes(DECLINED));
-				const notes = [
-					...(left.length ? [`After the script, in the browser:\n${left.join("\n")}`] : []),
-					...(!told && ended.some(wasDeclined) ? [DECLINED] : []),
-				];
-				return notes.length ? { ...result, output: [...output, { type: "text", text: `\n\n${notes.join("\n\n")}` }] } : undefined;
+				if (!left.length) return undefined;
+				return { ...result, output: [...(result.output ?? []), { type: "text", text: `\n\nAfter the script, in the browser:\n${left.join("\n")}` }] };
 			},
 		})],
 	});

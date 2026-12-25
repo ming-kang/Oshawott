@@ -1,21 +1,29 @@
 import type { MutableModels } from "@earendil-works/pi-ai";
-import type { ToolExecutionApi, ToolPark } from "@earendil-works/pi-durable";
+import type { ConversationId, ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { Browser, Dialog, Frame, Tab } from "../../contracts/browser.ts";
 import type { Principal } from "../../contracts/hosts.ts";
 import type { Page } from "../../contracts/page.ts";
 import { type Context, type Host, type Reference, withAbortSignal } from "../../lib/chord.ts";
 import { within } from "../../lib/time.ts";
 import { hostOf, httpOrigin, isFileUrl, isHttpUrl, withoutHash } from "../../lib/urls.ts";
-import { approval } from "../approvals.ts";
 import { TargetDoc, type TargetState } from "../docs.ts";
 import { type FrameId, PAGE_ANSWER_MS, withBrowser, withPage } from "../remotes.ts";
 import { bindOrigin } from "../target.ts";
 
 export interface BrowserToolsOptions {
 	readonly host: Host<Principal>;
-	readonly confirmActions: () => boolean;
 	readonly nativeInput: () => boolean;
 	readonly models: MutableModels;
+}
+
+/** The part of a tool API `BrowserCall` needs for locating and describing; gates supply it through an adapter view. */
+export interface BrowserCallApi {
+	readonly conversationId: ConversationId;
+	readonly checkpoint: unknown;
+	readonly env?: unknown;
+	snapshot: ToolExecutionApi["snapshot"];
+	commit: ToolExecutionApi["commit"];
+	now(): number;
 }
 
 export type PageRef = Reference<typeof Page>;
@@ -39,7 +47,7 @@ export const prepared = (prepare: (args: Record<string, unknown>) => object) => 
 
 export const originOf = (url: string): string | undefined => httpOrigin(url) ?? (isFileUrl(url) ? withoutHash(url) : undefined);
 
-function siteOf(url: string): string {
+export function siteOf(url: string): string {
 	if (!isFileUrl(url)) return hostOf(url) || url;
 	const name = new URL(url).pathname.split("/").filter(Boolean).at(-1) ?? "";
 	try {
@@ -56,11 +64,11 @@ export function requirePage(tab: Tab, tools = "Page tools") {
 }
 
 export class BrowserCall {
-	readonly api: ToolExecutionApi;
+	readonly api: BrowserCallApi;
 	readonly context: Context;
 	readonly #host: Host<Principal>;
 
-	constructor({ host }: BrowserToolsOptions, api: ToolExecutionApi, context: Context) {
+	constructor({ host }: BrowserToolsOptions, api: BrowserCallApi, context: Context) {
 		this.#host = host;
 		this.api = api;
 		this.context = context;
@@ -110,11 +118,6 @@ export class BrowserCall {
 		await this.editTarget((doc) => bindOrigin(doc, origin));
 		return before === undefined ? undefined
 			: `Note: the target tab is now on ${origin} (it was ${before}); the user or the page moved it. Check it is still the page this task is about.`;
-	}
-
-	approve(ask: boolean, { tool, target, url, code, once = false, note }: { tool: string; target: string; url: string; code?: string; once?: boolean; note?: string | undefined }): Promise<ToolPark | undefined> {
-		const origin = once ? undefined : httpOrigin(url);
-		return approval(this.api, ask, { tool, target, site: siteOf(url), ...(origin ? { origin } : {}), ...(code === undefined ? {} : { code }) }, this.context, note);
 	}
 
 	async answer<R>(tabId: number, ms: number, watchDialog: boolean, call: (context: Context) => Promise<R>): Promise<{ value: R } | { dialog: Dialog } | { silent: true }> {

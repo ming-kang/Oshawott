@@ -299,7 +299,7 @@ test("with confirmation on, unsafe page actions wait for allow/deny and refusals
 		await until(() => f.settings.preferences.value.confirmActions || undefined, "the preference");
 		const answer = (decision: "allow" | "deny", expectedClicks: number[]) => async () => {
 			const [asked] = await until(() => f.chat.approvals.value.length ? f.chat.approvals.value : undefined, "the approval request");
-			assert.deepEqual({ ...asked, id: "" }, { id: "", tool: "page_click", target: "Buy now (button)", site: "example.com", origin: "https://example.com" });
+			assert.deepEqual({ ...asked, id: "" }, { id: "", tool: "page_click", target: "Buy now (button)", site: "example.com" });
 			assert.deepEqual(f.clicks, expectedClicks, "nothing is clicked while the request waits");
 			await f.chat.decide({ id: asked!.id, decision }, context);
 		};
@@ -466,7 +466,7 @@ test("frames from other sites read in place, and actions on their refs go to the
 		assert.ok(apart.isError && /different frames/.test(textOf(apart)));
 
 		await f.settings.setPreference({ key: "confirmActions", enabled: true }, context);
-		await f.call("page_click", { at: "c1" }, 7, () => f.decide("allow", ({ site, origin }) => assert.deepEqual([site, origin], ["bank.example", "https://bank.example"])));
+		await f.call("page_click", { at: "c1" }, 7, () => f.decide("allow", ({ site }) => assert.equal(site, "bank.example")));
 	} finally {
 		await f.close();
 	}
@@ -663,7 +663,6 @@ test("fetch asks before a non-GET request only when confirmation is on", async (
 				assert.equal(asked.tool, "fetch");
 				assert.equal(asked.target, "POST https://api.example/data");
 				assert.equal(asked.site, "api.example");
-				assert.equal(asked.origin, "https://api.example");
 			}));
 	} finally {
 		await f.close();
@@ -690,37 +689,27 @@ test("tab_open opens http(s) URLs directly when confirmation is off and asks onl
 	}
 });
 
-test("site approval covers this origin only, including later calls, and expires on the next message", async () => {
-	const f = await fixture([tab(7, "example.com"), { ...tab(8, "local"), url: "file:///tmp/example.com" }]);
+test("each approval allows one call only, and siblings on the same origin still ask", async () => {
+	const f = await fixture([tab(7, "example.com")]);
 	try {
 		await f.settings.setPreference({ key: "confirmActions", enabled: true }, context);
 		const open = (url: string) => fauxToolCall("tab_open", { url });
 		f.faux.setResponses([
-			fauxAssistantMessage([open("https://example.com/a"), open("https://example.com/b"), open("http://example.com/")], { stopReason: "toolUse" }),
-			fauxAssistantMessage(open("https://example.com/c"), { stopReason: "toolUse" }),
-			fauxAssistantMessage(open("https://example.com:8080/"), { stopReason: "toolUse" }),
-			fauxAssistantMessage(fauxToolCall("page_click", { tabId: 8, at: "e1" }), { stopReason: "toolUse" }),
-			fauxAssistantMessage(fauxToolCall("tab_close", { tabId: 7 }), { stopReason: "toolUse" }),
+			fauxAssistantMessage([open("https://example.com/a"), open("https://example.com/b")], { stopReason: "toolUse" }),
 			fauxAssistantMessage("Done."),
 		]);
 		await f.chat.send({ text: "go", requestId: "batch" }, context);
-		const pending = () => f.chat.approvals.value;
-		const decide = async (tool: string, origin: string | undefined, decision: "allowSite" | "deny") => {
-			const item = await until(() => pending().find((item) => item.tool === tool && item.origin === origin), `${tool} on ${origin}`);
-			await f.chat.decide({ id: item.id, decision }, context);
-		};
-		await decide("tab_open", "https://example.com", "allowSite");
-		await decide("tab_open", "http://example.com", "deny");
-		await decide("tab_open", "https://example.com:8080", "deny");
-		assert.deepEqual(f.opened, ["https://example.com/a", "https://example.com/b", "https://example.com/c"]);
-		for (const tool of ["page_click", "tab_close"]) {
-			await decide(tool, undefined, "allowSite");
-			await decide(tool, undefined, "deny");
-		}
+		const first = await until(() => f.chat.approvals.value[0], "the first question");
+		await f.chat.decide({ id: first.id, decision: "allow" }, context);
+		await until(() => f.opened.length === 1 || undefined, "the first call to run");
+		assert.deepEqual(f.opened, ["https://example.com/a"]);
+		const second = await until(() => f.chat.approvals.value[0], "the second question");
+		assert.notEqual(second.id, first.id);
+		assert.deepEqual(f.opened, ["https://example.com/a"], "the first approval did not cover the second call");
+		await f.chat.decide({ id: second.id, decision: "allow" }, context);
 		await until(() => f.chats.chats.value[0]?.versions[0]?.status === "idle", "run ended");
-		assert.deepEqual(f.clicks, []);
-		await f.call("tab_open", { url: "https://example.com/d" }, undefined, () => f.decide("deny"));
-		assert.equal(f.opened.length, 3);
+		assert.deepEqual(f.opened, ["https://example.com/a", "https://example.com/b"]);
+		assert.deepEqual(f.chat.approvals.value, []);
 	} finally {
 		await f.close();
 	}
@@ -760,12 +749,13 @@ test("a fork has independent approvals, but its pending version shares the toolb
 		await f.settings.setPreference({ key: "confirmActions", enabled: true }, context);
 		await f.call("tabs_list", {});
 		const open = (url: string) => fauxAssistantMessage(fauxToolCall("tab_open", { url }), { stopReason: "toolUse" });
-		f.faux.setResponses([open("https://example.com/a"), open("https://other.example/"), open("https://example.com/b")]);
+		f.faux.setResponses([open("https://example.com/a"), open("https://example.com/b")]);
 		await f.chat.send({ text: "first", requestId: "first" }, context);
-		const question = await until(() => f.chat.approvals.value[0]);
-		await f.chat.decide({ id: question.id, decision: "allowSite" }, context);
-		await until(() => f.chat.approvals.value[0]?.origin === "https://other.example");
+		const question = await until(() => f.chat.approvals.value[0], "the first question");
+		await f.chat.decide({ id: question.id, decision: "allow" }, context);
+		await until(() => f.opened.length === 1 || undefined, "one call opened");
 		const entry = f.chat.view.value!.entries.findLast((item) => item.model?.some((message) => message.role === "user"))!.id;
+		f.faux.setResponses([open("https://other.example/")]);
 		await f.chats.forkChat({ version: f.chatId, entry, text: "edit", requestId: "edit" }, context);
 		await until(() => f.chats.chats.value[0]?.versions.filter((version) => version.status === "approval").length === 2, "both versions awaiting approval");
 		await f.chats.showVersion({ version: f.chatId }, context);
@@ -781,22 +771,22 @@ test("a fork has independent approvals, but its pending version shares the toolb
 	}
 });
 
-test("a new queued message revokes site scope on parked questions, even after restart", async () => {
+test("a parked question is not duplicated by a restart or queued message, and checks its place when allowed", async () => {
 	const target = tab(7, "example.com");
 	const f = await fixture([target], { storage: persistentStorage() });
 	try {
 		await f.settings.setPreference({ key: "confirmActions", enabled: true }, context);
 		await f.start("page_click", { at: "e1" }, 7);
 		const question = await until(() => f.chat.approvals.value[0]);
-		assert.equal(question.origin, "https://example.com");
 		await f.chat.send({ text: "next", requestId: "queued", whenBusy: "followUp" }, context);
 		await f.restart();
 		const parked = await until(() => f.chat.approvals.value[0]);
-		assert.equal(parked.origin, undefined);
-		await f.chat.decide({ id: parked.id, decision: "allowSite" }, context);
-		assert.equal(f.chat.approvals.value[0]?.id, question.id);
+		assert.equal(parked.id, question.id);
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		assert.deepEqual(f.chat.approvals.value.map((item) => item.id), [question.id], "a waking gate keeps one question");
 		target.url = "http://example.com/";
 		await f.chat.decide({ id: parked.id, decision: "allow" }, context);
+		await until(() => f.chat.approvals.value.length === 0 || undefined, "question settled");
 		await until(() => f.chat.view.value?.entries.some((entry) => entry.kind === "pi.tool-result"));
 		assert.deepEqual(f.clicks, [], "a tab moved to a different origin while parked");
 	} finally {

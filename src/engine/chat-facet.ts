@@ -10,7 +10,7 @@ import type { Context, FacetHost } from "../lib/chord.ts";
 import { problem } from "../lib/problems.ts";
 import { resolvePath } from "../lib/workspace-path.ts";
 import { admitInput } from "./admission.ts";
-import { ApprovalsDoc, decideApproval, forgetAllowedSites } from "./approvals.ts";
+import { ApprovalsDoc, decideApproval } from "./approvals.ts";
 import {
 	attachmentPaths, inputForSend, inputForUpdate, type QueuedInput,
 	requireContentVision, rollbackAttachments, safeAttachmentPath, storeAttachments,
@@ -61,7 +61,7 @@ export function serveChat(host: FacetHost<Principal>, services: EngineServices) 
 		return {
 			view,
 			target: self.derive([target], ([value]) => value.tabId),
-			approvals: self.derive([approvals], ([value]) => value.items.map(({ taskId: _taskId, ...item }) => item)),
+			approvals: self.derive([approvals], ([value]) => value.items.map(({ taskId: _taskId, place: _place, ...item }) => item)),
 			send: ({ text, requestId, tabId, whenBusy, attachments = [] }, ctx) => exclusive(ctx, async (target, chat) => {
 				if (!text.trim() && !attachments.length) throw problem("problem.empty");
 				const known = await harness.commit((tx) => tx.submissionByRequest(target.id, requestId), ctx);
@@ -146,7 +146,7 @@ export function serveChat(host: FacetHost<Principal>, services: EngineServices) 
 				await target.abort(ctx);
 				await target.reset(undefined, ctx);
 				await harness.commit(async (tx) => {
-					await forgetAllowedSites(tx, target.id);
+					(await tx.doc(ApprovalsDoc, target.id)).items = [];
 					await touchVersion(tx, id, services.now());
 				}, ctx);
 				await finishDeletes(chat, ctx);

@@ -13,6 +13,7 @@ function returned(value: string | undefined): string {
 
 export const evaluateTool = (options: BrowserToolsOptions) => actionTool(options, {
 	name: "page_evaluate",
+	capability: "page:code",
 	description:
 		"Run JavaScript in the page itself, for what the other page tools cannot do: read state the page does not show, call its " +
 		"own functions, work a widget that takes neither clicks nor keys. The user is shown the code and asked each time, so " +

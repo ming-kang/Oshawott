@@ -125,9 +125,10 @@ try {
 	await panel.locator('.chat-select:has([data-status="approval"])').click();
 	await approval();
 	const scope = await panel.$eval(".approval-site", (site) => site.textContent);
-	step("the menu reopens a pending chat with its precise site and a separate one-time choice",
-		scope === new URL(site.url).origin && Boolean(await panel.$('#approvals [data-decision="allow"]')), scope);
-	await panel.click('#approvals [data-decision="allowSite"]');
+	const choices = await panel.$$eval("#approvals [data-decision]", (buttons) => buttons.map((button) => button.dataset.decision).sort());
+	step("the menu reopens a pending chat with its site and a one-time choice",
+		scope === new URL(site.url).host && choices.join() === "allow,deny", `${scope}; ${choices}`);
+	await panel.click('#approvals [data-decision="allow"]');
 	await idle("the allowed click", '.tool[data-tool="page_click"][data-status="done"]');
 	const afterAllow = await tab.$eval("#out", (p) => p.textContent);
 	const cleared = await panel.$eval("#approvals", (bar) => bar.hidden);
