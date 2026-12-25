@@ -60,6 +60,7 @@ export function fakePage(overrides: Partial<PageMembers> = {}): PageMembers {
 		frame: async () => ({ x: 0, y: 0 }),
 		wait: async () => ({ ok: true, detail: "" }),
 		click: done, hover: done, type: done, press: done, drag: done, scroll: done, select: performed, upload: performed,
+		fetch: unused,
 		field: async () => ({}),
 		begin: async () => null,
 		changes: async () => blankPage,

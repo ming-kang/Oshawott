@@ -35,6 +35,21 @@ export async function testPageTools(origin: string, call: PageCall): Promise<Ste
 
 	try {
 		tabId = (await ext.tabs.create({ url: "about:blank", active: false })).id;
+		await visit("/signed-in");
+		const request = (path: string, more: object = {}) => page("fetch", { origin: base, url: path.startsWith("/") ? `${base}${path}` : path, method: "GET", ...more });
+		// In Chromium the calls go through CDP, which returns bytes as an object of indexes.
+		const bytes = async (path: string, more?: object) => Uint8Array.from(Object.values<number>((await request(path, more)).body));
+		const json = async (path: string, more?: object) => JSON.parse(new TextDecoder().decode(await bytes(path, more)));
+		const [asUser, posted] = [await json("/api/me"), await json("/api/me", { method: "POST", body: "{}" })];
+		step("a page request carries the user's login and the site's own origin, past a fetch the page replaced",
+			asUser.cookie === "login=ann" && posted.cookie === "login=ann" && posted.method === "POST" && posted.origin === base, JSON.stringify([asUser, posted]));
+		const binary = await bytes("/api/bytes");
+		step("a page request returns binary bytes unchanged", binary.length === 256 && binary.every((byte, index) => byte === index), `${binary.length} bytes`);
+		const elsewhere = base.replace("127.0.0.1", "localhost");
+		const [redirected, crossed] = [await request("/leave-302"), await request(`${elsewhere}/redirect-target`)];
+		step("a page request goes to no other site, also when redirected there", [redirected, crossed].every(({ failed }) => failed?.includes("does not say why")), JSON.stringify([redirected, crossed]));
+		step("a page request is refused once the tab has left the site", (await rejection(page("fetch", { origin: elsewhere, url: `${elsewhere}/api/me`, method: "GET" }))).includes("the tab has left"));
+
 		await visit("/inspect");
 		const full = await text();
 		const shows = (...lines: string[]) => full.includes(lines.join("\n"));

@@ -6,6 +6,7 @@ import type { InjectedFrame } from "../platform/injected.ts";
 import { ext } from "../platform/webext.ts";
 import { click, hover } from "./click.ts";
 import { drag } from "./drag.ts";
+import { requestSite } from "./fetch.ts";
 import { field, press, select, typeText, upload } from "./fields.ts";
 import { frame } from "./frames.ts";
 import { describe, extract, inspect, outlineOf, viewport } from "./read.ts";
@@ -50,6 +51,7 @@ async function start({ tabId, frameId, errorEvent }: InjectedFrame) {
 							scroll: receipts.track(scroll),
 							select: receipts.track(select),
 							upload: receipts.track(upload),
+							fetch: requestSite,
 							field: async (args) => field(args),
 							begin: receipts.track(() => null),
 							changes: (args) => receipts.changes(args),

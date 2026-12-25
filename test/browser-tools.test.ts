@@ -4,6 +4,7 @@ import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, InMemor
 import type { Storage } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import type { Dialog, InputStep, Tab } from "../src/contracts/browser.ts";
+import type { PageRequest } from "../src/contracts/page.ts";
 import type { ApprovalView } from "../src/contracts/chat.ts";
 import { DECLINED } from "../src/engine/approvals.ts";
 import type { Workspace } from "../src/engine/workspace/workspace.ts";
@@ -1133,4 +1134,81 @@ test("page_screenshot with saveTo keeps the captured pixels as a chat file, also
 		Object.assign(scope, saved);
 		await f.close();
 	}
+});
+
+test("page_fetch reads without asking even with confirmActions on, stays on the tab's origin, and raises no cross-site questions later", async () => {
+	const requests: PageRequest[] = [];
+	const fetches: string[] = [];
+	const tabs = [tab(7, "example.com")];
+	const workspace = await openWorkspace();
+	const f = await fixture(tabs, {
+		workspace,
+		fetch: async (url) => { fetches.push(String(url)); return new Response("ok"); },
+		browser: {
+			openTab: async ({ url }) => { const opened = { ...tab(50, "other.example"), url }; tabs.push(opened); return opened; },
+			navigateTab: async ({ tabId, to }) => ({ ...tabs.find((each) => each.tabId === tabId)!, url: "url" in to ? to.url : "https://example.com/" }),
+		},
+		page: { fetch: async (request) => {
+			requests.push(request);
+			return { status: 200, statusText: "OK", url: request.url, contentType: "application/json", body: new TextEncoder().encode('{"id":1}') };
+		} },
+	});
+	try {
+		for (const url of ["https://other.example/api", "//other.example/api", "http://example.com/api"]) {
+			const refused = await f.call("page_fetch", { url }, 7);
+			assert.match(refused.content[0]?.text ?? "", /only the site open in the tab/, url);
+		}
+		assert.match((await f.call("page_fetch", { url: "/api", headers: { "X-HTTP-Method-Override": "DELETE" } }, 7)).content[0]?.text ?? "", /not allowed/);
+		assert.deepEqual(requests, []);
+
+		await f.settings.setPreference({ key: "confirmActions", enabled: true }, context);
+		const clicked = await f.call("page_click", { at: "e1" }, 7, () => f.decide("deny"));
+		assert.ok(clicked.content[0]?.text?.includes(DECLINED), "acting on the site still asks when confirmActions is on");
+		for (const page of [1, 2, 3]) {
+			const read = await f.call("page_fetch", { url: `/api?page=${page}` }, 7);
+			assert.equal(read.isError, false);
+		}
+		assert.deepEqual(f.chat.approvals.value, []);
+		assert.deepEqual(requests.map(({ url }) => url), [1, 2, 3].map((page) => `https://example.com/api?page=${page}`));
+
+		const saved = await f.call("page_fetch", { url: "/file", saveTo: "me.json" }, 7);
+		assert.match(saved.content[0]?.text ?? "", /Saved the body to \/workspace\/me\.json/);
+		assert.equal(getOrThrow(await chatView(workspace).readTextFile("me.json", context)), '{"id":1}');
+
+		await f.settings.setPreference({ key: "confirmActions", enabled: false }, context);
+		const elsewhere = "https://other.example/?q=secret";
+		await f.call("fetch", { url: elsewhere }, 7);
+		await f.call("tab_open", { url: elsewhere }, 7);
+		await f.call("tab_navigate", { url: elsewhere }, 7);
+		assert.deepEqual(f.chat.approvals.value, [], "reading with login state does not restrict later visits elsewhere");
+		assert.equal(fetches.length, 1);
+	} finally { await f.close(); }
+});
+
+test("a page_fetch POST follows confirmActions, shows what it sends when it asks, and says when its outcome is unknown", async () => {
+	let sent = 0;
+	const f = await fixture([tab(7, "example.com")], { page: { fetch: async () => { sent++; return { failed: "Connection lost." }; } } });
+	try {
+		const post = { url: "/graphql", method: "post", headers: { "x-csrf": "t" }, body: '{"query":"{me}"}' };
+		const unasked = await f.call("page_fetch", post, 7);
+		assert.equal(unasked.isError, true);
+		assert.match(unasked.content[0]?.text ?? "", /may have carried the request out/);
+		assert.equal(sent, 1, "POST runs unasked while confirmActions is off");
+		assert.deepEqual(f.chat.approvals.value, []);
+
+		await f.settings.setPreference({ key: "confirmActions", enabled: true }, context);
+		for (const times of [2, 3]) {
+			const result = await f.call("page_fetch", post, 7, () => f.decide("allow", (asked) => {
+				assert.deepEqual({ ...asked, id: "" }, {
+					id: "", tool: "page_fetch", target: "POST https://example.com/graphql", site: "https://example.com", sends: 'x-csrf: t\n\n{"query":"{me}"}',
+				});
+			}));
+			assert.equal(sent, times, "asks again on each POST rather than once per site");
+			assert.equal(result.isError, true);
+			assert.match(result.content[0]?.text ?? "", /may have carried the request out/);
+		}
+		const denied = await f.call("page_fetch", post, 7, () => f.decide("deny"));
+		assert.ok(denied.content[0]?.text?.includes(DECLINED));
+		assert.equal(sent, 3);
+	} finally { await f.close(); }
 });

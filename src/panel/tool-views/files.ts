@@ -128,6 +128,21 @@ const readView: ToolView = {
 	body: readBody,
 };
 
+const fetchView: ToolView = {
+	icon: "download", label: () => t("tool.fetch"),
+	argsMeta: (args) => {
+		const target = hostPathOf(args.url);
+		const method = typeof args.method === "string" && args.method !== "GET" ? args.method : "";
+		return method ? `${method} ${target}` : target;
+	},
+	resultMeta: ({ details }, argsMeta) => {
+		const status = failedStatus(details);
+		return status && joined(argsMeta, status);
+	},
+	savedFile: (args) => args.saveTo,
+	body: fetchBody,
+};
+
 export const fileViews: Record<string, ToolView> = {
 	read: readView,
 	read_text: readView,
@@ -141,18 +156,6 @@ export const fileViews: Record<string, ToolView> = {
 		icon: "folder", label: () => t("tool.ls"), argsMeta: (args) => String(args.path ?? "/workspace"),
 		body: lsBody,
 	},
-	fetch: {
-		icon: "download", label: () => t("tool.fetch"),
-		argsMeta: (args) => {
-			const target = hostPathOf(args.url);
-			const method = typeof args.method === "string" && args.method !== "GET" ? args.method : "";
-			return method ? `${method} ${target}` : target;
-		},
-		resultMeta: ({ details }, argsMeta) => {
-			const status = failedStatus(details);
-			return status && joined(argsMeta, status);
-		},
-		savedFile: (args) => args.saveTo,
-		body: fetchBody,
-	},
+	fetch: fetchView,
+	page_fetch: { ...fetchView, label: () => t("tool.pageFetch") },
 };

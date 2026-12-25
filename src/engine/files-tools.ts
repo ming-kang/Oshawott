@@ -2,20 +2,19 @@ import { defineExtension, defineTool, type Extension, section, type ToolExecutio
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { createBashTool, createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
 import { arr, bool, int, map, num, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
-import { TOOL_PREVIEW_CHARS, type ToolDetails } from "../contracts/tool-details.ts";
+import type { ToolDetails } from "../contracts/tool-details.ts";
 import { readBody } from "../lib/bytes.ts";
 import type { Context } from "../lib/chord.ts";
 import { MAX_FETCH_PREVIEW_BYTES } from "../lib/file-limits.ts";
 import { sized } from "../lib/text.ts";
 import { approval, withdrawApproval } from "./approvals.ts";
+import { DEFAULT_MAX_CHARS, Fetched, fetched, MAX_FETCH_CHARS } from "./fetched.ts";
 import { forgiving } from "./forgiving.ts";
 import { DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS } from "./shell/shell.ts";
 import { chatFiles } from "./workspace/chat-files.ts";
 
 const STALLED_MS = 60_000;
-const DEFAULT_MAX_CHARS = 20_000;
 const MAX_LISTED = 1_000;
-const MAX_FETCH_CHARS = 1_000_000;
 export const MAX_READ_BYTES = 1_000_000;
 const LONGEST_CHARACTER_BYTES = 4;
 
@@ -112,25 +111,6 @@ const readTextTool = defineTool({
 	},
 });
 
-const TEXTUAL = /^text\/|[/+](json|xml)\b|javascript|ecmascript|csv|yaml|toml|x-www-form-urlencoded/i;
-
-function decodeBody(contentType: string, body: Uint8Array): string | undefined {
-	if (TEXTUAL.test(contentType)) {
-		const charset = /charset="?([\w-]+)/i.exec(contentType)?.[1];
-		try {
-			return new TextDecoder(charset ?? "utf-8").decode(body);
-		} catch {
-			return new TextDecoder().decode(body);
-		}
-	}
-	if (contentType) return undefined;
-	try {
-		return new TextDecoder("utf-8", { fatal: true }).decode(body);
-	} catch {
-		return undefined;
-	}
-}
-
 export function redirectGuesses(url: URL): string[] {
 	const guesses = new Set<string>();
 	const named = /[a-z]/i.test(url.hostname) && url.hostname.includes(".");
@@ -207,18 +187,9 @@ function fetchTool({ fetch: request, confirmActions }: FilesToolsOptions) {
 			headers: opt(map(str())),
 			body: opt(str({ description: "Request body, as text." })),
 			saveTo: opt(str({ description: "File to save the whole response body to (relative or absolute)." })),
-			maxChars: opt(int({ description: "At most 1,000,000." })),
+			maxChars: opt(int({ description: `At most ${MAX_FETCH_CHARS.toLocaleString("en-US")}.` })),
 		}),
-		structuredOutputSchema: obj({
-			status: int(),
-			statusText: str(),
-			url: str(),
-			contentType: str(),
-			bytes: int(),
-			body: opt(str()),
-			truncated: opt(bool()),
-			savedTo: opt(str()),
-		}),
+		structuredOutputSchema: Fetched,
 		replay: "unsafe",
 		prepareArguments: (args) => {
 			const { method } = args as { method?: unknown };
@@ -243,11 +214,10 @@ function fetchTool({ fetch: request, confirmActions }: FilesToolsOptions) {
 			const receive = async (response: Response) => {
 				const received = method === "HEAD" ? null : response.body?.pipeThrough(stall.watch()) ?? null;
 				if (args.saveTo === undefined) {
-					const body = await readBody(new Response(received), MAX_FETCH_PREVIEW_BYTES);
-					return { body, size: body.length };
+					return { body: await readBody(new Response(received), MAX_FETCH_PREVIEW_BYTES) };
 				}
 				const { path, size } = getOrThrow(await chatFiles(api).save(args.saveTo, received ?? new Uint8Array(), context));
-				return { savedTo: path, size };
+				return { savedTo: path, bytes: size };
 			};
 			const { response, received } = await openResponse(url, method === "GET" || method === "HEAD", (href) => request(href, {
 				method,
@@ -260,38 +230,10 @@ function fetchTool({ fetch: request, confirmActions }: FilesToolsOptions) {
 				referrerPolicy: "no-referrer",
 				signal,
 			})).then(async (response) => ({ response, received: await receive(response) })).finally(stall.stop);
-			const contentType = response.headers.get("content-type") ?? "";
-			const summary = {
-				status: response.status,
-				statusText: response.statusText,
-				url: response.url || url.href,
-				contentType,
-				bytes: received.size,
-			};
-			const head = [`HTTP ${response.status} ${response.statusText}`.trim(), contentType || "no content type", `${received.size} bytes`];
-			if (summary.url !== url.href) head.push(`from ${summary.url}`);
-			const line = head.join(" · ");
-			const details = (preview: string): ToolDetails => ({
-				kind: "fetch", http: { status: summary.status, bytes: summary.bytes }, headline: line,
-				preview: preview.length > TOOL_PREVIEW_CHARS ? `${preview.slice(0, TOOL_PREVIEW_CHARS)}\n…` : preview,
-			});
-
-			if (!received.body) {
-				const note = `Saved the body to ${received.savedTo}.`;
-				return { output: text(`${line}\n${note}`), structuredOutput: { ...summary, savedTo: received.savedTo }, details: details(note) };
-			}
-			const decoded = decodeBody(contentType, received.body);
-			if (decoded === undefined) {
-				const note = "A binary body, not shown: pass saveTo to keep it as a file.";
-				return { output: text(`${line}\n${note}`), structuredOutput: summary, details: details(note) };
-			}
-			const max = sized(args.maxChars, DEFAULT_MAX_CHARS, MAX_FETCH_CHARS);
-			const truncated = decoded.length > max;
-			const shown = truncated ? decoded.slice(0, max) : decoded;
-			const note = truncated
-				? `\n\n[The body is cut at ${max} of ${decoded.length} characters: pass saveTo to keep all of it as a file, or a larger maxChars.]`
-				: "";
-			return { output: text(`${line}\n\n${shown}${note}`), structuredOutput: { ...summary, body: shown, truncated }, details: details(shown + note) };
+			return fetched({
+				status: response.status, statusText: response.statusText, url: response.url || url.href,
+				contentType: response.headers.get("content-type") ?? "", ...received,
+			}, { url: url.href, maxChars: args.maxChars });
 		},
 	});
 }

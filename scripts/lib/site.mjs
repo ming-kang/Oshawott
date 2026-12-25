@@ -177,6 +177,10 @@ export async function testSite({ page = TEST_PAGE, routes = {} } = {}) {
 			return res.writeHead(200, { "content-type": "image/png", "cache-control": "no-store" }).end(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jIakAAAAASUVORK5CYII=", "base64"));
 		}
 		if (req.url === "/markdown-image-hits") return res.writeHead(200, { "content-type": "application/json", "access-control-allow-origin": "*", "cache-control": "no-store" }).end(JSON.stringify(markdownImage));
+		if (req.url === "/signed-in") return res.writeHead(200, { "content-type": "text/html; charset=utf-8", "set-cookie": "login=ann; HttpOnly; SameSite=Strict" }).end("<!doctype html><title>Signed in</title><script>window.fetch = () => Promise.reject(new Error('the page\'s own fetch'))</script>");
+		if (req.url === "/api/me") return res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify({ method: req.method, cookie: req.headers.cookie ?? "", origin: req.headers.origin ?? "" }));
+		if (req.url === "/api/bytes") return res.writeHead(200, { "content-type": "application/octet-stream" }).end(Buffer.from(Array.from({ length: 256 }, (_, byte) => byte)));
+		if (req.url === "/leave-302") return res.writeHead(302, { location: `http://localhost:${server.address().port}/redirect-target` }).end();
 		if (req.url === "/actions") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(ACTIONS_PAGE);
 		if (req.url === "/nested") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NESTED_PAGE);
 		if (req.url === "/nested-frame") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NESTED_FRAME);

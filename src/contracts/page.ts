@@ -1,6 +1,6 @@
 import type { Properties } from "@earendil-works/pi-schema";
-import { about, arr, bool, bytes, choice, int, map, method, nul, num, obj, opt, remote, type Static, str, union } from "../lib/chord.ts";
-import { MAX_PAGE_UPLOAD_BYTES } from "../lib/file-limits.ts";
+import { about, arr, bool, bytes, choice, int, map, method, nul, num, obj, oneOf, opt, remote, type Static, str, union } from "../lib/chord.ts";
+import { MAX_PAGE_FETCH_BYTES, MAX_PAGE_UPLOAD_BYTES } from "../lib/file-limits.ts";
 import { ClickCount, Modifiers, MouseButton } from "./browser.ts";
 import { TabHost } from "./hosts.ts";
 import { LIMITS } from "./page-limits.ts";
@@ -140,8 +140,18 @@ export type PageChanges = Static<typeof PageChanges>;
 const Upload = obj({ name: str(), type: str(), data: bytes({ max: MAX_PAGE_UPLOAD_BYTES }) });
 export type Upload = Static<typeof Upload>;
 
+const PageRequest = obj({
+	origin: str(), url: str(), method: oneOf("GET", "HEAD", "POST"), headers: opt(map(str())), body: opt(str()),
+});
+export type PageRequest = Static<typeof PageRequest>;
+
+const PageResponse = obj({
+	status: int(), statusText: str(), url: str(), contentType: str(), body: bytes({ max: MAX_PAGE_FETCH_BYTES }),
+});
+export type PageResponse = Static<typeof PageResponse>;
+
 export const Page = remote("oshawott.page", {
-	version: 12,
+	version: 13,
 	params: { tabId: int(), frameId: int() },
 	hostAddress: TabHost,
 	methods: {
@@ -164,6 +174,9 @@ export const Page = remote("oshawott.page", {
 		scroll: method(obj({ at: opt(Spot), pixels: opt(int()), ...start }), outcome({ at: Point, deltaY: num() })),
 		select: method(obj({ ref: str(), option: str(), receiptId: str() }), Performed),
 		upload: method(obj({ ref: str(), files: arr(Upload, { min: 1, max: 10 }), receiptId: str() }), Performed),
+
+		/** Requests a URL of `origin` with the user's cookies; throws when the document is no longer of that origin. */
+		fetch: method(PageRequest, union([PageResponse, obj({ failed: str() })])),
 
 		/** Omits the `value` of a password field; `note` says the page did not keep `text`. */
 		field: method(obj({ ref: str(), text: str() }), obj({ value: opt(str()), note: opt(str()) })),
