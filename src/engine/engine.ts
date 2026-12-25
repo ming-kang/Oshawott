@@ -22,6 +22,7 @@ import { adoptLegacyDocs } from "./legacy-docs.ts";
 import { LoginSessions, type OAuthSetups } from "./oauth.ts";
 import { Providers } from "./providers.ts";
 import { type FrameId, withBrowser } from "./remotes.ts";
+import { scriptsExtension } from "./scripts.ts";
 import { ChatTitles } from "./titles.ts";
 import { browserExtension } from "./browser-tools/extension.ts";
 import { noteToolError, ToolErrorsDoc, toolErrorsExtension } from "./tool-errors.ts";
@@ -96,6 +97,7 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 	const installBrowser = () => registry.install(browserExtension({ host, confirmActions, nativeInput: () => preferences.nativeInput, models }, preferences));
 	installBrowser();
 	registry.install(filesExtension({ fetch: options.fetch ?? ((input, init) => fetch(input, init)), confirmActions }));
+	registry.install(scriptsExtension(host));
 	registry.install(cachedCompactionExtension(async (id, ctx) => (await harness.conversation(id, ctx))?.context(ctx)));
 	for (const extension of options.extensions ?? []) registry.install(extension);
 	registry.install(toolErrorsExtension((error) => {
