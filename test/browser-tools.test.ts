@@ -170,7 +170,8 @@ test("failed calls are counted and exported without the text they carried, until
 		assert.deepEqual(report.summary.map(({ tool, code, count }) => ({ tool, code, count })), [
 			{ tool: "page_type", code: "tool_error", count: 2 }, { tool: "page_scroll", code: "invalid_arguments", count: 1 },
 		]);
-		assert.deepEqual(report.errors[0]!.arguments, { ref: "b1", text: `string(${secret.length})` });
+		assert.deepEqual(report.errors[0]!.arguments, { ref: "b1" });
+		assert.deepEqual(report.errors[0]!.sizes, { text: secret.length });
 		assert.match(report.errors[0]!.message, /refused … at https:\/\/shop\.example$/);
 		assert.match(report.errors[2]!.message, /no argument direction/);
 		assert.doesNotMatch(JSON.stringify(report), /hunter2|Ann|token/);

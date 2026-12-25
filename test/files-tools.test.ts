@@ -122,6 +122,20 @@ test("fetch rejects redirects instead of sending an unchecked request to a diffe
 	}
 });
 
+test("fetch reports network failures as unreachable without double punctuation or blaming redirects alone", async () => {
+	const requested: string[] = [];
+	await withFetch(async (input) => { requested.push(String(input)); throw new TypeError("NetworkError when attempting to fetch resource."); }, async (call) => {
+		await assert.rejects(call({ url: "https://lh3.googleusercontent.com/img?sig=secret" }), (error: Error) => {
+			assert.match(error.message, /NetworkError when attempting to fetch resource/);
+			assert.match(error.message, /may be unreachable from the extension/);
+			assert.match(error.message, /page_fetch/);
+			assert.doesNotMatch(error.message, /\.\.|sig=secret/);
+			return true;
+		});
+		assert.ok(requested.length >= 1);
+	});
+});
+
 test("read_text chunks reassemble a file of any encoding without splitting its characters", async () => {
 	const files = chatView(await openWorkspace());
 	const tool = filesExtension({ fetch }).tools!.find((tool) => tool.name === "read_text")!;

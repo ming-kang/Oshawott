@@ -144,7 +144,8 @@ async function openResponse(url: URL, guess: boolean, attempt: (href: string) =>
 			failure ??= error;
 		}
 	}
-	throw new Error(`Could not fetch ${url.host}: ${(failure as Error).message}. Only redirects to the https or www form of the same address are followed; request the final URL directly, or open it with tab_open.`, { cause: failure });
+	const reason = String((failure as Error)?.message ?? failure).replace(/\.+$/, "");
+	throw new Error(`Could not fetch ${url.host}: ${reason} — the site may be unreachable from the extension, or it redirects elsewhere. Only redirects to the https or www form of the same address are followed; open a page of that site and try page_fetch, or tab_open.`, { cause: failure });
 }
 
 /** Aborts once nothing arrives for a while, however long the whole transfer takes. */

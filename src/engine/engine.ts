@@ -26,7 +26,7 @@ import { scriptsExtension } from "./scripts.ts";
 import { permissionsExtension } from "./approvals.ts";
 import { ChatTitles } from "./titles.ts";
 import { browserExtension } from "./browser-tools/extension.ts";
-import { noteToolError, ToolErrorsDoc, toolErrorsExtension } from "./tool-errors.ts";
+import { ToolErrorsDoc, toolErrorsExtension } from "./tool-errors.ts";
 import { WakeTimer } from "./wake-timer.ts";
 import { ChatFiles, type Shell } from "./workspace/chat-files.ts";
 import { importLegacyFiles } from "./workspace/legacy-import.ts";
@@ -105,9 +105,7 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 	}));
 	registry.install(cachedCompactionExtension(async (id, ctx) => (await harness.conversation(id, ctx))?.context(ctx)));
 	for (const extension of options.extensions ?? []) registry.install(extension);
-	registry.install(toolErrorsExtension((error) => {
-		void harness.commit(async (tx) => noteToolError(await tx.doc(ToolErrorsDoc), error), context).catch(reportOpen);
-	}));
+	registry.install(toolErrorsExtension({ commit: (change, ctx) => harness.commit(change, ctx) }));
 
 	const modelOverrides = compactionOverrides(models);
 	const wakeTimer = new WakeTimer(now, () => harness.resume());

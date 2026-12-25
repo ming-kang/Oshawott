@@ -18,7 +18,7 @@ export const DEFAULT_BUSY_MODE: BusyMode = "steer";
 const MAX_INSTRUCTIONS_CHARS = 100_000;
 
 export const Settings = remote("oshawott.settings", {
-	version: 1,
+	version: 2,
 	params: {},
 	hostAddress: () => EngineHost(),
 	state: {

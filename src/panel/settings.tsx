@@ -116,8 +116,8 @@ export const SettingsSheet = defineComponent({
 			const exportedAt = new Date().toISOString();
 			const time = (at: number) => new Date(at).toISOString();
 			const report = {
-				version: ext.runtime.getManifest().version, browser: navigator.userAgent, exportedAt, total,
-				summary: summary.map((group) => ({ ...group, last: time(group.last) })),
+				formatVersion: 2, version: ext.runtime.getManifest().version, browser: navigator.userAgent, exportedAt, total,
+				summary: summary.map((group) => ({ ...group, first: time(group.first), last: time(group.last) })),
 				errors: errors.map((error) => ({ ...error, at: time(error.at) })),
 			};
 			download(new Blob([JSON.stringify(report, null, "\t")], { type: "application/json" }), `oshawott-tool-errors-${exportedAt.slice(0, 10)}.json`);
