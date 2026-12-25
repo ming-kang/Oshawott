@@ -108,11 +108,11 @@ export async function testPanel(engine: EngineRefs, origin?: string) {
 	await until(() => engine.settings.preferences.value.autoRetry);
 	step("conversation preferences default safely and round-trip through native checkboxes", defaultCompaction && engine.settings.preferences.value.autoCompaction && engine.settings.preferences.value.autoRetry);
 	const chosen = () => document.querySelector<HTMLElement>("#settings-confirmActions [aria-checked='true']")?.dataset.value;
-	const defaultConfirm = !engine.settings.preferences.value.confirmActions && chosen() === "unasked";
-	click("#settings-confirmActions [data-value='ask']");
-	await until(() => engine.settings.preferences.value.confirmActions && chosen() === "ask");
-	await until(() => !document.querySelector<HTMLButtonElement>("#settings-confirmActions [data-value='unasked']")!.disabled);
-	click("#settings-confirmActions [data-value='unasked']");
+	const defaultConfirm = !engine.settings.preferences.value.confirmActions && chosen() === "off";
+	click("#settings-confirmActions [data-value='on']");
+	await until(() => engine.settings.preferences.value.confirmActions && chosen() === "on");
+	await until(() => !document.querySelector<HTMLButtonElement>("#settings-confirmActions [data-value='off']")!.disabled);
+	click("#settings-confirmActions [data-value='off']");
 	await until(() => !engine.settings.preferences.value.confirmActions);
 	step("asking before page actions is off by default and round-trips through its choice", defaultConfirm);
 	const originalInstructions = engine.settings.instructions.value;

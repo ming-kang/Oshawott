@@ -90,13 +90,13 @@ export const SettingsSheet = defineComponent({
 					onChange={(event) => setPreference(key, (event.target as HTMLInputElement).checked)} />
 			</label>
 		);
-		const permission = (key: "confirmActions" | "pageCode", unasked: string) => (
+		const permission = (key: "confirmActions" | "pageCode", offLabel: string) => (
 			<div class="setting-row">
 				<span>{t(`settings.${key}`)}</span>
-				<Segmented id={`settings-${key}`} label={t(`settings.${key}`)} selected={controller.store.preferences.value[key] ? "ask" : "unasked"}
+				<Segmented id={`settings-${key}`} label={t(`settings.${key}`)} selected={controller.store.preferences.value[key] ? "on" : "off"}
 					disabled={preferencePending.value || !controller.session.engine}
-					options={[{ value: "unasked", label: unasked }, { value: "ask", label: t("settings.askFirst") }]}
-					onChoose={(choice) => setPreference(key, choice === "ask")} />
+					options={[{ value: "off", label: offLabel }, { value: "on", label: t("settings.ask") }]}
+					onChoose={(choice) => setPreference(key, choice === "on")} />
 			</div>
 		);
 		const mutateInstructions = async (instructions?: string) => {
@@ -207,8 +207,8 @@ export const SettingsSheet = defineComponent({
 						<section class="settings-group">
 							<div class="section-heading"><h3>{t("settings.pages")}</h3></div>
 							<div class="card settings-card">
-								{permission("confirmActions", t("settings.actFreely"))}
-								{permission("pageCode", t("settings.never"))}
+								{permission("confirmActions", t("settings.allow"))}
+								{permission("pageCode", t("settings.deny"))}
 								{ext.debugger && preference("nativeInput")}
 							</div>
 						</section>
