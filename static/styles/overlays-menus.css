@@ -3,6 +3,14 @@
 	padding: 12px;
 }
 
+.opened-tabs-menu {
+	width: min(320px, calc(100vw - 24px));
+}
+
+.opened-tabs-menu .stop-confirm-actions {
+	padding: var(--space-1);
+}
+
 .stop-confirm-menu p {
 	margin: 0 0 var(--space-2);
 	color: var(--text-2);

@@ -1,9 +1,9 @@
-import { copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { build } from "esbuild";
 import { manifestFor } from "../src/manifest.ts";
 import { freshDir, root } from "./lib/paths.mjs";
-import { piNodeOnly, piOAuth, staticNodeImports } from "./lib/pi-ai.mjs";
+import { pdfjsBundled, piNodeOnly, piOAuth, staticNodeImports } from "./lib/pi-ai.mjs";
 import { bundledPackages, panelNotices } from "./lib/notices.mjs";
 
 const args = process.argv.slice(2);
@@ -21,6 +21,7 @@ const bundles = {
 		"page.js": ["src/page/main.ts", "iife"],
 		"codemode-worker.js": ["src/engine/codemode-worker.ts", "esm"],
 		"bash-worker.js": ["src/engine/shell/bash-worker.ts", "esm"],
+		"pdf-worker.js": ["src/engine/pdf/pdf-worker.ts", "esm"],
 	},
 	firefox: {
 		"background.js": ["src/entries/firefox-background.ts", "esm"],
@@ -28,6 +29,7 @@ const bundles = {
 		"page.js": ["src/page/main.ts", "iife"],
 		"codemode-worker.js": ["src/engine/codemode-worker.ts", "esm"],
 		"bash-worker.js": ["src/engine/shell/bash-worker.ts", "esm"],
+		"pdf-worker.js": ["src/engine/pdf/pdf-worker.ts", "esm"],
 	},
 };
 const ICONS = [16, 32, 48, 96, 128].map((size) => `static/icons/icon-${size}.png`);
@@ -35,6 +37,7 @@ const SHARED_STATICS = [
 	"static/panel.html", ...ICONS, "static/icons/mascot.svg", "node_modules/quickjs-wasi/quickjs.wasm",
 	["node_modules/@everruns/bashkit-wasm/bashkit_wasm_bg.wasm", "bashkit.wasm"],
 	"static/MARKDOWN-NOTICES.txt", "static/fonts/COMMIT-MONO-LICENSE.txt", "static/BASHKIT-LICENSE.txt",
+	["node_modules/pdfjs-dist/LICENSE", "PDFJS-LICENSE.txt"],
 ];
 const statics = {
 	chromium: ["static/engine.html", ...SHARED_STATICS],
@@ -71,7 +74,7 @@ async function buildTarget(target) {
 			},
 			...(file === "panel.js" ? { jsx: "automatic", jsxImportSource: "vue" } : {}),
 			external: ["node:*"],
-			plugins: [piOAuth(), piNodeOnly()],
+			plugins: [piOAuth(), piNodeOnly(), pdfjsBundled()],
 			logLevel: "warning",
 		});
 		if (file === "panel.js") for (const name of bundledPackages(result.metafile)) panelPackages.add(name);
@@ -108,6 +111,7 @@ async function buildTarget(target) {
 
 	const copies = (async () => {
 		await mkdir(join(out, "icons"), { recursive: true });
+		await cp(join(root, "node_modules/pdfjs-dist/cmaps"), join(out, "cmaps"), { recursive: true });
 		await Promise.all(statics[target].map((file) => {
 			const [source, name] = typeof file === "string" ? [file, file.split("/").at(-1)] : file;
 			return copyFile(join(root, source), join(out, source.startsWith("static/icons/") ? "icons" : "", name));

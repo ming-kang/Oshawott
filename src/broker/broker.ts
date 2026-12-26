@@ -7,12 +7,13 @@ import { dialogBlocks } from "./dialogs.ts";
 import { evaluateInPage } from "./evaluate.ts";
 import { framesOf } from "./frames.ts";
 import { injectPage } from "./inject.ts";
+import { notify } from "./notices.ts";
 import { refPrefixes } from "./ref-prefixes.ts";
 import { WebRequests } from "./requests.ts";
 import { Screenshots } from "./screenshots.ts";
 import { browserSession } from "./session.ts";
 import { siteAccess } from "./site-access.ts";
-import { groupTab, loadInProgress, loadStartingSoon, loadUnlessDialog, tabOf, waitForLoad } from "./tabs.ts";
+import { adoptTabs, createTab, groupTab, loadInProgress, loadStartingSoon, loadUnlessDialog, tabOf, tabSources, waitForLoad } from "./tabs.ts";
 import { armWake } from "./wake.ts";
 
 const BADGE_COLOR = "#d97706";
@@ -29,6 +30,7 @@ const browserFacet = defineFacet<Principal>((self) => {
 	const screenshots = new Screenshots(debuggers);
 	const session = browserSession();
 	const nextPrefix = refPrefixes();
+	const sourceOf = tabSources();
 	self.serve(Browser, (_params, principal) => {
 		if (principal.kind !== "engine") throw new Error("Only the Engine uses the browser.");
 		return {
@@ -41,13 +43,14 @@ const browserFacet = defineFacet<Principal>((self) => {
 				const [tab] = await ext.tabs.query({ active: true, lastFocusedWindow: true });
 				return tab ? tabOf(tab) : null;
 			},
-			openTab: async ({ url, active = true, group, native }) => {
-				const tab = await ext.tabs.create({ url, active });
+			openTab: async ({ url, active = false, group, native }) => {
+				const tab = await createTab(url, active);
 				if (native && !active) await debuggers.native(tab.id!);
 				const groupId = await groupTab(tab.id!, group, tab.windowId);
 				const opened = await waitForLoad(tab.id!, { assumeLoading: true });
 				return { ...opened, ...(groupId === undefined ? {} : { groupId }) };
 			},
+			adoptTabs: (adoption) => adoptTabs(sourceOf, adoption),
 			navigateTab: async ({ tabId, to, native }) => {
 				if (native && !(await ext.tabs.get(tabId)).active) await debuggers.native(tabId);
 				const loaded = waitForLoad(tabId, { trigger: () => "url" in to ? ext.tabs.update(tabId, { url: to.url }) : HISTORY[to.history](tabId) });
@@ -100,6 +103,10 @@ const browserFacet = defineFacet<Principal>((self) => {
 			},
 			releaseNative: async ({ forget }) => {
 				await debuggers.release({ forget });
+				return null;
+			},
+			notify: async (notice) => {
+				await notify(notice);
 				return null;
 			},
 			badge: async ({ text }) => {

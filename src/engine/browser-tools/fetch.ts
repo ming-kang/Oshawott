@@ -57,6 +57,7 @@ export const fetchTool = (options: BrowserToolsOptions) => permissionTool(define
 		requirePage(tab);
 		const request = requestOf(tab.url, args);
 		const { method } = request;
+		if (method === "POST") call.claim(tab.tabId);
 		const unknown = method === "POST" ? ` ${OUTCOME_UNKNOWN}` : "";
 		const answer = await call.page({ tabId: tab.tabId, frameId: 0 }, (page) => call.answer(tab.tabId, ANSWER_MS, false, (context) => page.fetch(request, context)))
 			.catch((error: unknown) => { throw new Error(`${error instanceof Error ? error.message : String(error)}${unknown}`, { cause: error }); });
@@ -76,6 +77,7 @@ export const fetchTool = (options: BrowserToolsOptions) => permissionTool(define
 	const { tab } = await call.locate(args.tabId);
 	requirePage(tab);
 	const request = requestOf(tab.url, args);
+	call.claim(tab.tabId);
 	const sends = sentWith(request);
 	return {
 		capability: "page:fetch-post", target: `POST ${request.url}`, site: request.origin, place: request.origin,

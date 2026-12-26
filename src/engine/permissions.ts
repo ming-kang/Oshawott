@@ -1,4 +1,5 @@
 import type { ToolRegistration } from "@earendil-works/pi-durable";
+import type { ApprovalView } from "../contracts/chat.ts";
 import type { Context } from "../lib/chord.ts";
 import type { BrowserCall } from "./browser-tools/call.ts";
 
@@ -12,7 +13,8 @@ export type Capability =
 	| "tab:close-foreign"
 	| "page:fetch-post"
 	| "net:fetch-write"
-	| "page:code";
+	| "page:code"
+	| "user:handoff";
 
 type PolicyRule = "ask-confirm" | "always-ask";
 
@@ -26,6 +28,7 @@ const POLICY: Record<Capability, PolicyRule> = {
 	"page:fetch-post": "ask-confirm",
 	"net:fetch-write": "ask-confirm",
 	"page:code": "always-ask",
+	"user:handoff": "always-ask",
 };
 
 export function policyAction(capability: Capability, confirmActions: boolean): "allow" | "ask" {
@@ -41,6 +44,7 @@ export interface PermissionSpec {
 	readonly place: string;
 	readonly code?: string;
 	readonly sends?: string;
+	readonly handoff?: ApprovalView["handoff"];
 }
 
 export interface PermissionEnv {

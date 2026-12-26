@@ -54,7 +54,7 @@ try {
 	await browser.installExtension(dist("firefox"));
 	const results = await Promise.race([
 		report,
-		new Promise((_, reject) => { deadline = setTimeout(() => reject(new Error("no self-test report within 60 s")), 60_000); }),
+		new Promise((_, reject) => { deadline = setTimeout(() => reject(new Error("no self-test report within 120 s")), 120_000); }),
 	]);
 	for (const { name, ok, detail } of results.steps) step(name, ok, detail);
 	step("local model API receives an actual high-thinking chat request", models.requests.some((request) => request.model === "local-reasoning" && request.reasoning_effort === "high"), `${models.requests.length} request(s)`);

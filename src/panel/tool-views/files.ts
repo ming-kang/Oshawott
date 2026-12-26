@@ -146,6 +146,7 @@ const fetchView: ToolView = {
 export const fileViews: Record<string, ToolView> = {
 	read: readView,
 	read_text: readView,
+	read_pdf: { ...readView, label: () => t("tool.readPdf") },
 	write: {
 		icon: "file", label: () => t("tool.write"), argsMeta: pathMeta,
 		savedFile: (args) => args.path,

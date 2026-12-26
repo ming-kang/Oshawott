@@ -93,6 +93,7 @@ export function actionTool<Args extends { tabId?: number }>(options: BrowserTool
 			const { tab, note } = located;
 			const { tabId } = tab;
 			requirePage(tab);
+			call.claim(tabId);
 			const frames = await framesAt(call, tabId, on, action.to);
 			const at = { tabId, frameId: frames[0].frameId };
 			const element = on && await call.read(at, (page, context) => page.describe(on, context));
@@ -122,6 +123,7 @@ export function actionTool<Args extends { tabId?: number }>(options: BrowserTool
 	return permissionTool(definition, async (args, { call }) => {
 		const { tab } = await call.locate(args.tabId);
 		requirePage(tab);
+		call.claim(tab.tabId);
 		const ref = (args as { ref?: string }).ref;
 		const { on, to, does, code } = permissionDoes
 			? { on: ref !== undefined ? { ref } : undefined, to: undefined, does: permissionDoes(args), code: undefined }

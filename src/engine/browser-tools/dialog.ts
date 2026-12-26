@@ -39,6 +39,7 @@ export const dialogTool = (options: BrowserToolsOptions) => permissionTool(defin
 		const located = await call.locate(named);
 		const { tab, note } = located;
 		const { tabId } = tab;
+		call.claim(tabId);
 		const native = options.nativeInput();
 		const { cursor, reason } = await call.browser((browser) => browser.watch({ tabId, native }, context));
 		const dialog = await call.browser((browser) => browser.dialog({ tabId, waitMs: ALREADY_OPEN_DIALOG_REPORT_MS }, context));
@@ -55,6 +56,7 @@ export const dialogTool = (options: BrowserToolsOptions) => permissionTool(defin
 	},
 }), async ({ accept, text, tabId: named }, { call, context }) => {
 	const { tab } = await call.locate(named);
+	call.claim(tab.tabId);
 	const dialog = await call.browser((browser) => browser.dialog({ tabId: tab.tabId, waitMs: ALREADY_OPEN_DIALOG_REPORT_MS }, context)).catch(() => null);
 	const label = dialog ? `${askedBy(dialog)}: ${answerLabel(dialog.type, accept, text)}` : `Answer a dialog on ${tab.title || tab.url}: ${answerLabel(undefined, accept, text)}`;
 	return { capability: "page:dialog", target: label, site: siteOf(tab.url), place: originOf(tab.url) ?? tab.url };

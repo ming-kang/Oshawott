@@ -19,7 +19,7 @@ import { findVersion, touchVersion } from "./chats.ts";
 import { ChatsDoc, TargetDoc } from "./docs.ts";
 import { invalid } from "./errors.ts";
 import { type EngineServices, requirePanel } from "./facet-services.ts";
-import { retarget } from "./target.ts";
+import { forgetTab, retarget, stillOpen } from "./target.ts";
 import { titleOf } from "./titles.ts";
 import { orFullProblem } from "./workspace-facet.ts";
 import { ChatFiles, TMP } from "./workspace/chat-files.ts";
@@ -57,6 +57,12 @@ export function serveChat(host: FacetHost<Principal>, services: EngineServices) 
 		});
 		const target = createAndFollowDoc(TargetDoc);
 		const approvals = createAndFollowDoc(ApprovalsDoc);
+		const openedTabs = async (ctx: Context) => {
+			const opened = await harness.snapshot(TargetDoc, conversationId, ctx);
+			if (!opened?.opened.length) return [];
+			const [session, tabs] = await services.browser((browser) => Promise.all([browser.session(ctx), browser.listTabs(ctx)]));
+			return stillOpen(opened, tabs, session).filter((tab) => !tab.active && !services.leases.heldByAnother(tab.tabId, conversationId));
+		};
 		const filesOf = async (ctx: Context) => new ChatFiles({ workspace, chat: (await chats.version(id, ctx)).chat.id, version: id });
 		return {
 			view,
@@ -165,6 +171,14 @@ export function serveChat(host: FacetHost<Principal>, services: EngineServices) 
 				const place = await files.moved(path);
 				return place ? getOrThrow(await files.openedFile(place, ctx)) : null;
 			},
+			openedTabs: async (ctx) => (await openedTabs(ctx)).map(({ tabId, title, url }) => ({ tabId, title, url })),
+			closeTabs: ({ tabIds }, ctx) => exclusive(ctx, async (target) => {
+				for (const { tabId } of (await openedTabs(ctx)).filter((tab) => tabIds.includes(tab.tabId))) {
+					await services.browser((browser) => browser.closeTab({ tabId }, ctx));
+					await target.commit(async (tx) => forgetTab(await tx.doc(TargetDoc, target.id), tabId), ctx);
+				}
+				return null;
+			}),
 			keepFile: async ({ path, name }, ctx) => {
 				const { chat } = await chats.version(id, ctx);
 				const resolved = resolvePath("/", path);

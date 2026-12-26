@@ -84,7 +84,7 @@ class FakeDocs {
 async function openActivity(fake: FakeDocs) {
 	const errors: unknown[] = [];
 	let snapshot: ActivitySnapshot = { items: [] };
-	const activity = new ConversationActivity({ harness: fake.harness, now: () => 0, onError: (error) => errors.push(error) });
+	const activity = new ConversationActivity({ harness: fake.harness, now: () => 0, onNews: () => {}, onError: (error) => errors.push(error) });
 	await activity.observe({
 		advance: (call) => { if (call.kind === "value") snapshot = call.value; },
 		end: () => {},

@@ -1,4 +1,4 @@
-import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, shallowRef, watch, type PropType } from "vue";
+import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, shallowRef, watch, watchEffect, type PropType } from "vue";
 import type { ChatStatus, ChatSummary } from "../contracts/chat.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
 import { nextApprovalVersion, ATTENTION, groupChats } from "./chat-groups.ts";
@@ -56,6 +56,19 @@ export function useChatActivity({ store, session, view }: PanelController) {
 	});
 }
 
+/** Tells the Engine what the user has seen, which takes it off the toolbar icon. */
+export function useSeen({ store, session, view }: PanelController) {
+	const visible = shallowRef(!document.hidden);
+	const update = () => { visible.value = !document.hidden; };
+	document.addEventListener("visibilitychange", update);
+	onBeforeUnmount(() => document.removeEventListener("visibilitychange", update));
+	const news = computed(() => store.chat.value?.versions.some((version) => version.news !== undefined) ?? false);
+	watchEffect(() => {
+		if (!news.value || !visible.value || view.value !== "chat" || session.id === undefined || store.reconnecting.value) return;
+		void session.engine?.chats.seen({ version: session.id }, context).catch(() => {});
+	});
+}
+
 const RenameForm = ({ controller, chat, done }: { controller: PanelController; chat: ChatSummary; done: () => void }) => (
 	<NameForm name={chat.title} label={`${t("rename")}: ${chat.title || t("chat.untitled")}`} maxlength={500} onClose={done}
 		save={(title) => controller.engine.chats.renameChat({ id: chat.id, title }, context)} />
@@ -103,7 +116,8 @@ const ChatRow = defineComponent({
 			});
 		};
 		return () => {
-			const status = statusLabel(props.status);
+			const done = props.status === "idle" && props.chat.versions.some((version) => version.news === "done");
+			const status = done ? t("chat.status.done") : statusLabel(props.status);
 			const parts = marked.value;
 			return (
 				<div class={{ "chat-item": true, editing: props.renaming, active: props.active }} data-id={props.chat.id} ref={row}
@@ -128,7 +142,7 @@ const ChatRow = defineComponent({
 										if (event.key === "F2") { event.preventDefault(); props.onStartRename(); }
 										else if (event.key === "Delete") { event.preventDefault(); ask(event, "remove"); }
 									}}>
-									{status && <span class="chat-status-dot" data-status={props.status} title={status} />}
+									{status && <span class="chat-status-dot" data-status={done ? "done" : props.status} title={status} />}
 									<span class="chat-title">{parts.match ? <>{parts.head}<mark>{parts.match}</mark>{parts.tail}</> : parts.head}</span>
 								</button>
 								<button class="icon-btn small chat-more" type="button" data-action="more" title={t("more")} aria-label={`${t("more")}: ${title.value}`}

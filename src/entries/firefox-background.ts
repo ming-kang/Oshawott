@@ -1,5 +1,8 @@
 import { MESSAGES } from "../contracts/hosts.ts";
 import { startBroker } from "../broker/broker.ts";
+import { handleNoticeClicks } from "../broker/notices.ts";
+import { offerQuotes } from "../broker/quotes.ts";
+import { unmuteShown } from "../broker/tabs.ts";
 import { runEngine } from "../engine/browser.ts";
 import { BACKGROUND_CONTEXT, memoryLinkPair } from "../lib/chord.ts";
 import { ext } from "../platform/webext.ts";
@@ -11,6 +14,9 @@ ext.runtime.onMessage.addListener((message) => {
 	if ((message as { type?: unknown } | null)?.type === MESSAGES.ensureEngine) return Promise.resolve({ ok: true });
 	return undefined;
 });
+handleNoticeClicks();
+offerQuotes();
+ext.tabs.onActivated.addListener((shown) => void unmuteShown(shown));
 const startingThisPageResumesTheEngine = () => {};
 ext.alarms.onAlarm.addListener(startingThisPageResumesTheEngine);
 ext.action.onClicked.addListener(() => void (ext.sidebarAction?.toggle?.() ?? ext.sidebarAction?.open()));

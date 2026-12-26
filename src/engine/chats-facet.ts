@@ -15,9 +15,10 @@ function summaries({ chats }: Readonly<ChatsState>, activity: ActivitySnapshot):
 	const statuses = new Map<number, ChatStatus>(activity.items.map((item) => [item.id, item.status]));
 	return chats.map((chat) => ({
 		id: chat.id, title: chatTitle(chat), current: chat.current,
-		versions: chat.versions.map(({ id, createdAt, updatedAt, fork }) => ({
+		versions: chat.versions.map(({ id, createdAt, updatedAt, fork, news }) => ({
 			id, createdAt, updatedAt, status: statuses.get(id) ?? "idle",
 			fork: fork && { parent: fork.parent, at: fork.at, slot: fork.slot },
+			...(news ? { news } : {}),
 		})),
 	}));
 }
@@ -66,6 +67,12 @@ export function serveChats(host: FacetHost<Principal>, services: EngineServices)
 					const found = findVersion(await tx.doc(ChatsDoc), version);
 					if (!found) throw gone(version);
 					found.chat.current = version;
+				}, ctx);
+				return null;
+			},
+			seen: async ({ version }, ctx) => {
+				await harness.commit(async (tx) => {
+					for (const each of findVersion(await tx.doc(ChatsDoc), version)?.chat.versions ?? []) delete each.news;
 				}, ctx);
 				return null;
 			},

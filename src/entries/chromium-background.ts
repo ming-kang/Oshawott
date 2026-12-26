@@ -1,4 +1,7 @@
 import { startBroker } from "../broker/broker.ts";
+import { handleNoticeClicks } from "../broker/notices.ts";
+import { offerQuotes } from "../broker/quotes.ts";
+import { unmuteShown } from "../broker/tabs.ts";
 import { WAKE_ALARM } from "../broker/wake.ts";
 import { MESSAGES, PORTS, type Principal } from "../contracts/hosts.ts";
 import { BACKGROUND_CONTEXT, type Host } from "../lib/chord.ts";
@@ -46,6 +49,9 @@ ext.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 	);
 	return true;
 });
+handleNoticeClicks();
+offerQuotes();
+ext.tabs.onActivated.addListener((shown) => void unmuteShown(shown));
 ext.alarms.onAlarm.addListener((alarm) => {
 	if (alarm.name === WAKE_ALARM) void connectToEngine();
 });

@@ -6,7 +6,9 @@ import type { PanelController } from "./controller.ts";
 import { t } from "./i18n/index.ts";
 import { useMentions } from "./mention-menu.tsx";
 import { modelName, supportedThinkingLevels, supportsVision } from "./models.ts";
+import { OpenedTabs } from "./opened-tabs.tsx";
 import { droppedFiles } from "./workspace/uploads.ts";
+import { showTab } from "./tab.ts";
 import { UploadStrip } from "./workspace/view.tsx";
 import { toastError } from "./ui.ts";
 
@@ -46,13 +48,13 @@ export const Composer = defineComponent({
 				const label = t("tab.working", title);
 				return (
 					<button class="tab-working" id="working-tab" type="button" title={label}
-						onClick={() => void ext.tabs.update(working.value!.id, { active: true }).catch(() => undefined)}>
+						onClick={() => void showTab(working.value!.id).catch(() => undefined)}>
 						<span class="spinner" /><span class="name">{label}</span>
 					</button>
 				);
 			}
 			const tab = tabs.current.value;
-			return tab && !tab.available ? <span class="tab-note">{t("tab.unavailable")}</span> : null;
+			return <>{tab && !tab.available && <span class="tab-note">{t("tab.unavailable")}</span>}<OpenedTabs controller={controller} /></>;
 		};
 		const context = () => {
 			const tab = tabs.current.value;

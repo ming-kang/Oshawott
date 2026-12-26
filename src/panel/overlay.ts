@@ -2,7 +2,7 @@ import { nextTick, onScopeDispose, shallowRef, watch, type Component, type VNode
 import { t } from "./i18n/index.ts";
 
 type OverlayKind = "drawer" | "sheet" | "popover";
-type OverlayId = "chats" | "file" | "trash" | "settings" | "provider" | "model" | "thinking" | "stop" | "entry-actions" | "upload" | "sort" | "workspace-path";
+type OverlayId = "chats" | "file" | "trash" | "settings" | "provider" | "model" | "thinking" | "stop" | "opened-tabs" | "entry-actions" | "upload" | "sort" | "workspace-path";
 
 type OverlayPlacement = {
 	id: OverlayId;

@@ -8,12 +8,14 @@ import { within } from "../../lib/time.ts";
 import { hostOf, httpOrigin, isFileUrl, isHttpUrl, withoutHash } from "../../lib/urls.ts";
 import { TargetDoc, type TargetState } from "../docs.ts";
 import { type FrameId, PAGE_ANSWER_MS, withBrowser, withPage } from "../remotes.ts";
+import type { TabLeases } from "../tab-leases.ts";
 import { bindOrigin } from "../target.ts";
 
 export interface BrowserToolsOptions {
 	readonly host: Host<Principal>;
 	readonly nativeInput: () => boolean;
 	readonly models: MutableModels;
+	readonly leases: TabLeases;
 }
 
 /** The part of a tool API `BrowserCall` needs for locating and describing; gates supply it through an adapter view. */
@@ -67,9 +69,11 @@ export class BrowserCall {
 	readonly api: BrowserCallApi;
 	readonly context: Context;
 	readonly #host: Host<Principal>;
+	readonly #leases: TabLeases;
 
-	constructor({ host }: BrowserToolsOptions, api: BrowserCallApi, context: Context) {
+	constructor({ host, leases }: BrowserToolsOptions, api: BrowserCallApi, context: Context) {
 		this.#host = host;
+		this.#leases = leases;
 		this.api = api;
 		this.context = context;
 	}
@@ -110,6 +114,11 @@ export class BrowserCall {
 		const active = await this.browser((browser) => browser.activeTab(this.context));
 		if (!active) throw new Error("No tab to act on: open one, or pass tabId.");
 		return { tab: active, isTarget: false, note: parked };
+	}
+
+	/** To be called before anything changes a tab; a permission rule that calls it keeps a refused action from being asked about. */
+	claim(tabId: number): void {
+		this.#leases.claim(tabId, this.api.conversationId);
 	}
 
 	async #followTarget(tab: Tab, before: string | undefined): Promise<string | undefined> {

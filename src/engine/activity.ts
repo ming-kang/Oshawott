@@ -2,7 +2,7 @@ import {
 	type ConversationDocToken, type ConversationId, type Harness, InboxDoc, type InboxState, type JsonObject, LiveDoc,
 	type LiveState, type Observation, type TaskGraph, type TaskGraphNode, type WatchEnd,
 } from "@earendil-works/pi-durable";
-import type { ChatStatus } from "../contracts/chat.ts";
+import type { ChatNews, ChatStatus } from "../contracts/chat.ts";
 import { BACKGROUND_CONTEXT, type Context } from "../lib/chord.ts";
 import { ApprovalsDoc } from "./approvals.ts";
 import { touchVersion } from "./chats.ts";
@@ -13,7 +13,7 @@ import { Published } from "./published.ts";
 type VersionActivity = { id: number; chat: number; status: ChatStatus };
 export type ActivitySnapshot = { items: VersionActivity[] };
 type Docs = { live?: Readonly<LiveState>; inbox?: Readonly<InboxState>; approvals?: { readonly items: readonly unknown[] } };
-type Attached = { readonly docs: Docs; readonly observations: { detach(): void }[] };
+type Attached = { readonly docs: Docs; readonly observations: { detach(): void }[]; complete?: true };
 
 const MAX_REATTACH = 3;
 
@@ -30,9 +30,15 @@ export function chatStatus(docs: Docs | undefined, tasks: readonly TaskGraphNode
 	return "idle";
 }
 
+function newsOf(before: ChatStatus, now: ChatStatus): ChatNews | undefined {
+	if (before !== "running" && before !== "retrying") return undefined;
+	return now === "idle" ? "done" : now === "failed" || now === "approval" ? now : undefined;
+}
+
 interface ActivityOptions {
 	readonly harness: Harness;
 	readonly now: () => number;
+	readonly onNews: (version: number, news: ChatNews) => void;
 	readonly onError: (error: unknown) => void;
 }
 
@@ -41,7 +47,7 @@ export class ConversationActivity {
 	readonly #published = new Published<ActivitySnapshot>({ items: [] });
 	readonly #attached = new Map<number, Attached>();
 	readonly #failures = new Map<number, number>();
-	readonly #statuses = new Map<number, ChatStatus>();
+	readonly #statuses = new Map<number, { status: ChatStatus; complete: boolean }>();
 	#graphObservation: Observation<TaskGraph> | undefined;
 	#graph: TaskGraph = { tasks: {} };
 	#versions: readonly { id: number; chat: number }[] = [];
@@ -69,6 +75,12 @@ export class ConversationActivity {
 		this.#versions = chats.flatMap((chat) => chat.versions.map(({ id }) => ({ id, chat: chat.id })));
 		this.#publish(context);
 		this.#queueSync();
+	}
+
+	/** Whether its run goes on, be it waiting for the user or for a retry. */
+	running(id: number): boolean {
+		const status = this.#statuses.get(id)?.status;
+		return status === "running" || status === "retrying" || status === "approval";
 	}
 
 	readonly observe = this.#published.observe.bind(this.#published);
@@ -144,7 +156,9 @@ export class ConversationActivity {
 		if (failures.length || stale) this.#detach(id, attached);
 		if (failures.length === 1) throw failures[0];
 		if (failures.length) throw new AggregateError(failures, `Could not observe chat ${id}`);
-		if (!stale) this.#failures.delete(id);
+		if (stale) return;
+		attached.complete = true;
+		this.#failures.delete(id);
 	}
 
 	#retry(id: number) {
@@ -172,19 +186,23 @@ export class ConversationActivity {
 		const items = this.#versions.map(({ id, chat }) => ({ id, chat, status: chatStatus(this.#attached.get(id)?.docs, tasksByVersion.get(id) ?? []) }));
 		for (const { id, status } of items) {
 			const previous = this.#statuses.get(id);
-			this.#statuses.set(id, status);
-			if (previous === "running" && status !== "running") this.#recordActivity(id);
+			this.#statuses.set(id, { status, complete: this.#attached.get(id)?.complete === true });
+			// While a chat is still being attached, a question asked long ago looks like a run that just asked it.
+			const news = previous && newsOf(previous.status, status);
+			if (news && (news !== "approval" || previous.complete)) this.#recordActivity(id, news);
+			else if (previous?.status === "running" && status !== "running") this.#recordActivity(id);
 		}
 		const shown = this.#published.value.items;
 		if (items.length === shown.length && items.every((item, index) => shown[index]?.id === item.id && shown[index].chat === item.chat && shown[index].status === item.status)) return;
 		this.#published.set({ items }, context);
 	}
 
-	#recordActivity(id: number) {
+	#recordActivity(id: number, news?: ChatNews) {
 		const at = this.#options.now();
 		this.#activityTail = this.#activityTail.then(async () => {
 			if (this.#closed) return;
-			await this.#options.harness.commit((tx) => touchVersion(tx, id, at), BACKGROUND_CONTEXT);
+			await this.#options.harness.commit((tx) => touchVersion(tx, id, at, news), BACKGROUND_CONTEXT);
+			if (news && !this.#closed) this.#options.onNews(id, news);
 		}).catch((error) => {
 			if (!this.#closed) this.#options.onError(error);
 		});

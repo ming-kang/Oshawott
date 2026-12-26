@@ -222,8 +222,9 @@
 	line-clamp: 3;
 }
 
-/* The whole address of a request decides what is asked, so none of it may be cut off. */
-.approval[data-tool="page_fetch"] .approval-target {
+/* The whole address of a request, or what the user is asked to do, may not be cut off. */
+.approval[data-tool="page_fetch"] .approval-target,
+.approval[data-tool="ask_user"] .approval-target {
 	display: block;
 	flex: none;
 	max-height: 128px;

@@ -1,6 +1,6 @@
 import { defineComponent, onBeforeUnmount, onMounted, type PropType, watch } from "vue";
 import { ApprovalBar } from "./approvals.tsx";
-import { useChatActivity } from "./chats.tsx";
+import { useChatActivity, useSeen } from "./chats.tsx";
 import { Composer } from "./composer.tsx";
 import type { PanelController, PanelView } from "./controller.ts";
 import { Icon } from "./components.tsx";
@@ -64,6 +64,7 @@ export const PanelApp = defineComponent({
 		const { store, composer, scroll, view } = controller;
 		const { dock } = composer;
 		scroll.useInSetup();
+		useSeen(controller);
 		watch(view, (name) => { document.body.dataset.view = name; }, { immediate: true });
 		const typeToFocus = (event: KeyboardEvent) => {
 			if (view.value !== "chat" || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || controller.overlays.current.value) return;

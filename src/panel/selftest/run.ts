@@ -49,6 +49,7 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 			oshawott: {
 				page: PageCall;
 				browser(method: string, args: object): Promise<any>;
+				pdf(data: number[]): Promise<{ read: { text: string }[] }>;
 				codemode(code: string): Promise<{ ok: boolean; value?: unknown; output?: { text?: string }[] }>;
 			};
 		};
@@ -101,6 +102,9 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 		steps.push(...await testPageTools(origin, call));
 		steps.push(...await testLocalFilePage(origin, call));
 
+		const reportBytes = new Uint8Array(await (await fetch(`${origin}/report.pdf`)).arrayBuffer());
+		const pdf = await background.oshawott.pdf([...reportBytes]);
+		step("a Worker reads the text of a PDF that relies on predefined character maps", pdf.read[0]?.text === "中文文本", JSON.stringify(pdf));
 		const run = await background.oshawott.codemode("text('hi from QuickJS'); return [1, 2, 3].map((n) => n * n)");
 		step("code mode runs in a Worker", run.ok && JSON.stringify(run.value) === "[1,4,9]", `${JSON.stringify(run.value)} ${run.output?.[0]?.text ?? ""}`);
 
@@ -191,7 +195,7 @@ export async function selftest(origin: string, panelTests: (origin?: string) => 
 				return card.querySelector(".tool-body")?.textContent || undefined;
 			}, 20_000);
 			click("#workspace-tab");
-			step(`${method} ${path} refused without saving`, error.includes("request the final URL directly") && all("#entries .entry").length === before);
+			step(`${method} ${path} refused without saving`, error.includes("Only redirects to the https or www form") && all("#entries .entry").length === before);
 			click("#chat-tab");
 		}
 	} catch (error) {

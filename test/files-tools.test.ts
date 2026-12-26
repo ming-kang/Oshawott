@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { test } from "node:test";
 import type { ToolExecutionApi, ToolExecutionResult, ToolPark } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
+import { extractPdf } from "../src/engine/pdf/extract.ts";
 import { filesExtension, MAX_READ_BYTES, redirectGuesses } from "../src/engine/files-tools.ts";
 import type { ChatFiles } from "../src/engine/workspace/chat-files.ts";
 import { type Context } from "../src/lib/chord.ts";
@@ -19,6 +20,48 @@ async function withFetch(network: typeof fetch, use: (call: FetchCall, files: Ch
 	const call: FetchCall = (args, ctx = context) => tool.execute(args, { env: files } as unknown as ToolExecutionApi, ctx);
 	await use(call, files);
 }
+
+function pdfOf(...pages: string[]): Uint8Array {
+	const objects = [
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		`<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${4 + 2 * i} 0 R`).join(" ")}] >>`,
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+		...pages.flatMap((text, i) => {
+			const drawn = text ? `BT /F1 12 Tf 20 100 Td (${text}) Tj ET` : "";
+			return [`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + 2 * i} 0 R >>`,
+				`<< /Length ${drawn.length} >>\nstream\n${drawn}\nendstream`];
+		}),
+	];
+	let file = "%PDF-1.4\n";
+	const offsets = objects.map((object, i) => {
+		const at = file.length;
+		file += `${i + 1} 0 obj\n${object}\nendobj\n`;
+		return at;
+	});
+	const xref = file.length;
+	file += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((at) => `${String(at).padStart(10, "0")} 00000 n \n`).join("")}`;
+	return new TextEncoder().encode(`${file}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
+}
+
+test("read_pdf goes through a PDF by pages, and says why it can read nothing", async () => {
+	const files = chatView(await openWorkspace());
+	const tool = filesExtension({ fetch, readPdf: extractPdf }).tools!.find((tool) => tool.name === "read_pdf")!;
+	const read = async (args: Record<string, unknown>) => {
+		const { output } = await tool.execute(args, { env: files } as unknown as ToolExecutionApi, context) as ToolExecutionResult;
+		return output!.map((part) => (part.type === "text" ? part.text : "")).join("");
+	};
+	for (const [name, bytes] of [["a.pdf", pdfOf("First words", "Second words", "Third")], ["scan.pdf", pdfOf("")], ["b.pdf", new TextEncoder().encode("<html>")]] as const) {
+		getOrThrow(await files.writeFile(name, bytes, context));
+	}
+	const begun = await read({ path: "a.pdf", maxChars: 20 });
+	assert.match(begun, /Page 1 of 3 ---\nFirst words/);
+	assert.doesNotMatch(begun, /Second/);
+	assert.match(begun, /page: 2/);
+	assert.match(await read({ path: "a.pdf", page: 2 }), /Second words[^]*Page 3 of 3 ---\nThird$/);
+	assert.match(await read({ path: "scan.pdf" }), /no text layer/);
+	await assert.rejects(read({ path: "b.pdf" }), /not a PDF/);
+	await assert.rejects(read({ path: "a.pdf", page: 9 }), /has 3/);
+});
 
 const valueOf = (result: ToolExecutionResult | ToolPark) => result.structuredOutput as { bytes: number; body?: string; truncated?: boolean; savedTo?: string };
 

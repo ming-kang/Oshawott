@@ -9,6 +9,7 @@ import { PREFERENCE_DEFAULTS } from "../contracts/settings.ts";
 import { resolvePath, WORKSPACE } from "../lib/workspace-path.ts";
 import { type Context, createHost, type Host, type HostError, type Link, type Reference } from "../lib/chord.ts";
 import { type ActivitySnapshot, ConversationActivity } from "./activity.ts";
+import { Attention } from "./attention.ts";
 import { Badge } from "./badge.ts";
 import { Chats, findVersion } from "./chats.ts";
 import { cachedCompactionExtension, compactionOverrides } from "./compaction.ts";
@@ -20,12 +21,14 @@ import { follow } from "./follow.ts";
 import { syncInstructions } from "./instructions.ts";
 import { adoptLegacyDocs } from "./legacy-docs.ts";
 import { LoginSessions, type OAuthSetups } from "./oauth.ts";
+import type { PdfReader } from "./pdf/reader.ts";
 import { Providers } from "./providers.ts";
 import { type FrameId, withBrowser } from "./remotes.ts";
 import { scriptsExtension } from "./scripts.ts";
 import { permissionsExtension } from "./approvals.ts";
 import { ChatTitles } from "./titles.ts";
 import { browserExtension } from "./browser-tools/extension.ts";
+import { TabLeases } from "./tab-leases.ts";
 import { ToolErrorsDoc, toolErrorsExtension } from "./tool-errors.ts";
 import { WakeTimer } from "./wake-timer.ts";
 import { ChatFiles, type Shell } from "./workspace/chat-files.ts";
@@ -41,6 +44,7 @@ export interface EngineOptions {
 	readonly tab: (frame: FrameId, context: Context) => Promise<Link>;
 	readonly workspace: Workspace;
 	readonly shell?: Shell;
+	readonly readPdf?: PdfReader;
 	/** The database that held each chat's own files until 0.4. */
 	readonly legacyFiles?: string;
 	readonly fetch?: typeof fetch;
@@ -93,13 +97,15 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 	const hostLoaded = Promise.withResolvers<void>();
 	const browser = <T>(fn: (browser: Reference<typeof Browser>) => Promise<T>) => hostLoaded.promise.then(() => withBrowser(host, context, fn));
 
+	const leases = new TabLeases((id) => activity.running(id));
+	const browserTools = { host, nativeInput: () => preferences.nativeInput, models, leases };
 	const registry = createRegistry();
-	const installBrowser = () => registry.install(browserExtension({ host, nativeInput: () => preferences.nativeInput, models }, preferences));
+	const installBrowser = () => registry.install(browserExtension(browserTools, preferences));
 	installBrowser();
-	registry.install(filesExtension({ fetch: options.fetch ?? ((input, init) => fetch(input, init)) }));
+	registry.install(filesExtension({ fetch: options.fetch ?? ((input, init) => fetch(input, init)), readPdf: options.readPdf }));
 	registry.install(scriptsExtension(host));
 	registry.install(permissionsExtension({
-		browser: { host, nativeInput: () => preferences.nativeInput, models },
+		browser: browserTools,
 		confirmActions: () => preferences.confirmActions,
 		commit: (change, ctx) => harness.commit(change, ctx),
 	}));
@@ -157,17 +163,18 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 	const providers = new Providers({ harness, models, credentials, modelsStore: options.modelsStore, logins, fetch: options.fetch, onError });
 	await providers.restore();
 
-	const activity = new ConversationActivity({ harness, now, onError });
-	await activity.start(context);
 	const badge = new Badge({ write: (text) => browser((browser) => browser.badge({ text }, context)), onError });
+	const attention = new Attention({
+		badge: (text) => badge.show(text), notifies: () => preferences.notifications,
+		notify: (notice) => void browser((browser) => browser.notify(notice, context)).catch(reportOpen),
+	});
+	const activity = new ConversationActivity({ harness, now, onNews: (version, news) => attention.announce(version, news), onError });
+	await activity.start(context);
 	const reportEnd = (end: WatchEnd) => {
 		if (end.kind === "failed") reportOpen(end.error);
 	};
 	const observations = await Promise.all([
-		follow<ActivitySnapshot>(activity.observe, ({ items }) => {
-			const waiting = new Set(items.filter((item) => item.status === "approval").map((item) => item.chat)).size;
-			badge.show(waiting ? String(Math.min(waiting, 99)) : "");
-		}, () => {}, context),
+		follow<ActivitySnapshot>(activity.observe, (snapshot) => attention.setActivity(snapshot), () => {}, context),
 		follow<SettingsState>((observer) => harness.observeDoc(SettingsDoc, observer, context), (settings) => {
 			const before = preferences;
 			preferences = settings.preferences;
@@ -175,7 +182,10 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 			if (pageCode !== before.pageCode) installBrowser();
 			if (nativeInput !== before.nativeInput) void browser((browser) => browser.releaseNative({ forget: nativeInput }, context)).catch(reportOpen);
 		}, reportEnd, context),
-		follow<ChatsState>((observer) => harness.observeDoc(ChatsDoc, observer, context), ({ chats }, ctx) => activity.setChats(chats, ctx), reportEnd, context),
+		follow<ChatsState>((observer) => harness.observeDoc(ChatsDoc, observer, context), (state, ctx) => {
+			attention.setChats(state);
+			activity.setChats(state.chats, ctx);
+		}, reportEnd, context),
 	]);
 
 	const titles = new ChatTitles({ harness, models, timeoutMs: options.titleTimeoutMs });
@@ -187,7 +197,7 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 	await fileDeletes.resume(context);
 	await host.load([{
 		name: "oshawott.panel",
-		facet: panelFacet({ harness, models, providers, logins, workspace, fileDeletes, chats: new Chats(harness), now, activity, titles, onError }),
+		facet: panelFacet({ harness, models, providers, logins, workspace, fileDeletes, chats: new Chats(harness), now, activity, titles, leases, browser, onError }),
 	}], context);
 	hostLoaded.resolve();
 	harness.resume();
@@ -200,6 +210,7 @@ export async function startEngine(options: EngineOptions, context: Context): Pro
 		},
 		async close() {
 			closing = true;
+			attention.close();
 			badge.close();
 			wakeTimer.close();
 			await host.close(context);

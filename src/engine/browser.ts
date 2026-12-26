@@ -14,6 +14,7 @@ import { workerCodemodeSandbox } from "./codemode.ts";
 import { IndexedDbCredentialStore } from "./credentials.ts";
 import { IndexedDbModelsStore } from "./models-store.ts";
 import { type Engine, startEngine } from "./engine.ts";
+import { workerPdfReader } from "./pdf/reader.ts";
 import { type FrameId, withBrowser, withPage } from "./remotes.ts";
 import { createShell, workerRunner } from "./shell/shell.ts";
 import { ChatFiles } from "./workspace/chat-files.ts";
@@ -88,6 +89,7 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 
 	const sandbox = workerCodemodeSandbox(new URL("codemode-worker.js", location.href));
 	const shell = createShell(workerRunner(new URL("bash-worker.js", location.href)));
+	const readPdf = workerPdfReader(new URL("pdf-worker.js", location.href));
 	const workspace = await Workspace.open({ content: await ContentStore.open() });
 	engine = await startEngine(
 		{
@@ -98,6 +100,7 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 			oauth: BROWSER_OAUTH,
 			workspace,
 			shell,
+			readPdf,
 			legacyFiles: "oshawott-files",
 			broker: (ctx) => options.broker(ctx, brokers),
 			tab: (frame, ctx) =>
@@ -116,6 +119,7 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 		(globalThis as { oshawott?: unknown }).oshawott = {
 			engine,
 			codemode: (code: string) => sandbox.execute(code),
+			pdf: (data: number[]) => readPdf({ data: new Uint8Array(data), from: 1, maxChars: 1_000 }),
 			files: (chat: number) => new ChatFiles({ workspace, chat, shell }),
 			page: (tabId: number, method: string, args: { files?: { data: unknown }[] }, frameId = 0) => {
 				for (const file of args.files ?? []) file.data = new Uint8Array(Object.values(file.data as object));

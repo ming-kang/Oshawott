@@ -32,16 +32,20 @@ interface Before {
 	readonly stalled?: boolean;
 }
 
-async function newTabs(call: BrowserCall, before: readonly Tab[] | undefined): Promise<Tab[]> {
+async function newTabs(call: BrowserCall, { tabId, windowId, active }: Tab, before: readonly Tab[] | undefined): Promise<Tab[]> {
 	if (!before) return [];
 	const { context } = call;
 	const known = new Set(before.map((tab) => tab.tabId));
-	const opened = (await call.browser((browser) => browser.listTabs(context))).filter((tab) => !known.has(tab.tabId));
-	if (opened.length) {
+	const tabIds = (await call.browser((browser) => browser.listTabs(context))).map((tab) => tab.tabId).filter((id) => !known.has(id));
+	if (!tabIds.length) return [];
+	const group = (await call.target())?.groupId;
+	const front = active ? undefined : before.find((tab) => tab.active && tab.windowId === windowId)?.tabId;
+	const { tabs, groupId } = await call.browser((browser) => browser.adoptTabs({ opener: tabId, tabIds, group, front }, context));
+	if (tabs.length) {
 		const session = await call.browser((browser) => browser.session(context));
-		await call.editTarget((doc) => recordOpened(doc, opened.map(({ tabId }) => ({ tabId, session }))));
+		await call.editTarget((doc) => recordOpened(doc, tabs.map(({ tabId }) => ({ tabId, session })), groupId));
 	}
-	return opened;
+	return tabs;
 }
 
 function together(changes: readonly PageChanges[]): Partial<PageChanges> {
@@ -57,7 +61,7 @@ export async function receiptOf(call: BrowserCall, { tab, isTarget }: LocatedTab
 	const { tabId } = tab;
 	try {
 		const { tab: after, ...events } = await call.browser((browser) => browser.settle({ tabId, cursor: before.cursor }, context));
-		const opened = await newTabs(call, before.tabs);
+		const opened = await newTabs(call, tab, before.tabs);
 		const navigated = withoutHash(after.url) !== withoutHash(tab.url);
 		if (navigated && isTarget) await call.editTarget((doc) => bindOrigin(doc, originOf(after.url)));
 		const dialog = events.dialog ?? before.dialog;

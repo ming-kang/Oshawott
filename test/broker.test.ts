@@ -9,7 +9,7 @@ import { BACKGROUND_CONTEXT, createHost, memoryLinkPair, withAbortSignal, type C
 const context = BACKGROUND_CONTEXT;
 
 type ChangeListener = (tabId: number, change: { status?: string }) => void;
-interface FakeTab { id: number; windowId: number; status: string; url: string; title: string; active: boolean }
+interface FakeTab { id: number; windowId: number; status: string; url: string; title: string; active: boolean; openerTabId?: number; muted?: boolean }
 
 const listeners = new Set<ChangeListener>();
 const removedListeners = new Set<(tabId: number) => void>();
@@ -27,6 +27,7 @@ const fire = (tabId: number, status: string) => {
 	for (const listener of [...listeners]) listener(tabId, { status });
 };
 const activatedListeners = new Set<(info: { tabId: number; windowId: number }) => void>();
+let onPopup: (details: { tabId: number; sourceTabId: number }) => void = () => {};
 let onCapture: (windowId: number) => Promise<string> = async () => "data:image/jpeg;base64,";
 const storageArea = (stored: Record<string, unknown>) => ({
 	get: async (key: string) => ({ [key]: stored[key] }),
@@ -79,6 +80,11 @@ Object.assign(browserGlobal, {
 			tabs.set(created.id, created);
 			return { ...created };
 		},
+		update: async (tabId: number, change: Partial<FakeTab>) => {
+			if (change.active) for (const other of tabs.values()) other.active = false;
+			return { ...Object.assign(tabs.get(tabId)!, change) };
+		},
+		group: async ({ groupId = 1 }: { groupId?: number }) => groupId,
 		get: async (tabId: number) => {
 			const tab = tabs.get(tabId);
 			if (!tab) throw new Error(`No tab ${tabId}`);
@@ -98,6 +104,7 @@ Object.assign(browserGlobal, {
 		},
 		captureVisibleTab: (windowId: number) => onCapture(windowId),
 	},
+	webNavigation: { onCreatedNavigationTarget: { addListener: (listener: typeof onPopup) => { onPopup = listener; } } },
 	storage: { session: storageArea({}), local: storageArea({}) },
 	webRequest: { onBeforeRequest: webRequestEvent("onBeforeRequest"), onCompleted: webRequestEvent("onCompleted"), onErrorOccurred: webRequestEvent("onErrorOccurred") },
 	debugger: {
@@ -353,6 +360,26 @@ test("openTab waits for the load it started, and returns at once when that load 
 		assert.equal(removedListeners.size, 0);
 	} finally {
 		newTabStatus = "loading";
+		await close();
+	}
+});
+
+test("only the tabs an action opened are adopted, and in the background they are silent and leave the user's tab in front", async () => {
+	const { browser, close } = await client();
+	try {
+		tabs.set(30, { ...tab(30), active: false });
+		tabs.set(31, { ...tab(31), active: false });
+		tabs.set(32, { ...tab(32), openerTabId: 31 });
+		onPopup({ tabId: 32, sourceTabId: 30 });
+		tabs.set(33, { ...tab(33), active: false, openerTabId: 31 });
+		tabs.set(34, { ...tab(34), active: false, openerTabId: 30, url: "chrome://newtab/" });
+		const adopted = await browser.adoptTabs({ opener: 30, tabIds: [32, 33, 34], group: 5, front: 31 }, context);
+		assert.deepEqual(adopted.tabs.map(({ tabId }) => tabId), [32]);
+		assert.equal(adopted.groupId, 5);
+		assert.deepEqual([32, 33, 34].map((id) => tabs.get(id)!.muted), [true, undefined, undefined]);
+		assert.equal(tabs.get(31)!.active, true);
+	} finally {
+		for (const id of [30, 31, 32, 33, 34]) tabs.delete(id);
 		await close();
 	}
 });

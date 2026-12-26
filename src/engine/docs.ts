@@ -1,5 +1,5 @@
 import { defineDoc } from "@earendil-works/pi-durable";
-import type { ChatFork } from "../contracts/chat.ts";
+import type { ChatFork, ChatNews } from "../contracts/chat.ts";
 import type { ModelRef, ProviderProfile, ThinkingLevel } from "../contracts/providers.ts";
 import { type BusyMode, DEFAULT_BUSY_MODE, PREFERENCE_DEFAULTS, type Preferences } from "../contracts/settings.ts";
 
@@ -8,6 +8,7 @@ export type VersionRecord = {
 	createdAt: number;
 	updatedAt: number;
 	fork: (ChatFork & { requestId: string }) | null;
+	news?: ChatNews;
 };
 
 export type ChatRecord = {
@@ -38,7 +39,7 @@ export type SettingsState = {
 
 export const SettingsDoc = defineDoc<SettingsState>({
 	kind: "oshawott.settings",
-	version: 3,
+	version: 4,
 	scope: "session",
 	initial: () => ({
 		defaultModel: null, defaultThinkingLevel: "off", busyMode: DEFAULT_BUSY_MODE, preferences: { ...PREFERENCE_DEFAULTS }, instructions: null,

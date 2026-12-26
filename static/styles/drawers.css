@@ -193,6 +193,10 @@
 	background: var(--danger);
 }
 
+.chat-status-dot[data-status="done"] {
+	background: var(--success);
+}
+
 @keyframes chat-pulse {
 	50% { opacity: 0.35; }
 }

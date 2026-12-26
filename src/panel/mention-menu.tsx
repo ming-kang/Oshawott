@@ -1,19 +1,31 @@
 import { computed, nextTick, shallowRef, watch } from "vue";
 import type { WorkspaceEntry } from "../contracts/workspace.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
+import { hostOf } from "../lib/urls.ts";
 import { nameOf, parentOf, WORKSPACE } from "../lib/workspace-path.ts";
 import { Icon } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { t } from "./i18n/index.ts";
-import { mentionOf, openMention } from "./mentions.ts";
-import { useCombobox } from "./ui.ts";
+import { mentionOf, mentionOfTab, openMention } from "./mentions.ts";
+import { findTabs, type TargetTab } from "./tab.ts";
+import { type IconName, useCombobox } from "./ui.ts";
 
-const MAX_OPTIONS = 8;
+const MAX_FILES = 8;
+const MAX_TABS = 4;
+
+type Option = { readonly mention: string; readonly key: string; readonly icon: IconName; readonly name: string; readonly place: string };
+
+const fileOption = ({ path, kind }: WorkspaceEntry): Option => ({
+	mention: mentionOf(path, kind === "directory"), key: path, icon: kind === "directory" ? "folder" : "file",
+	name: nameOf(path), place: parentOf(path).slice(WORKSPACE.length + 1),
+});
+const siteOf = (url: string) => hostOf(url) || nameOf(new URL(url).pathname);
+const tabOption = ({ id, title, url }: TargetTab): Option => ({ mention: mentionOfTab(id, siteOf(url)), key: `tab:${id}`, icon: "globe", name: title, place: siteOf(url) });
 
 export function useMentions(controller: PanelController) {
 	const { composer } = controller;
 	const open = shallowRef<{ start: number; end: number; query: string }>();
-	const found = shallowRef<readonly WorkspaceEntry[]>([]);
+	const found = shallowRef<readonly Option[]>([]);
 	const options = computed(() => open.value ? found.value : []);
 	let dismissed: number | undefined;
 
@@ -36,14 +48,16 @@ export function useMentions(controller: PanelController) {
 		if (query === undefined || !controller.session.engine) return;
 		let current = true;
 		onCleanup(() => { current = false; });
-		const entries = await controller.engine.workspace.search({ query, limit: MAX_OPTIONS }, BACKGROUND_CONTEXT).catch(() => []);
-		if (current) found.value = entries;
+		const [files, tabs] = await Promise.all([
+			controller.engine.workspace.search({ query, limit: MAX_FILES }, BACKGROUND_CONTEXT).catch(() => []), findTabs(query, MAX_TABS).catch(() => []),
+		]);
+		if (current) found.value = [...files.map(fileOption), ...tabs.map(tabOption)];
 	});
 
-	const pick = ({ path, kind }: WorkspaceEntry) => {
+	const pick = ({ mention }: Option) => {
 		if (!open.value) return;
 		const { start, end } = open.value;
-		composer.replaceText(start, end, mentionOf(path, kind === "directory"));
+		composer.replaceText(start, end, mention);
 		hide();
 	};
 	const { list, active, navigate } = useCombobox(options, pick);
@@ -63,14 +77,14 @@ export function useMentions(controller: PanelController) {
 		},
 		inputAttrs: () => options.value.length ? { "aria-controls": "mention-options", "aria-activedescendant": `mention-option-${active.value}` } : {},
 		menu: () => options.value.length ? (
-			<div class="mention-menu" id="mention-options" role="listbox" aria-label={t("view.workspace")} ref={list}>
+			<div class="mention-menu" id="mention-options" role="listbox" aria-label={t("mention.list")} ref={list}>
 				{options.value.map((entry, index) => (
 					<button class={{ "menu-item": true, active: active.value === index }} id={`mention-option-${index}`} type="button" role="option" tabindex={-1} aria-selected={active.value === index}
-						data-path={entry.path} key={entry.path} onPointermove={() => { active.value = index; }}
+						data-path={entry.key} key={entry.key} onPointermove={() => { active.value = index; }}
 						onPointerdown={(event) => event.preventDefault()} onClick={() => pick(entry)}>
-						<Icon name={entry.kind === "directory" ? "folder" : "file"} size={14} />
-						<span class="menu-item-name">{nameOf(entry.path)}</span>
-						<span class="mention-folder">{parentOf(entry.path).slice(WORKSPACE.length + 1)}</span>
+						<Icon name={entry.icon} size={14} />
+						<span class="menu-item-name">{entry.name}</span>
+						<span class="mention-folder">{entry.place}</span>
 					</button>
 				))}
 			</div>

@@ -105,6 +105,7 @@ export const NATIVE_PAGE = `<!doctype html><title>Native fixture</title>
 <a href="/items.json" download="exported.json">Export</a>
 <div id="card" class="zone" draggable="true" tabindex="0" aria-label="Card" ondragstart="event.dataTransfer.setData('text/plain','card')">Card</div>
 <div id="drop" class="zone" tabindex="0" aria-label="Drop zone" ondragover="event.preventDefault()" ondrop="event.preventDefault();log('drop:'+event.dataTransfer.getData('text/plain'))">Drop here</div>
+<a href="/extract" target="_blank">Popup</a>
 <iframe title="Payment" src="FRAME_ORIGIN/native-frame" style="display:block;width:320px;height:40px;border:1px solid #888"></iframe>
 <pre id="log"></pre><script>function log(t){document.getElementById('log').textContent+=t+' '}</script>`;
 
@@ -122,6 +123,18 @@ export const SCROLL_PAGE = `<!doctype html><title>Scroll fixture</title>
 
 export const DRAWN_PAGE = `<!doctype html><title>Drawn fixture</title><p id="feed">Loading</p>
 <script>new IntersectionObserver(([seen])=>{if(seen.isIntersecting)requestAnimationFrame(()=>{feed.textContent='Drawn in a frame'})}).observe(feed)</script>`;
+
+const CJK_TEXT = "BT /F1 12 Tf 20 100 Td <4E2D65876587672C> Tj ET";
+/** Its font has no Unicode map of its own, as in many Chinese PDFs: the text comes out only with the predefined character maps. */
+export const CJK_PDF = `%PDF-1.4
+1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj
+2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj
+3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj
+4 0 obj\n<< /Length ${CJK_TEXT.length} >>\nstream\n${CJK_TEXT}\nendstream\nendobj
+5 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /UniGB-UCS2-H /DescendantFonts [6 0 R] >>\nendobj
+6 0 obj\n<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 2 >> /FontDescriptor 7 0 R >>\nendobj
+7 0 obj\n<< /Type /FontDescriptor /FontName /STSong-Light /Flags 6 /FontBBox [-25 -254 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 880 /StemV 93 >>\nendobj
+trailer\n<< /Size 8 /Root 1 0 R >>\n%%EOF`;
 
 export const TEST_DOWNLOAD = `${JSON.stringify({ items: [1, 2, 3], note: "Oshawott 文件" })}\n`;
 export const TEST_LARGE_DOWNLOAD = JSON.stringify({ padding: "x".repeat(1_100_000), ending: "complete" });
@@ -181,6 +194,7 @@ export async function testSite({ page = TEST_PAGE, routes = {} } = {}) {
 		if (req.url === "/api/me") return res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify({ method: req.method, cookie: req.headers.cookie ?? "", origin: req.headers.origin ?? "" }));
 		if (req.url === "/api/bytes") return res.writeHead(200, { "content-type": "application/octet-stream" }).end(Buffer.from(Array.from({ length: 256 }, (_, byte) => byte)));
 		if (req.url === "/leave-302") return res.writeHead(302, { location: `http://localhost:${server.address().port}/redirect-target` }).end();
+		if (req.url === "/report.pdf") return res.writeHead(200, { "content-type": "application/pdf" }).end(CJK_PDF);
 		if (req.url === "/actions") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(ACTIONS_PAGE);
 		if (req.url === "/nested") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NESTED_PAGE);
 		if (req.url === "/nested-frame") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(NESTED_FRAME);

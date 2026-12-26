@@ -3,12 +3,12 @@ import { EngineHost } from "./hosts.ts";
 import { ChatConfiguration, ModelRef, ThinkingLevel } from "./providers.ts";
 import { ToolErrorReport } from "./tool-errors.ts";
 
-export const Preference = oneOf("autoCompaction", "autoRetry", "confirmActions", "nativeInput", "pageCode");
+export const Preference = oneOf("autoCompaction", "autoRetry", "confirmActions", "nativeInput", "pageCode", "notifications");
 export type Preference = Static<typeof Preference>;
-export const Preferences = obj({ autoCompaction: bool(), autoRetry: bool(), confirmActions: bool(), nativeInput: bool(), pageCode: bool() });
+export const Preferences = obj({ autoCompaction: bool(), autoRetry: bool(), confirmActions: bool(), nativeInput: bool(), pageCode: bool(), notifications: bool() });
 export type Preferences = Static<typeof Preferences>;
 export const PREFERENCE_DEFAULTS: Readonly<Preferences> = {
-	autoCompaction: true, autoRetry: true, confirmActions: false, nativeInput: true, pageCode: false,
+	autoCompaction: true, autoRetry: true, confirmActions: false, nativeInput: true, pageCode: false, notifications: false,
 };
 
 export const BusyMode = oneOf("steer", "followUp");
@@ -18,7 +18,7 @@ export const DEFAULT_BUSY_MODE: BusyMode = "steer";
 const MAX_INSTRUCTIONS_CHARS = 100_000;
 
 export const Settings = remote("oshawott.settings", {
-	version: 2,
+	version: 3,
 	params: {},
 	hostAddress: () => EngineHost(),
 	state: {

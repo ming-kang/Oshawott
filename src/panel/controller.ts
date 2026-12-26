@@ -5,7 +5,8 @@ import { type ChatConfiguration, Providers } from "../contracts/providers.ts";
 import { Settings } from "../contracts/settings.ts";
 import { type OpenedFile, Workspace, type WorkspaceEntry } from "../contracts/workspace.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
-import { shownName } from "../lib/attachments.ts";
+import { cleanFileName, shownName } from "../lib/attachments.ts";
+import { hostOf } from "../lib/urls.ts";
 import { isWithin, nameOf, WORKSPACE } from "../lib/workspace-path.ts";
 import { updatedAt } from "./chat-groups.ts";
 import { ChatMenu } from "./chats.tsx";
@@ -19,6 +20,7 @@ import { Overlays } from "./overlay.ts";
 import { ProviderEditorSheet } from "./provider-editor.tsx";
 import { ChatSession } from "./session.ts";
 import { SettingsSheet } from "./settings.tsx";
+import { receiveMail } from "../platform/panel-mail.ts";
 import { SiteAccess } from "./site-access.ts";
 import { PanelStore } from "./store.ts";
 import { TabTracker } from "./tab.ts";
@@ -32,6 +34,8 @@ import type { LocalFile } from "./workspace/uploads.ts";
 
 const context = BACKGROUND_CONTEXT;
 export type PanelView = "chat" | "workspace";
+/** A longer selection becomes an attachment, which the composer shows on one line. */
+const INLINE_QUOTE_CHARS = 2_000;
 type Origin = { id: number | undefined; revision: number; load: number };
 
 export class PanelController {
@@ -94,6 +98,11 @@ export class PanelController {
 		this.session.markLoaded();
 		const newest = [...this.store.chats.value].sort((a, b) => updatedAt(b) - updatedAt(a))[0];
 		await this.#open(newest?.current);
+		await receiveMail((mail) => {
+			if ("quote" in mail) return this.#quote(mail.quote);
+			const { open } = mail;
+			if (this.store.chats.value.some((chat) => chat.versions.some((version) => version.id === open))) void this.selectVersion(open);
+		}).catch(toastError);
 		if (!this.overlays.current.value) this.composer.focus();
 		return engine;
 	}
@@ -189,6 +198,14 @@ export class PanelController {
 		} finally {
 			this.store.forking.value = false;
 		}
+	}
+
+	#quote({ text, url }: { text: string; url: string }) {
+		this.overlays.close(false);
+		this.showView("chat");
+		if (text.length <= INLINE_QUOTE_CHARS) return void nextTick(() => this.composer.quote(text, url));
+		const name = `${cleanFileName(hostOf(url) || "selection")}.txt`;
+		void this.composer.attachments.addFiles([new File([`${url}\n\n${text}`], name, { type: "text/plain" })]).catch(toastError);
 	}
 
 	openChats() {

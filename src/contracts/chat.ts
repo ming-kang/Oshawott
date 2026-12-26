@@ -15,8 +15,13 @@ export const ApprovalView = obj({
 	id: str(), tool: str(), target: str(), site: str(), code: opt(str()),
 	/** The headers and body of a request. */
 	sends: opt(str()),
+	/** Something for the user to do themselves, in `tabId` if it is known, rather than an action to allow. */
+	handoff: opt(obj({ tabId: opt(int()) })),
 });
 export type ApprovalView = Static<typeof ApprovalView>;
+
+export const OpenedTab = obj({ tabId: int(), title: str(), url: str() });
+export type OpenedTab = Static<typeof OpenedTab>;
 
 const QueueUpdateResult = oneOf("updated", "not_found");
 type QueueUpdateResult = Static<typeof QueueUpdateResult>;
@@ -34,11 +39,14 @@ const AttachmentInputs = arr(AttachmentInput, { max: MAX_ATTACHMENTS });
 
 export const ChatStatus = oneOf("idle", "running", "retrying", "waiting", "failed", "approval");
 export type ChatStatus = Static<typeof ChatStatus>;
+/** What the user has not seen of a chat yet: it asked them something, or its run ended. */
+export const ChatNews = oneOf("approval", "done", "failed");
+export type ChatNews = Static<typeof ChatNews>;
 /** `at` is the last entry kept of `parent`, null for none; `slot` is the original user input this is another version of. */
 export const ChatFork = obj({ parent: int(), at: union([int(), nul()]), slot: obj({ version: int(), entry: int() }) });
 export type ChatFork = Static<typeof ChatFork>;
 export const ChatVersion = obj({
-	id: int(), createdAt: num(), updatedAt: num(), status: ChatStatus, fork: union([ChatFork, nul()]),
+	id: int(), createdAt: num(), updatedAt: num(), status: ChatStatus, fork: union([ChatFork, nul()]), news: opt(ChatNews),
 });
 export type ChatVersion = Static<typeof ChatVersion>;
 export const ChatSummary = obj({ id: int(), title: str(), current: int(), versions: arr(ChatVersion) });
@@ -46,7 +54,7 @@ export type ChatSummary = Static<typeof ChatSummary>;
 
 /** `id` is a chat's; `version` is one of its versions', which is what `Chat({ id })` opens. */
 export const Chats = remote("oshawott.chats", {
-	version: 1,
+	version: 2,
 	params: {},
 	hostAddress: () => EngineHost(),
 	state: { chats: arr(ChatSummary) },
@@ -63,6 +71,8 @@ export const Chats = remote("oshawott.chats", {
 			int(),
 		),
 		showVersion: method(obj({ version: int() })),
+		/** The user is looking at this version, so its chat has no news left. */
+		seen: method(obj({ version: int() })),
 	},
 });
 
@@ -72,7 +82,7 @@ const PanelEntryQuery = obj({
 type PanelEntryQuery = Static<typeof PanelEntryQuery>;
 
 export const Chat = remote("oshawott.chat", {
-	version: 14,
+	version: 15,
 	params: { id: int() },
 	hostAddress: () => EngineHost(),
 	state: {
@@ -116,6 +126,10 @@ export const Chat = remote("oshawott.chat", {
 		),
 		/** A file under a path as the chat names it, which may have moved since; null if it is gone. */
 		openFile: method(obj({ path: str() }), union([OpenedFile, nul()])),
+		/** The tabs this chat opened that are still open, without those the user is looking at. */
+		openedTabs: method(undefined, arr(OpenedTab)),
+		/** Closes those of them that are still in that list. */
+		closeTabs: method(obj({ tabIds: arr(int()) })),
 		/** Copies an attachment to the workspace and returns its path there. */
 		keepFile: method(obj({ path: str(), name: str({ max: 500 }) }), str()),
 	},

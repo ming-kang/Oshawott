@@ -61,6 +61,24 @@ export function piNodeOnly() {
 	};
 }
 
+const PDFJS = /[\\/]pdfjs-dist[\\/]legacy[\\/]build[\\/]pdf(?:\.worker)?\.mjs$/;
+const PDFJS_VARIABLE_IMPORT = /\bimport\(\s*\/\*webpackIgnore: true\*\/[^)]*\)/g;
+
+/** The same for pdf.js: its worker is bundled, and reading text decodes no images. */
+export function pdfjsBundled() {
+	return {
+		name: "pdfjs-bundled",
+		setup(build) {
+			build.onLoad({ filter: PDFJS }, async (args) => {
+				const source = await readFile(args.path, "utf8");
+				const contents = source.replace(PDFJS_VARIABLE_IMPORT, 'Promise.reject(new Error("Not part of this build."))');
+				if (contents === source) throw new Error(`${args.path} no longer has the import() this build replaces`);
+				return { contents, resolveDir: dirname(args.path), loader: "js" };
+			});
+		},
+	};
+}
+
 export function staticNodeImports(source) {
 	return [...source.matchAll(/(?:^|[;\n}])\s*(?:import|export)\b[^;"'()]*?["'](node:[\w/]+)["']/g)].map((match) => match[1]);
 }

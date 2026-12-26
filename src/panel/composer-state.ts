@@ -80,6 +80,17 @@ export class ComposerState implements DraftSource {
 		prompt.setSelectionRange(...caret ?? [this.text.length, this.text.length]);
 	}
 
+	/** Leaves the caret below the quote, for what the user wants of it. */
+	quote(text: string, source: string) {
+		const lines = [...text.trim().split(/\r?\n/), ...(source ? [`— ${source}`] : [])].map((line) => `> ${line}`).join("\n");
+		this.editText(`${this.text.trim() ? `${this.text.trimEnd()}\n\n` : ""}${lines}\n\n`);
+		const prompt = this.prompt.value;
+		if (!prompt) return;
+		prompt.value = this.text;
+		prompt.focus({ preventScroll: true });
+		prompt.setSelectionRange(this.text.length, this.text.length);
+	}
+
 	/** Leaves the caret after `text` and a space. */
 	replaceText(start: number, end: number, text: string) {
 		const prompt = this.prompt.value;

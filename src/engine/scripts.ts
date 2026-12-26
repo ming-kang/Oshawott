@@ -6,6 +6,7 @@ import type { Receipt } from "./browser-tools/receipt.ts";
 import { renderReceipt } from "./browser-tools/render.ts";
 import { TargetDoc } from "./docs.ts";
 import { withBrowser } from "./remotes.ts";
+import { stillOpen } from "./target.ts";
 
 const LISTED = 5;
 const MANY_TABS = 5;
@@ -58,11 +59,10 @@ function leftBehind(calls: readonly ScriptCall[]): string[] {
 }
 
 async function manyTabs(host: Host<Principal>, api: HookApi, context: Context): Promise<string[]> {
-	const opened = (await api.snapshot(TargetDoc, api.conversationId, context))?.opened ?? [];
-	if (opened.length < MANY_TABS) return [];
+	const target = await api.snapshot(TargetDoc, api.conversationId, context);
+	if (!target || target.opened.length < MANY_TABS) return [];
 	const [session, tabs] = await withBrowser(host, context, (browser) => Promise.all([browser.session(context), browser.listTabs(context)]));
-	const ours = new Set(opened.filter((tab) => tab.session === session).map(({ tabId }) => tabId));
-	const open = tabs.filter(({ tabId }) => ours.has(tabId)).length;
+	const open = stillOpen(target, tabs, session).length;
 	return open < MANY_TABS ? [] : [`${open} tabs this chat opened are still open: go on in one with tab_navigate, or close those no longer needed.`];
 }
 

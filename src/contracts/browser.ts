@@ -74,7 +74,7 @@ export const NativeUnavailable = oneOf("unsupported", "declined", "busy", "faile
 export type NativeUnavailable = Static<typeof NativeUnavailable>;
 
 export const Browser = remote("oshawott.browser", {
-	version: 12,
+	version: 14,
 	params: {},
 	hostAddress: () => BrokerHost(),
 	methods: {
@@ -83,6 +83,11 @@ export const Browser = remote("oshawott.browser", {
 		getTab: method(obj({ tabId: int() }), union([TabSchema, nul()])),
 		/** Joins the tab group `group` if it still exists, else this extension's own; `groupId` tells which. */
 		openTab: method(obj({ url: str(), active: opt(bool()), group: opt(int()), native: opt(bool()) }), TabSchema),
+		/**
+		 * Keeps those of `tabIds` that `opener` opened, not the user: groups them and, if `opener` is in the background,
+		 * mutes them and hands the window back to `front`.
+		 */
+		adoptTabs: method(obj({ opener: int(), tabIds: arr(int()), group: opt(int()), front: opt(int()) }), obj({ tabs: arr(TabSchema), groupId: opt(int()) })),
 		navigateTab: method(obj({ tabId: int(), to: union([obj({ url: str() }), obj({ history: HistoryMove })]), native: opt(bool()) }), TabSchema),
 		activateTab: method(obj({ tabId: int() }), TabSchema),
 		closeTab: method(obj({ tabId: int() })),
@@ -109,6 +114,8 @@ export const Browser = remote("oshawott.browser", {
 		answerDialog: method(obj({ tabId: int(), accept: bool(), text: opt(str()) })),
 		/** `forget` also forgets that the user stopped native input. */
 		releaseNative: method(obj({ forget: opt(bool()) })),
+		/** Shows nothing unless the user has allowed notifications. */
+		notify: method(obj({ version: int(), title: str(), message: str() })),
 		badge: method(obj({ text: str({ max: 4 }) })),
 	},
 });

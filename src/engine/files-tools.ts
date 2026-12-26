@@ -11,6 +11,8 @@ import { permissionTool } from "./permissions.ts";
 import { DEFAULT_MAX_CHARS, Fetched, fetched, MAX_FETCH_CHARS } from "./fetched.ts";
 import { forgiving } from "./forgiving.ts";
 import { DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS } from "./shell/shell.ts";
+import type { PdfReader } from "./pdf/reader.ts";
+import { pdfTool } from "./pdf/tool.ts";
 import { chatFiles } from "./workspace/chat-files.ts";
 
 const STALLED_MS = 60_000;
@@ -171,6 +173,7 @@ function stallTimer(host: string) {
 
 interface FilesToolsOptions {
 	readonly fetch: typeof fetch;
+	readonly readPdf?: PdfReader | undefined;
 }
 
 function fetchTool({ fetch: request }: FilesToolsOptions) {
@@ -259,6 +262,6 @@ export function filesExtension(options: FilesToolsOptions): Extension {
 				{ tag: false },
 			),
 		],
-		tools: [createReadTool(), writeTool, createEditTool(), forgiving(bashTool), forgiving(lsTool), forgiving(readTextTool), forgiving(fetchTool(options))],
+		tools: [createReadTool(), writeTool, createEditTool(), forgiving(bashTool), forgiving(lsTool), forgiving(readTextTool), forgiving(fetchTool(options)), ...(options.readPdf ? [forgiving(pdfTool(options.readPdf))] : [])],
 	});
 }

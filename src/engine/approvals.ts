@@ -94,6 +94,7 @@ export function permissionsExtension(options: PermissionsOptions): Extension {
 				const item: ApprovalItem = {
 					id, taskId: api.taskId, place: spec.place, tool: call.name, target: spec.target, site: spec.site,
 					...(spec.code === undefined ? {} : { code: spec.code }), ...(spec.sends === undefined ? {} : { sends: spec.sends }),
+					...(spec.handoff === undefined ? {} : { handoff: spec.handoff }),
 				};
 				await options.commit(async (tx) => {
 					const doc = await tx.doc(ApprovalsDoc, api.conversationId);

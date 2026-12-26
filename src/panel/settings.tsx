@@ -2,10 +2,11 @@ import { computed, defineComponent, shallowRef, watch, type PropType } from "vue
 import type { ProviderSummary } from "../contracts/providers.ts";
 import type { BusyMode, Preference } from "../contracts/settings.ts";
 import { BACKGROUND_CONTEXT } from "../lib/chord.ts";
+import { type LanguagePreference, saveLanguage, savedLanguagePreference } from "../lib/language.ts";
 import { ext } from "../platform/webext.ts";
 import { Icon, Segmented } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
-import { saveLanguage, savedLanguagePreference, t, type LanguagePreference } from "./i18n/index.ts";
+import { t } from "./i18n/index.ts";
 import { availableModel, modelName } from "./models.ts";
 import { providerNotice, useFirstConnection } from "./provider-utils.ts";
 import { applyTheme, savedTheme, type Theme } from "./theme.ts";
@@ -90,6 +91,15 @@ export const SettingsSheet = defineComponent({
 					onChange={(event) => setPreference(key, (event.target as HTMLInputElement).checked)} />
 			</label>
 		);
+		const setNotifications = (input: HTMLInputElement) => {
+			const { checked } = input;
+			// Asked for before anything else: the browser shows its prompt only while it handles the click.
+			const allowed = checked ? ext.permissions.request({ permissions: ["notifications"] }) : Promise.resolve(true);
+			void runPreference(async () => {
+				if (await allowed) await controller.engine.settings.setPreference({ key: "notifications", enabled: checked }, context);
+				else input.checked = false;
+			});
+		};
 		const permission = (key: "confirmActions" | "pageCode", offLabel: string) => (
 			<div class="setting-row">
 				<span>{t(`settings.${key}`)}</span>
@@ -227,6 +237,12 @@ export const SettingsSheet = defineComponent({
 										options={[{ value: "system" as LanguagePreference, label: t("settings.theme.system") }, { value: "zh-CN" as LanguagePreference, label: "中文" }, { value: "en" as LanguagePreference, label: "English" }]}
 										onChoose={chooseLanguage} />
 								</div>
+								<label class="setting-row">
+									<span>{t("settings.notifications")}</span>
+									<input type="checkbox" id="settings-notifications" checked={controller.store.preferences.value.notifications}
+										disabled={preferencePending.value || !controller.session.engine}
+										onChange={(event) => setNotifications(event.target as HTMLInputElement)} />
+								</label>
 								{toolErrors > 0 && <div class="setting-row" id="settings-tool-errors">
 									<span class="setting-label">{t("settings.toolErrors", toolErrors)}</span>
 									<button class="btn small ghost" id="tool-errors-clear" type="button" aria-haspopup="dialog"

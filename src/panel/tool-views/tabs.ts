@@ -65,5 +65,6 @@ export const tabViews: Record<string, ToolView> = {
 			];
 		}),
 	},
+	ask_user: { icon: "pointer", label: () => t("tool.askUser"), argsMeta: (args) => clip(String(args.request ?? ""), 48) },
 	tab_close: { icon: "x", label: () => t("tool.close"), argsMeta: tabIdMeta },
 };

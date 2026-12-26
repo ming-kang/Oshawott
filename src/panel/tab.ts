@@ -2,7 +2,7 @@ import { shallowRef } from "vue";
 import { isFileUrl, isHttpUrl } from "../lib/urls.ts";
 import { ext, type TabInfo } from "../platform/webext.ts";
 
-interface TargetTab {
+export interface TargetTab {
 	readonly id: number;
 	readonly title: string;
 	readonly url: string;
@@ -28,6 +28,19 @@ function describe(tab: TabInfo): TargetTab {
 		...(tab.favIconUrl && /^(https?:|data:image\/)/.test(tab.favIconUrl) ? { favIconUrl: tab.favIconUrl } : {}),
 		available: isHttpUrl(url) || isFileUrl(url),
 	};
+}
+
+/** The web pages open in any window whose title or address has `query`, the latest used first. */
+export async function findTabs(query: string, limit: number): Promise<TargetTab[]> {
+	const needle = query.toLowerCase();
+	return (await ext.tabs.query({})).filter((tab) => tab.id !== undefined && !own(tab))
+		.sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0)).map(describe)
+		.filter((tab) => tab.available && `${tab.title}\n${tab.url}`.toLowerCase().includes(needle)).slice(0, limit);
+}
+
+export async function showTab(tabId: number): Promise<void> {
+	const { windowId } = await ext.tabs.update(tabId, { active: true });
+	if (windowId !== undefined) await ext.windows.update(windowId, { focused: true });
 }
 
 export class TabTracker {

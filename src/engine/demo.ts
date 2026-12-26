@@ -117,7 +117,7 @@ export function demoProvider() {
 	});
 	const respond: FauxResponseFactory = (context) => {
 		handle.appendResponses([respond]);
-		const last = context.messages.at(-1);
+		const last = context.messages.findLast((message) => message.role !== "system");
 		const asked = [...context.messages].reverse().find((message) => message.role === "user");
 		const requested = asked ? typeof asked.content === "string" ? asked.content : asked.content.map((block) => block.type === "text" ? block.text : "").join(" ") : "";
 		const zh = CJK.test(requested);
@@ -126,6 +126,10 @@ export function demoProvider() {
 		if (/\bfail\b|失败/.test(requested)) {
 			return fauxAssistantMessage("", { stopReason: "error", errorMessage: `500: {"message":"The server had an error while processing your request","type":"server_error"}` });
 		}
+		if (/\bsign in\b|登录/.test(requested) && last?.role === "user") {
+			return fauxAssistantMessage(fauxToolCall("ask_user", { request: zh ? "请在这个页面登录，完成后告诉我。" : "Please sign in on this page, then come back." }), { stopReason: "toolUse" });
+		}
+		if (/^\s*(?:open\s|打开)/i.test(requested) && url && last?.role === "user") return fauxAssistantMessage(fauxToolCall("tab_open", { url }), { stopReason: "toolUse" });
 		const steps = /\bsteps?\b|步骤/.test(requested);
 		if (steps && last?.role === "toolResult") {
 			return fauxAssistantMessage(zh ? "四步都跑完了。" : "All four steps finished.");

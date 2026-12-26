@@ -34,11 +34,11 @@ const unused = async (): Promise<never> => {
 export function fakeBrowser(overrides: Partial<BrowserMembers> = {}): BrowserMembers {
 	return {
 		listTabs: async () => [], activeTab: async () => null, getTab: async () => null,
-		openTab: unused, navigateTab: unused, activateTab: unused, closeTab: async () => null,
+		openTab: unused, adoptTabs: async () => ({ tabs: [] }), navigateTab: unused, activateTab: unused, closeTab: async () => null,
 		settle: unused, capture: unused, session: async () => "test-session",
 		attach: async () => null, frames: async () => [], siteAccess: async () => null, armWake: async () => null,
 		watch: async ({ native }) => (native ? { reason: "unsupported" as const } : {}), input: unused, dialog: async () => null,
-		answerDialog: unused, evaluate: unused, releaseNative: async () => null, badge: async () => null,
+		answerDialog: unused, evaluate: unused, releaseNative: async () => null, notify: async () => null, badge: async () => null,
 		...overrides,
 	};
 }

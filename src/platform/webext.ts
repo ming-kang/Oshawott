@@ -31,6 +31,8 @@ export interface TabInfo {
 	readonly status?: string;
 	readonly favIconUrl?: string;
 	readonly lastAccessed?: number;
+	readonly openerTabId?: number;
+	readonly mutedInfo?: { readonly muted: boolean; readonly extensionId?: string };
 }
 
 interface WebRequestEvent<D> {
@@ -48,6 +50,8 @@ interface RequestDetails {
 interface StorageArea {
 	get(keys: string): Promise<Record<string, unknown>>;
 	set(items: Record<string, unknown>): Promise<void>;
+	remove(keys: string): Promise<void>;
+	readonly onChanged: WebExtEvent<(changes: Record<string, { readonly newValue?: unknown }>) => void>;
 }
 
 export interface Debuggee {
@@ -56,8 +60,8 @@ export interface Debuggee {
 
 interface WebExt {
 	readonly permissions: {
-		contains(permissions: { origins: string[] }): Promise<boolean>;
-		request(permissions: { origins: string[] }): Promise<boolean>;
+		contains(permissions: { origins?: string[]; permissions?: string[] }): Promise<boolean>;
+		request(permissions: { origins?: string[]; permissions?: string[] }): Promise<boolean>;
 		readonly onAdded: WebExtEvent<(permissions: { origins?: string[]; permissions?: string[] }) => void>;
 		readonly onRemoved: WebExtEvent<(permissions: { origins?: string[]; permissions?: string[] }) => void>;
 	};
@@ -83,7 +87,7 @@ interface WebExt {
 		goBack(tabId: number): Promise<void>;
 		goForward(tabId: number): Promise<void>;
 		reload(tabId: number, properties?: { bypassCache?: boolean }): Promise<void>;
-		update(tabId: number, properties: { url?: string; active?: boolean }): Promise<TabInfo>;
+		update(tabId: number, properties: { url?: string; active?: boolean; muted?: boolean }): Promise<TabInfo>;
 		remove(tabId: number): Promise<void>;
 		captureVisibleTab?(windowId: number, options: { format?: string; quality?: number }): Promise<string>;
 		/** Firefox only: captures a tab by id, in the background too. */
@@ -92,6 +96,22 @@ interface WebExt {
 		readonly onRemoved: WebExtEvent<(tabId: number) => void>;
 		readonly onActivated: WebExtEvent<(info: { tabId: number; windowId: number }) => void>;
 		readonly onUpdated: WebExtEvent<(tabId: number, change: { status?: string; url?: string }, tab: TabInfo) => void>;
+	};
+	readonly windows: {
+		getCurrent(): Promise<{ readonly id?: number }>;
+		getLastFocused(options?: { windowTypes?: string[] }): Promise<{ readonly id?: number }>;
+		update(windowId: number, properties: { focused?: boolean }): Promise<unknown>;
+	};
+	readonly contextMenus: {
+		create(properties: { id: string; title: string; contexts: string[] }): unknown;
+		removeAll(): Promise<void>;
+		readonly onClicked: WebExtEvent<(info: { menuItemId: string | number; selectionText?: string; pageUrl?: string; frameUrl?: string }, tab?: TabInfo) => void>;
+	};
+	/** Absent until the user allows notifications. */
+	readonly notifications?: {
+		create(id: string, options: { type: "basic"; iconUrl: string; title: string; message: string }): Promise<string>;
+		clear(id: string): Promise<boolean>;
+		readonly onClicked: WebExtEvent<(id: string) => void>;
 	};
 	readonly tabGroups?: {
 		update(groupId: number, properties: { title?: string; color?: string }): Promise<unknown>;
@@ -127,6 +147,9 @@ interface WebExt {
 		readonly onCompleted: WebRequestEvent<RequestDetails & { readonly statusCode: number }>;
 		readonly onErrorOccurred: WebRequestEvent<RequestDetails & { readonly error: string }>;
 	};
+	readonly webNavigation: {
+		readonly onCreatedNavigationTarget: WebExtEvent<(details: { readonly sourceTabId: number; readonly tabId: number }) => void>;
+	};
 	/** Chromium only: the DevTools protocol on a tab. Attaching shows the browser's "started debugging" bar. */
 	readonly debugger?: {
 		attach(target: Debuggee, version: string): Promise<void>;
@@ -142,6 +165,7 @@ interface WebExt {
 	/** Chromium only. */
 	readonly sidePanel?: {
 		setPanelBehavior(behavior: { openPanelOnActionClick: boolean }): Promise<void>;
+		open(options: { windowId: number }): Promise<void>;
 	};
 	/** Firefox only. */
 	readonly sidebarAction?: {

@@ -19,6 +19,7 @@ async function fixture(browser: Partial<BrowserMembers> = {}) {
 		activeTab: async () => tabs[0]!,
 		getTab: async ({ tabId }) => tabs.find((each) => each.tabId === tabId) ?? null,
 		activateTab: async ({ tabId }) => tabs.find((each) => each.tabId === tabId)!,
+		adoptTabs: async ({ tabIds }) => ({ tabs: tabs.filter(({ tabId }) => tabIds.includes(tabId)) }),
 		settle: async ({ tabId }) => ({ tab: tabs.find((each) => each.tabId === tabId)! }),
 		...browser,
 	}));

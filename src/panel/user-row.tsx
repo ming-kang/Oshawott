@@ -8,7 +8,8 @@ import { CopyButton, Icon } from "./components.tsx";
 import type { PanelController } from "./controller.ts";
 import { t } from "./i18n/index.ts";
 import { splitMentions } from "./mentions.ts";
-import { useAction } from "./ui.ts";
+import { showTab } from "./tab.ts";
+import { toast, useAction } from "./ui.ts";
 import type { VersionSwitch } from "./versions.ts";
 
 const UserAttachment = defineComponent({
@@ -68,7 +69,9 @@ const UserText = defineComponent({
 		return () => (
 			<>
 				<div class="user-text" data-fold={open.value ? undefined : long.value ? "long" : "short"} ref={body}
-					onFocusin={(event) => { if (long.value && (event.target as Element).matches(":focus-visible")) open.value = true; }}>{parts.value.map(({ text, path, folder }) => path === undefined ? text
+					onFocusin={(event) => { if (long.value && (event.target as Element).matches(":focus-visible")) open.value = true; }}>{parts.value.map(({ text, path, folder, tabId }) => tabId !== undefined
+					? <button class="mention" type="button" onClick={() => void showTab(tabId).catch(() => toast(t("tab.gone"), "error"))}>{text}</button>
+					: path === undefined ? text
 					: <span data-file={path}><button class="mention" type="button" data-file-action={folder ? "folder" : "open"} title={path}>{text}</button></span>)}</div>
 				{long.value && <button class="user-text-toggle" type="button" aria-expanded={open.value} onClick={() => { open.value = !open.value; }}>
 					{t(open.value ? "msg.showLess" : "msg.showAll")}<Icon name="chevron" size={14} />

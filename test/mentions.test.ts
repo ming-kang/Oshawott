@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mentionOf, openMention, splitMentions } from "../src/panel/mentions.ts";
+import { mentionOf, mentionOfTab, openMention, splitMentions } from "../src/panel/mentions.ts";
 
 const mentioned = (text: string) => splitMentions(text).filter((part) => part.path).map(({ text, path, folder }) => [text, path, folder]);
 
@@ -9,6 +9,11 @@ test("what the panel mentions is found again in the message", () => {
 		const mention = mentionOf(path, folder);
 		assert.deepEqual(mentioned(`compare ${mention}, please`), [[mention, path, folder]]);
 	}
+});
+
+test("a mentioned tab is found again as a tab, not a file", () => {
+	const mention = mentionOfTab(12, "example.com:8080");
+	assert.deepEqual(splitMentions(`compare ${mention} here`), [{ text: "compare " }, { text: mention, tabId: 12 }, { text: " here" }]);
 });
 
 test("e-mail addresses, handles and packages are not files", () => {

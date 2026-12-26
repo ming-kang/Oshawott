@@ -1,4 +1,5 @@
 import type { Conversation, ConversationId, Harness, Tx } from "@earendil-works/pi-durable";
+import type { ChatNews } from "../contracts/chat.ts";
 import type { Context } from "../lib/chord.ts";
 import { KeyedSerial } from "../lib/serial.ts";
 import { type ChatRecord, ChatsDoc, type ChatsState, type VersionRecord } from "./docs.ts";
@@ -19,9 +20,11 @@ export function findVersion(state: ChatsState | undefined, id: number): Found | 
 	return undefined;
 }
 
-export async function touchVersion(tx: Tx, id: number, at: number) {
-	const found = findVersion(await tx.doc(ChatsDoc), id);
-	if (found && found.version.updatedAt < at) found.version.updatedAt = at;
+export async function touchVersion(tx: Tx, id: number, at: number, news?: ChatNews) {
+	const version = findVersion(await tx.doc(ChatsDoc), id)?.version;
+	if (!version) return;
+	if (version.updatedAt < at) version.updatedAt = at;
+	if (news) version.news = news;
 }
 
 export class Chats {

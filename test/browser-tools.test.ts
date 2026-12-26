@@ -11,7 +11,7 @@ import type { Workspace } from "../src/engine/workspace/workspace.ts";
 import { readToolDetails } from "../src/contracts/tool-details.ts";
 import { chatView, openWorkspace } from "./support/files.ts";
 import { until } from "./support/wait.ts";
-import { type BrowserMembers, blankPage, connectPanel, context, fakeBrowser, fakePage, linkTo, openEngine, type PageMembers, pageShowing, persistentStorage, serveBrowser, servePage, useModel, versionSummary } from "./support/world.ts";
+import { type BrowserMembers, blankPage, type ChatRef, connectPanel, context, fakeBrowser, fakePage, linkTo, openEngine, type PageMembers, pageShowing, persistentStorage, serveBrowser, servePage, useModel, versionSummary } from "./support/world.ts";
 
 type ToolResult = { role: "toolResult"; toolName: string; isError: boolean; details?: unknown; content: { type: string; text?: string }[] };
 
@@ -55,20 +55,20 @@ async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>
 	const chatId = await panel.chats.createChat({}, context);
 	let chat = await panel.chat(chatId);
 	let request = 0;
-	const start = async (tool: string, args: Record<string, unknown>, tabId?: number) => {
+	const start = async (tool: string, args: Record<string, unknown>, tabId?: number, to = chat) => {
 		faux.setResponses([fauxAssistantMessage(fauxToolCall(tool, args as never), { stopReason: "toolUse" }), fauxAssistantMessage("Done.")]);
-		await chat.send({ text: "go", requestId: `r${++request}`, ...(tabId === undefined ? {} : { tabId }) }, context);
+		await to.send({ text: "go", requestId: `r${++request}`, ...(tabId === undefined ? {} : { tabId }) }, context);
 	};
-	const call = async (tool: string, args: Record<string, unknown>, tabId?: number, during?: () => Promise<void>) => {
-		const before = chat.view.value?.entries.length ?? 0;
-		await start(tool, args, tabId);
+	const call = async (tool: string, args: Record<string, unknown>, tabId?: number, during?: () => Promise<void>, on?: ChatRef) => {
+		const before = (on ?? chat).view.value?.entries.length ?? 0;
+		await start(tool, args, tabId, on);
 		await during?.();
 		await until(() => {
-			const entries = chat.view.value?.entries ?? [];
+			const entries = (on ?? chat).view.value?.entries ?? [];
 			const last = entries.at(-1)?.model?.[0] as { role?: string; stopReason?: string } | undefined;
 			return entries.length > before && last?.role === "assistant" && last.stopReason === "stop" ? true : undefined;
 		}, `the run after ${tool}`);
-		const results = (chat.view.value?.entries ?? []).filter((entry) => entry.kind === "pi.tool-result");
+		const results = ((on ?? chat).view.value?.entries ?? []).filter((entry) => entry.kind === "pi.tool-result");
 		return results.at(-1)!.model![0] as unknown as ToolResult;
 	};
 	const decide = async (decision: "allow" | "deny", check?: (asked: ApprovalView) => void) => {
@@ -79,6 +79,10 @@ async function fixture(tabs: Tab[], options: { browser?: Partial<BrowserMembers>
 	return {
 		get settings() { return panel.settings; }, get chats() { return panel.chats; },
 		get chat() { return chat; },
+		other: async () => {
+			const second = await panel.chat(await panel.chats.createChat({}, context));
+			return (tool: string, args: Record<string, unknown>, tabId?: number) => call(tool, args, tabId, undefined, second);
+		},
 		chatId, start, call, clicks, opened, decide, faux,
 		restart: async () => {
 			await panel.close();
@@ -351,6 +355,7 @@ test("a receipt shows the lines that appeared, the target's new state and tabs t
 		browser: {
 			listTabs: async () => (showSpawned ? [foreign, spawned] : [foreign]),
 			getTab: async ({ tabId }) => [foreign, spawned].find((each) => each.tabId === tabId) ?? null,
+			adoptTabs: async ({ tabIds }) => ({ tabs: [spawned].filter(({ tabId }) => tabIds.includes(tabId)) }),
 		},
 		page: {
 			click: async () => {
@@ -369,7 +374,7 @@ test("a receipt shows the lines that appeared, the target's new state and tabs t
 		const output = result.content.map((part) => part.text ?? "").join("\n");
 		assert.match(output, /Now: button "Menu" \[b1\] expanded/);
 		assert.match(output, /New on the page:\n  menu:\n    menuitem "Item A" \[b9\]\n  …and 2 more lines/);
-		assert.match(output, /Opened tab 50: "new\.example" https:\/\/new\.example\/ — not the target; tab_activate it to work there\./);
+		assert.match(output, /Opened tab 50: "new\.example" https:\/\/new\.example\/ — not the target: pass its tabId to work there\./);
 		assert.equal((await f.call("tab_close", { tabId: 50 })).isError, false);
 		assert.equal(f.chat.approvals.value.length, 0);
 	} finally {
@@ -841,6 +846,107 @@ test("a waiting approval outlives a recycled Engine, and Stop withdraws one", as
 		});
 		assert.equal(denied.isError, true, "the answer decides, though confirmation was turned off while it waited");
 		assert.deepEqual(f.clicks, [7]);
+	} finally {
+		await f.close();
+	}
+});
+
+test("a page handed over to the user waits for them, and the answer says where they left it", async () => {
+	const target = tab(7, "shop.example");
+	const f = await fixture([target], { storage: persistentStorage() });
+	try {
+		const done = await f.call("ask_user", { request: "Please sign in" }, 7, async () => {
+			const asked = await until(() => f.chat.approvals.value[0], "the request");
+			assert.deepEqual([asked.target, asked.site, asked.handoff], ["Please sign in", "shop.example", { tabId: 7 }]);
+			await f.restart();
+			target.url = "https://login.example/welcome";
+			await f.decide("allow");
+		});
+		assert.equal(done.isError, false);
+		assert.match(done.content[0]?.text ?? "", /login\.example\/welcome/);
+		const skipped = await f.call("ask_user", { request: "Please pay" }, 7, () => f.decide("deny"));
+		assert.equal(skipped.isError, true);
+	} finally {
+		await f.close();
+	}
+});
+
+test("a chat that ends or asks unseen shows on the toolbar and is announced once, unless its panel saw it", async () => {
+	const badges: string[] = [];
+	const notices: { title: string; message: string }[] = [];
+	const f = await fixture([tab(7, "example.com")], { storage: persistentStorage(), browser: {
+		badge: async ({ text }) => { badges.push(text); return null; },
+		notify: async ({ title, message }) => { notices.push({ title, message }); return null; },
+	} });
+	const news = () => versionSummary(f.chats, f.chatId)?.news;
+	const unseenFor = () => new Promise((resolve) => setTimeout(resolve, 1_800));
+	try {
+		await f.settings.setPreference({ key: "notifications", enabled: true }, context);
+		await f.call("tabs_list", {});
+		await until(() => news() === "done" || undefined, "the news");
+		await f.chats.seen({ version: f.chatId }, context);
+		await unseenFor();
+		assert.deepEqual([notices, badges.filter(Boolean)], [[], []], "the user was looking");
+
+		await f.start("ask_user", { request: "Please sign in" }, 7);
+		await until(() => notices.length === 1 || undefined, "the announced request");
+		await f.restart();
+		await until(() => f.chat.approvals.value[0], "the request after a restart");
+		await unseenFor();
+		assert.equal(notices.length, 1, "a restart asks nothing new");
+		await f.decide("allow");
+		await until(() => badges.at(-1) === "✓" || undefined, "the ended chat's badge");
+		await until(() => notices.length === 2 || undefined, "the announced end");
+		await f.chats.seen({ version: f.chatId }, context);
+		await until(() => badges.at(-1) === "" || undefined, "the cleared badge");
+	} finally {
+		await f.close();
+	}
+});
+
+test("a tab one chat works in is refused to another until its run ends", async () => {
+	const tabs = [tab(7, "example.com")];
+	const f = await fixture(tabs);
+	try {
+		await f.call("page_click", { at: "e1" }, 7);
+		await f.start("ask_user", { request: "Please sign in" }, 7);
+		const question = await until(() => f.chat.approvals.value[0], "the first chat waiting");
+		const other = await f.other();
+		const refused = await other("page_click", { at: "e1" }, 7);
+		assert.equal(refused.isError, true);
+		assert.match(textOf(refused), /[Aa]nother chat/);
+		assert.equal((await other("page_snapshot", {}, 7)).isError, false, "reading needs no turn");
+		assert.deepEqual(f.clicks, [7]);
+
+		f.faux.setResponses([fauxAssistantMessage("Done.")]);
+		await f.chat.decide({ id: question.id, decision: "allow" }, context);
+		await until(() => versionSummary(f.chats, f.chatId)?.status === "idle" || undefined, "the first run ended");
+		assert.equal((await other("page_click", { at: "e1" }, 7)).isError, false);
+		assert.deepEqual(f.clicks, [7, 7]);
+	} finally {
+		await f.close();
+	}
+});
+
+test("only tabs this chat opened and the user is not looking at are offered and closed", async () => {
+	const tabs = [tab(7, "example.com"), { ...tab(50, "a.example"), active: false }, { ...tab(51, "mine.example"), active: false }];
+	const closed: number[] = [];
+	const f = await fixture(tabs, { browser: { closeTab: async ({ tabId }) => {
+		closed.push(tabId);
+		tabs.splice(tabs.findIndex((each) => each.tabId === tabId), 1);
+		return null;
+	} } });
+	const offered = async () => (await f.chat.openedTabs(context)).map(({ tabId }) => tabId);
+	try {
+		await f.call("tab_open", { url: "https://a.example/" });
+		assert.deepEqual(await offered(), [50]);
+		tabs[1] = { ...tabs[1]!, active: true };
+		assert.deepEqual(await offered(), []);
+		await f.chat.closeTabs({ tabIds: [50] }, context);
+		assert.deepEqual(closed, []);
+		tabs[1] = { ...tabs[1]!, active: false };
+		await f.chat.closeTabs({ tabIds: [50, 51] }, context);
+		assert.deepEqual([closed, await offered()], [[50], []]);
 	} finally {
 		await f.close();
 	}

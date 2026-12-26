@@ -47,7 +47,7 @@ test("documents of the first releases migrate on first open, losing no state", a
 		]);
 		assert.deepEqual(await engine.harness.snapshot(SettingsDoc, context), {
 			defaultModel: null, defaultThinkingLevel: "off", busyMode: "steer", instructions: null,
-			preferences: { autoCompaction: true, autoRetry: false, confirmActions: false, nativeInput: true, pageCode: false },
+			preferences: { autoCompaction: true, autoRetry: false, confirmActions: false, nativeInput: true, pageCode: false, notifications: false },
 		});
 		assert.deepEqual(await engine.harness.snapshot(TargetDoc, first as never, context), { tabId: 3, opened: [{ tabId: 3, session: "s" }] });
 	} finally {
@@ -63,7 +63,7 @@ test("settings of 0.5 drop the switch for automatic titles and keep the rest", a
 		}, context);
 	});
 	try {
-		assert.deepEqual(await engine.harness.snapshot(SettingsDoc, context), { ...kept, preferences: { ...preferences, nativeInput: false, pageCode: true } });
+		assert.deepEqual(await engine.harness.snapshot(SettingsDoc, context), { ...kept, preferences: { ...preferences, nativeInput: false, pageCode: true, notifications: false } });
 	} finally {
 		await engine.close();
 	}
@@ -107,7 +107,7 @@ test("version groups, settings and pending file deletions of 0.3 migrate once", 
 			] },
 		]);
 		assert.deepEqual(await engine.harness.snapshot(SettingsDoc, context), {
-			defaultModel: null, defaultThinkingLevel: "high", busyMode: "followUp", instructions: "Mine", preferences: { ...preferences, nativeInput: true, pageCode: false },
+			defaultModel: null, defaultThinkingLevel: "high", busyMode: "followUp", instructions: "Mine", preferences: { ...preferences, nativeInput: true, pageCode: false, notifications: false },
 		});
 		assert.deepEqual((await engine.harness.snapshot(FileDeletesDoc, context))?.pending, []);
 		for (const id of [root, deleted]) assert.deepEqual(await filesSeenBy(workspace, id), []);

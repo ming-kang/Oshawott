@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { launchExtension } from "./lib/browsers.mjs";
 import { writeLocalFile } from "./lib/local-file.mjs";
 import { freshDir } from "./lib/paths.mjs";
-import { modelApi, TEST_DOWNLOAD, TEST_LARGE_DOWNLOAD, testSite } from "./lib/site.mjs";
+import { CJK_PDF, modelApi, TEST_DOWNLOAD, TEST_LARGE_DOWNLOAD, testSite } from "./lib/site.mjs";
 import { checklist, newChat, until } from "./lib/smoke.mjs";
 
 const { step, finish } = checklist();
@@ -62,6 +62,13 @@ try {
 
 	const run = await evaluateIn(offscreen, `oshawott.codemode("text('hi from QuickJS'); return [1, 2, 3].map((n) => n * n)").then((r) => JSON.parse(JSON.stringify(r)))`);
 	step("code mode runs in a Worker", run.ok && JSON.stringify(run.value) === "[1,4,9]", `${JSON.stringify(run.value)} ${run.output?.[0]?.text ?? ""}`);
+
+	const pdf = await evaluateIn(offscreen, `oshawott.pdf(${JSON.stringify([...Buffer.from(CJK_PDF)])})`);
+	step("a Worker reads the text of a PDF that relies on predefined character maps", pdf.read[0].text === "中文文本", JSON.stringify(pdf));
+	const pdfTab = await evaluateIn(offscreen, `oshawott.browser("openTab", ${JSON.stringify({ url: `${site.url}report.pdf`, native: false })})`);
+	const viewed = await callPage(offscreen, pdfTab.tabId, "fetch", { origin: new URL(site.url).origin, url: `${site.url}report.pdf`, method: "GET" }).catch(String);
+	step("page_fetch gets the file of a PDF open in the browser's viewer", viewed.contentType === "application/pdf" && Object.keys(viewed.body).length === Buffer.byteLength(CJK_PDF), viewed.contentType ?? viewed);
+	await evaluateIn(offscreen, `oshawott.browser("closeTab", { tabId: ${pdfTab.tabId} })`);
 
 	const ask = async (text) => {
 		await panel.type("#prompt", text);
@@ -135,6 +142,38 @@ try {
 	step("the demo clicks a button beyond the snapshot preview only when the user allows it",
 		asked.includes("Go") && whileWaiting === "" && afterDeny === "" && afterAllow.startsWith("searched:") && cleared, `asked “${asked}”; then “${afterAllow}”`);
 	await confirmActions(false);
+
+	await ask("Please sign in for me");
+	const handed = await approval();
+	await panel.bringToFront();
+	await panel.screenshot({ path: join(artifacts, "handoff.png") });
+	await panel.click('#approvals [data-action="show-tab"]');
+	const shownTab = await until("the tab handed over in front", () => panel.evaluate(async (id) => (await chrome.tabs.get(id)).active || undefined, tabId)).catch(() => false);
+	await panel.bringToFront();
+	await panel.click('#approvals [data-decision="allow"]');
+	await idle("the finished handoff", '.tool[data-tool="ask_user"][data-status="done"]');
+	step("a page handed to the user shows what to do and leads to its tab", handed.includes("sign in") && shownTab, handed);
+
+	await ask(`Open ${site.url}extract`);
+	const leftover = await until("the tab left open", () => panel.$eval("#opened-tabs", (chip) => chip.textContent).catch(() => undefined), 20_000).catch(() => "nothing");
+	await panel.click("#opened-tabs");
+	await panel.screenshot({ path: join(artifacts, "opened-tabs.png") });
+	await panel.click("#close-opened-tabs");
+	const closedAll = await until("the tab closed", () => panel.evaluate(async (url) => !(await chrome.tabs.query({ url })).length && !document.querySelector("#opened-tabs"), `${site.url}extract`)).catch(() => false);
+	step("the tabs a run left open are offered and closed from the composer", closedAll, leftover);
+
+	const prompt = () => panel.$eval("#prompt", (area) => area.value);
+	await panel.type("#prompt", "@Oshawott");
+	await panel.locator('#mention-options [data-path^="tab:"]').click();
+	const mentioned = await prompt();
+	const background = await (await browser.waitForTarget((target) => target.type() === "service_worker" && target.url().includes(id))).worker();
+	const { windowId } = await panel.evaluate(() => chrome.windows.getCurrent().then((window) => ({ windowId: window.id })));
+	await background.evaluate((windowId) => chrome.contextMenus.onClicked.dispatch(
+		{ menuItemId: "quote", selectionText: "Words on the page", pageUrl: "https://example.com/a" }, { windowId }), windowId);
+	const quoted = await until("the quoted selection", async () => (await prompt()).includes("> ") && prompt()).catch(() => "nothing");
+	step("a tab can be mentioned, and a selection is quoted below what is typed already",
+		mentioned.trim() === `@"tab ${tabId}: ${new URL(site.url).host}"` && quoted === `${mentioned.trim()}\n\n> Words on the page\n> — https://example.com/a\n\n`, JSON.stringify([mentioned, quoted]));
+	await panel.$eval("#prompt", (area) => { area.value = ""; area.dispatchEvent(new Event("input")); });
 	await tab.$eval("#snapshot-preview-fixture", (fixture) => fixture.remove());
 
 	const entry = (path) => `#entries .entry[data-path="/workspace/${path}"]`;
@@ -283,7 +322,7 @@ try {
 			return card.querySelector(".tool-body")?.textContent || undefined;
 		}), 20_000);
 		await panel.click("#workspace-tab");
-		step(`${method} ${path} refused without saving`, error.includes("request the final URL directly") && (await names()).join() === saved.join());
+		step(`${method} ${path} refused without saving`, error.includes("Only redirects to the https or www form") && (await names()).join() === saved.join());
 		await panel.click("#chat-tab");
 	}
 	const redirects = site.redirectHits();
@@ -409,6 +448,33 @@ try {
 	const hiddenShot = await evaluateIn(engine, `oshawott.browser("capture", { tabId: ${hidden.tabId}, native: true })`);
 	step("a tab opened in the background draws its page and gives a screenshot", hidden.active === false && drawn !== "nothing" && hiddenShot.dataUrl.length > 1_000, `${drawn}; ${hiddenShot.dataUrl.length} chars`);
 	await evaluateIn(engine, `oshawott.browser("closeTab", { tabId: ${hidden.tabId} })`);
+
+	await nativeTab.bringToFront();
+	const behind = await evaluateIn(engine, `oshawott.browser("openTab", ${JSON.stringify({ url: `${site.url}native`, active: false, native: true })})`);
+	const onBehind = (method, args = {}) => evaluateIn(engine, `oshawott.browser(${JSON.stringify(method)}, ${JSON.stringify({ tabId: behind.tabId, ...args })})`);
+	const link = (await callPage(engine, behind.tabId, "outline", {})).elements.find((e) => e.name === "Popup").ref;
+	const openTabs = () => panel.evaluate(async () => (await chrome.tabs.query({})).map(({ id }) => id));
+	const known = await openTabs();
+	const { aim: linkAim } = await callPage(engine, behind.tabId, "click", { at: { ref: link }, ...plainClick, native: true, receiptId: "popup" });
+	await onBehind("input", { steps: press(linkAim.at) });
+	const tabIds = await until("the popup", async () => {
+		const more = (await openTabs()).filter((id) => !known.includes(id));
+		return more.length ? more : undefined;
+	});
+	const inFront = () => panel.evaluate(async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.id);
+	const stolen = await inFront() !== nativeId;
+	const adopted = await evaluateIn(engine, `oshawott.browser("adoptTabs", ${JSON.stringify({ opener: behind.tabId, tabIds, group: behind.groupId, front: nativeId })})`);
+	const popup = await panel.evaluate(async (id) => {
+		const { groupId, mutedInfo } = await chrome.tabs.get(id);
+		return { groupId, muted: mutedInfo.muted };
+	}, tabIds[0]);
+	const kept = await inFront() === nativeId;
+	await panel.evaluate((id) => chrome.tabs.update(id, { active: true }), tabIds[0]);
+	const audible = await until("the shown tab's sound", () => panel.evaluate(async (id) => (await chrome.tabs.get(id)).mutedInfo.muted === false || undefined, tabIds[0]), 3_000).catch(() => false);
+	step("a popup of a background tab joins its group in silence, leaves the user's tab in front, and sounds once shown",
+		adopted.tabs.length === 1 && popup.groupId === behind.groupId && popup.muted && kept && audible, `${JSON.stringify(popup)}; the browser ${stolen ? "had" : "had not"} brought it to the front; ${audible}`);
+	for (const tabId of [behind.tabId, ...tabIds]) await onBehind("closeTab", { tabId });
+	await nativeTab.bringToFront();
 
 	const shot = await call("capture", { native: true });
 	await evaluateIn(engine, `oshawott.browser("releaseNative", {})`);

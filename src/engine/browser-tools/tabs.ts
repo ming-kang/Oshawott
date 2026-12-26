@@ -50,9 +50,9 @@ export function tabTools(options: BrowserToolsOptions) {
 		permissionTool(defineTool({
 			name: "tab_open",
 			description:
-				"Open a URL in a new tab and make it the target of the page tools; returns once the page has loaded. " +
+				"Open a URL in a new tab, in the background, and make it the target of the page tools; returns once the page has loaded. " +
 				"To go somewhere in the tab you are already working in, use tab_navigate.",
-			parameters: obj({ url: str({ description: URL_HELP }), active: opt(bool({ description: "Default true: bring it to the front." })) }),
+			parameters: obj({ url: str({ description: URL_HELP }), active: opt(bool({ description: "Bring it to the front: only when the user is to see it. Default false." })) }),
 			structuredOutputSchema: TabSchema,
 			executionMode: "sequential",
 			execute: async (args, api, context) => {
@@ -62,6 +62,7 @@ export function tabTools(options: BrowserToolsOptions) {
 					const group = (await call.target())?.groupId;
 					const session = await call.browser((browser) => browser.session(context));
 					const tab = await call.browser((browser) => browser.openTab({ url, active: args.active, group, native: options.nativeInput() }, context));
+					call.claim(tab.tabId);
 					await call.editTarget((doc) => {
 						retarget(doc, tab.tabId, originOf(tab.url));
 						recordOpened(doc, [{ tabId: tab.tabId, session }], tab.groupId);
@@ -86,19 +87,22 @@ export function tabTools(options: BrowserToolsOptions) {
 				const { tab, note, isTarget } = await call.locate(args.tabId);
 				const to = destinationOf(args);
 				const { tabId } = tab;
+				call.claim(tabId);
 				const next = await call.browser((browser) => browser.navigateTab({ tabId, to, native: options.nativeInput() }, context));
 				if (isTarget) await call.editTarget((doc) => bindOrigin(doc, originOf(next.url)));
 				return shown(next, note);
 			},
 		}), async (args, { call }) => {
 			const to = destinationOf(args);
-			if ("url" in to) return { capability: "tab:navigate", target: to.url, site: siteOf(to.url), place: originOf(to.url) ?? to.url };
 			const { tab } = await call.locate(args.tabId);
+			call.claim(tab.tabId);
+			if ("url" in to) return { capability: "tab:navigate", target: to.url, site: siteOf(to.url), place: originOf(to.url) ?? to.url };
 			return { capability: "tab:navigate", target: HISTORY_LABELS[to.history], site: siteOf(tab.url), place: originOf(tab.url) ?? tab.url };
 		}),
 		defineTool({
 			name: "tab_activate",
-			description: "Make an open tab the target of the page tools and bring it to the front.",
+			description: "Bring an open tab to the front, in place of what the user is looking at, and make it the target of the page tools: to show it to the user, or if " +
+				"it does not work in the background. To work in a tab, pass its tabId instead.",
 			parameters: obj({ tabId: int() }),
 			structuredOutputSchema: TabSchema,
 			executionMode: "sequential",
@@ -119,6 +123,7 @@ export function tabTools(options: BrowserToolsOptions) {
 				const call = new BrowserCall(options, api, context);
 				const tab = await call.browser((browser) => browser.getTab({ tabId }, context));
 				if (!tab) throw new Error(`No tab ${tabId}: tabs_list shows the open ones.`);
+				call.claim(tabId);
 				await call.browser((browser) => browser.closeTab({ tabId }, context));
 				await call.editTarget((doc) => forgetTab(doc, tabId));
 				return { output: reply(`Closed tab ${tabId}.`), structuredOutput: { closed: tabId } };
@@ -126,6 +131,7 @@ export function tabTools(options: BrowserToolsOptions) {
 		}), async ({ tabId: id }, { call, context }) => {
 			const tab = await call.browser((browser) => browser.getTab({ tabId: id }, context));
 			if (!tab) throw new Error(`No tab ${id}: tabs_list shows the open ones.`);
+			call.claim(id);
 			const session = await call.browser((browser) => browser.session(context));
 			const owned = (await call.target())?.opened.some((item) => item.tabId === id && item.session === session) === true;
 			return {
