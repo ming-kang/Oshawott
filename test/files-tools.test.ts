@@ -207,7 +207,7 @@ test("read_text chunks reassemble a file of any encoding without splitting its c
 	assert.deepEqual(tool.callers, ["tools"]);
 });
 
-test("fetch follows a redirect only to the https or www form of the same address", async () => {
+test("fetch tries only the https or www form of the same address and never asks for a hidden final URL", async () => {
 	assert.deepEqual(redirectGuesses(new URL("http://example.com/docs")), [
 		"https://example.com/docs", "https://example.com/docs/", "https://www.example.com/docs", "https://www.example.com/docs/",
 		"http://example.com/docs/", "http://www.example.com/docs", "http://www.example.com/docs/",
@@ -218,11 +218,24 @@ test("fetch follows a redirect only to the https or www form of the same address
 		const href = String(input);
 		requested.push(href);
 		if (href === "https://www.example.com/docs") return new Response("found", { headers: { "content-type": "text/plain" } });
-		throw new TypeError("redirected");
+		throw new TypeError("Failed to fetch.");
 	}) as typeof fetch;
 	await withFetch(fake, async (call) => {
 		const result = await call({ url: "http://example.com/docs" });
 		assert.match((result.output![0] as { text: string }).text, /found/);
 		assert.deepEqual(requested, ["http://example.com/docs", "https://example.com/docs", "https://example.com/docs/", "https://www.example.com/docs"]);
+
+		requested.length = 0;
+		await assert.rejects(call({ url: "https://www.bing.com/search?q=otter" }), (error: Error) => {
+			assert.match(error.message, /Failed to fetch/);
+			assert.match(error.message, /Only redirects to the https or www form/);
+			assert.match(error.message, /tab_open/);
+			assert.doesNotMatch(error.message, /otter|request the final URL|sig=/);
+			return true;
+		});
+		assert.ok(requested.every((url) => {
+			const target = new URL(url);
+			return target.protocol === "https:" && (target.hostname === "www.bing.com" || target.hostname === "bing.com");
+		}), "only the https form of the same bare host is requested");
 	});
 });

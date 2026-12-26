@@ -157,7 +157,8 @@ async function openResponse(url: URL, guess: boolean, attempt: (href: string) =>
 		}
 	}
 	const reason = String((failure as Error)?.message ?? failure).replace(/\.+$/, "");
-	throw new Error(`Could not fetch ${url.host}: ${reason} — the site may be unreachable from the extension, or it redirects elsewhere. Only redirects to the https or www form of the same address are followed; open a page of that site and try page_fetch, or tab_open.`, { cause: failure });
+	// With redirect:"error" a real redirect rejects like a network failure; a browser never reveals its Location.
+	throw new Error(`Could not fetch ${url.host}: ${reason} — the site may be unreachable from the extension, or a redirect was refused whose target the browser hides. Only redirects to the https or www form of the same address are followed; open it with tab_open, or from a tab of that site with page_fetch, rather than guessing URLs.`, { cause: failure });
 }
 
 /** Aborts once nothing arrives for a while, however long the whole transfer takes. */
@@ -190,10 +191,11 @@ function fetchTool({ fetch: request }: FilesToolsOptions) {
 	return permissionTool(defineTool({
 		name: "fetch",
 		description:
-			"Request a URL over HTTP(S), without the user's cookies or logins. Returns the status and the body as text, " +
+			"Request a URL over HTTP(S), without the user's cookies or logins and without running JavaScript. Returns the status and the body as text, " +
 			`at most maxChars characters (default ${DEFAULT_MAX_CHARS}); with saveTo, saves the whole body, of any type and size, ` +
-			"to that file instead. A GET that is redirected to the https or www " +
-			"form of the same address is followed; any other redirect is refused: request the final URL directly.",
+			"to that file instead. A GET that redirects to the https or www form of the same address is tried; any other redirect is refused " +
+			"without requesting its target, and the browser hides the redirect's destination. For web searches, JavaScript-heavy pages, or sites " +
+			"needing login, open a tab with tab_open rather than retrying fetch.",
 		parameters: obj({
 			url: str({ description: "An http or https URL." }),
 			method: opt({ type: "string", ...oneOf(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]) }),
@@ -233,7 +235,6 @@ function fetchTool({ fetch: request }: FilesToolsOptions) {
 				...(args.body !== undefined && method !== "GET" && method !== "HEAD" ? { body: args.body } : {}),
 				credentials: "omit",
 				cache: "no-store",
-				// A browser cannot inspect an opaque manual redirect before following it.
 				redirect: "error",
 				referrerPolicy: "no-referrer",
 				signal,
@@ -266,6 +267,8 @@ export function filesExtension(options: FilesToolsOptions): Extension {
 					"Use read, write and edit to look at and change single files; bash to search, transform, count, pack or unpack files, also very large ones; " +
 					"and a codemode script for JavaScript and for calling other tools, as in `await tools.read({ path })`. " +
 					"There, `tools.read_text({ path, offset, limit })` gives complete text, including huge single-line JSON: offsets count bytes; concatenate its text chunks until eof. " +
+					"In codemode, store()/load() keep only small values (at most 256 KiB of JSON per key, 1 MiB in all; store(key, undefined) deletes one): store cursors like nextOffset or IDs, never file text. " +
+					"Keep large intermediate results in /tmp files with tools.write and read them back with tools.read_text by byte offset. " +
 					"Use fetch for public pages, files and APIs that need no login (saveTo keeps a whole download as a file; for several URLs at once, Promise.allSettled " +
 					"in a codemode script keeps one failure from losing the rest). " +
 					"When your answer presents a file, link it as [name](</workspace/path>): the user can preview and download it from that link.",

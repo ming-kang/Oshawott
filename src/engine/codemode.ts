@@ -1,3 +1,6 @@
+import { defineExtension, type Extension, section } from "@earendil-works/pi-durable";
+import type { CodemodeGlobal } from "@earendil-works/pi-durable/codemode";
+import { sleep } from "../lib/time.ts";
 import {
 	type CodemodeRemote,
 	type CodemodeRemoteMessage,
@@ -56,4 +59,29 @@ function workerRemote(url: URL): CodemodeRemote {
 
 export function workerCodemodeSandbox(workerUrl: URL) {
 	return new RemoteCodemodeSandbox({ remote: () => workerRemote(workerUrl), timeoutMs: 120_000 });
+}
+
+export const MAX_SCRIPT_SLEEP_MS = 30_000;
+
+/** A journaled pause for scripts, where timers do not exist. */
+export const sleepGlobal: CodemodeGlobal = {
+	name: "sleep",
+	execute: async (args, _api, context) => {
+		if (typeof args !== "number" || !Number.isInteger(args) || args < 0 || args > MAX_SCRIPT_SLEEP_MS) {
+			throw new Error(`sleep(ms) takes whole milliseconds from 0 to ${MAX_SCRIPT_SLEEP_MS}.`);
+		}
+		await sleep(args, context.abortSignal);
+		return undefined;
+	},
+};
+
+/** Custom globals are not rendered into pi-durable's codemode section, so name them for scripts explicitly. */
+export function scriptRuntimeExtension(): Extension {
+	return defineExtension({
+		name: "oshawott.script-runtime",
+		sections: [section("script-runtime", () =>
+			"In codemode scripts there are no timers (setTimeout is undefined): `await sleep(ms)` (whole milliseconds, up to 30,000) pauses. " +
+			"After tab_open or an action, prefer `await tools.page_wait({ selector, tabId, timeoutMs })` over a fixed sleep and check the returned `ok`.",
+		{ tag: false })],
+	});
 }

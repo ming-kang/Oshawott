@@ -51,8 +51,8 @@ const InspectPart = choice(["html", "attributes", "styles", "box"]);
 export type InspectPart = Static<typeof InspectPart>;
 
 export const inspectArgs = {
-	ref: opt(about(str(), "The element, by its ref.")),
-	selector: opt(about(str(), "Or the elements this CSS selector matches in the top document; page components and frames are reached by ref.")),
+	ref: opt(about(str(), "The element, by its ref; with selector, only its descendants are searched.")),
+	selector: opt(about(str(), "Elements this CSS selector matches in the top document (an empty match returns matched: 0 and an empty elements list, not an error); page components and frames are reached by ref.")),
 	include: opt(about(arr(InspectPart, { min: 1 }), "Default: all of them.")),
 	styles: opt(about(arr(str({ max: 64 }), { min: 1, max: 40 }), "CSS properties; default: common layout and visibility ones.")),
 	maxElements: opt(about(int(), `Default ${LIMITS.inspectElements}, at most ${LIMITS.inspectElementsMax}.`)),

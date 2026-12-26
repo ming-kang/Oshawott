@@ -104,8 +104,19 @@ function inspectOne(target: Element, include: ReadonlySet<InspectPart>, styles: 
 	return result;
 }
 
+function inspectTargets({ ref: name, selector }: InspectArgs): Element[] {
+	const hasRef = name !== undefined && name !== "";
+	const hasSelector = selector !== undefined && selector !== "";
+	if (hasRef) {
+		const root = element(name);
+		return hasSelector ? matching(selector, root) : [root];
+	}
+	if (hasSelector) return matching(selector);
+	throw new Error("Pass a ref or a selector.");
+}
+
 export function inspect(args: InspectArgs): Inspection {
-	const found = target(args);
+	const found = inspectTargets(args);
 	const include = new Set<InspectPart>(args.include ?? ["html", "attributes", "styles", "box"]);
 	const [shown, more] = take(found, sized(args.maxElements, LIMITS.inspectElements, LIMITS.inspectElementsMax));
 	const elements = shown.map((each) => inspectOne(each, include, args.styles ?? DEFAULT_STYLES, sized(args.maxHtml, LIMITS.html, LIMITS.htmlMax)));

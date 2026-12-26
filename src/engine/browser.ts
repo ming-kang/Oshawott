@@ -10,7 +10,7 @@ import { type PortLink, portLink } from "../link/port-link.ts";
 import { ext, type RuntimePort } from "../platform/webext.ts";
 import { Arrivals } from "./arrivals.ts";
 import { BROWSER_OAUTH, updatingBuiltinProviders } from "./builtin-providers.ts";
-import { workerCodemodeSandbox } from "./codemode.ts";
+import { scriptRuntimeExtension, sleepGlobal, workerCodemodeSandbox } from "./codemode.ts";
 import { IndexedDbCredentialStore } from "./credentials.ts";
 import { IndexedDbModelsStore } from "./models-store.ts";
 import { type Engine, startEngine } from "./engine.ts";
@@ -106,7 +106,10 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 			tab: (frame, ctx) =>
 				tabs.obtain(frameKey(frame), ATTACH_TIMEOUT_MS, ctx, () =>
 					withBrowser(engine!.host, ctx, (browser) => browser.attach(frame, ctx)), pageLate(frame.tabId)),
-			extensions: [createCodemodeExtension({ sandbox, inlineBudget: SCRIPT_ONLY_TOOL_DECLARATION_TOKENS, models: false })],
+			extensions: [
+				createCodemodeExtension({ sandbox, inlineBudget: SCRIPT_ONLY_TOOL_DECLARATION_TOKENS, models: false, globals: [sleepGlobal] }),
+				scriptRuntimeExtension(),
+			],
 		},
 		context,
 	);

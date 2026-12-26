@@ -39,6 +39,8 @@ const shown = (tab: Tab, note?: string) => ({
 	output: reply(note, JSON.stringify(tab)), structuredOutput: tab, details: { kind: "tab", tab } satisfies ToolDetails,
 });
 
+const namedTabId = int({ description: "Tab id from tabs_list or tab_open (the field is tabId)." });
+
 export function tabTools(options: BrowserToolsOptions) {
 	const openings = new KeyedSerial<number>();
 	return [
@@ -111,7 +113,7 @@ export function tabTools(options: BrowserToolsOptions) {
 			name: "tab_activate",
 			description: "Bring an open tab to the front, in place of what the user is looking at, and make it the target of the page tools: to show it to the user, or if " +
 				"it does not work in the background. To work in a tab, pass its tabId instead.",
-			parameters: obj({ tabId: int() }),
+			parameters: obj({ tabId: namedTabId }),
 			structuredOutputSchema: TabSchema,
 			executionMode: "sequential",
 			execute: async ({ tabId }, api, context) => {
@@ -123,8 +125,8 @@ export function tabTools(options: BrowserToolsOptions) {
 		}),
 		permissionTool(defineTool({
 			name: "tab_close",
-			description: "Close a tab, by id. Closing a tab this chat did not open always asks for confirmation.",
-			parameters: obj({ tabId: int() }),
+			description: "Close a tab, by its tabId from tabs_list or tab_open. Closing a tab this chat did not open always asks for confirmation.",
+			parameters: obj({ tabId: namedTabId }),
 			structuredOutputSchema: obj({ closed: int() }),
 			executionMode: "sequential",
 			execute: async ({ tabId }, api, context) => {

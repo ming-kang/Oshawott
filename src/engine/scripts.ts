@@ -2,6 +2,8 @@ import { defineExtension, type Extension, hook, type HookApi, LiveDoc, NestedCal
 import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
 import type { Context, Host } from "../lib/chord.ts";
 import type { Principal } from "../contracts/hosts.ts";
+import { clip } from "../lib/text.ts";
+import { DECLINED } from "./approvals.ts";
 import type { Receipt } from "./browser-tools/receipt.ts";
 import { renderReceipt } from "./browser-tools/render.ts";
 import { TargetDoc } from "./docs.ts";
@@ -10,6 +12,7 @@ import { stillOpen } from "./target.ts";
 
 const LISTED = 5;
 const MANY_TABS = 5;
+const ERROR_LINE_CHARS = 200;
 const CUT_OFF = new Set(["aborted", "abandoned"]);
 
 interface ScriptCall {
@@ -66,7 +69,26 @@ async function manyTabs(host: Host<Principal>, api: HookApi, context: Context): 
 	return open < MANY_TABS ? [] : [`${open} tabs this chat opened are still open: go on in one with tab_navigate, or close those no longer needed.`];
 }
 
-/** Tells the model what a script leaves in the browser that its own result leaves out. */
+function failedInside(ended: readonly EndedCall[]): string | undefined {
+	const groups = new Map<string, { name: string; message: string; count: number }>();
+	for (const { name, summary } of ended) {
+		const error = summary?.isError === true ? summary.error : undefined;
+		// A refusal and the calls it blocks are already reported by the approval hook.
+		if (!error || error.includes(DECLINED) || error.startsWith("Tool call blocked:")) continue;
+		const message = clip(error.split("\n")[0] || error, ERROR_LINE_CHARS);
+		const key = JSON.stringify([name, message]);
+		const group = groups.get(key);
+		if (group) group.count++;
+		else groups.set(key, { name, message, count: 1 });
+	}
+	if (!groups.size) return undefined;
+	const entries = [...groups.values()];
+	const lines = entries.slice(0, LISTED).map(({ name, message, count }) => `- ${name}${count > 1 ? ` × ${count}` : ""}: ${message}`);
+	if (entries.length > LISTED) lines.push(`…and ${entries.length - LISTED} more distinct failures.`);
+	return `Nested tool calls that failed inside the script:\n${lines.join("\n")}`;
+}
+
+/** Tells the model what a script's own result leaves out: browser state it left behind, and nested calls that failed inside it. */
 export function scriptsExtension(host: Host<Principal>): Extension {
 	return defineExtension({
 		name: "oshawott.scripts",
@@ -77,8 +99,11 @@ export function scriptsExtension(host: Host<Principal>): Extension {
 				const calls = await succeeded(api, api.taskId, ended, context);
 				const openedTabs = calls.some(({ name, value }) => name === "tab_open" || value?.page?.newTabs?.length);
 				const left = [...leftBehind(calls), ...(openedTabs ? await manyTabs(host, api, context).catch(() => []) : [])];
-				if (!left.length) return undefined;
-				return { ...result, output: [...(result.output ?? []), { type: "text", text: `\n\nAfter the script, in the browser:\n${left.join("\n")}` }] };
+				// An uncaught failure already names its call; a script that caught its failures gets no other notice of them.
+				const failed = result.isError ? undefined : failedInside(ended);
+				const parts = [...(left.length ? [`After the script, in the browser:\n${left.join("\n")}`] : []), ...(failed ? [failed] : [])];
+				if (!parts.length) return undefined;
+				return { ...result, output: [...(result.output ?? []), { type: "text", text: `\n\n${parts.join("\n\n")}` }] };
 			},
 		})],
 	});

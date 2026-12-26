@@ -13,6 +13,8 @@ const ALIASES: Record<string, Record<string, string>> = {
 };
 const HINTS: Record<string, Record<string, string>> = {
 	page_wait: { timeout: "Pass timeoutMs, in milliseconds." },
+	tab_close: { tabId: "Pass tabId as a number from tabs_list or tab_open (field tabId, not id); omitting it never closes the current tab." },
+	tab_activate: { tabId: "Pass tabId as a number from tabs_list or tab_open (field tabId, not id)." },
 };
 const PLACES = new Set(["at", "ref", "from", "to"]);
 const ZERO_MEANS_OMITTED = new Set(["tabId", "pixels", "count"]);
@@ -50,7 +52,7 @@ export function forgiving<T extends Tool>(tool: T): T {
 		if (unknown.length || missing.length) {
 			const names = Object.keys(properties).map((name) => required.includes(name) ? `${name} (required)` : name);
 			const wrong = unknown.length ? `has no argument ${unknown.join(", ")}` : `needs ${missing.join(", ")}`;
-			const hints = unknown.flatMap((name) => HINTS[tool.name]?.[name] ?? []);
+			const hints = [...unknown, ...missing].flatMap((name) => HINTS[tool.name]?.[name] ?? []);
 			throw new Error([`${tool.name} ${wrong}. It takes ${names.join(", ") || "none"}.`, ...hints].join(" "));
 		}
 		return read;

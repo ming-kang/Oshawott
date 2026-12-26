@@ -100,14 +100,25 @@ export const pageReads = (options: BrowserToolsOptions) => [
 	}),
 	readTool<InspectArgs, Inspection>(options, {
 		name: "page_inspect",
-		description: "Read the HTML, attributes, computed styles and box, in viewport CSS pixels, of elements, each with its ref.",
+		description:
+			"Read the HTML, attributes, computed styles and box, in viewport CSS pixels, of elements, each with its ref. " +
+			"A selector that matches nothing returns matched: 0 and an empty elements list, not an error; pass ref with selector " +
+			"to search only inside that element.",
 		parameters: obj({ ...inspectArgs, tabId }),
 		result: Inspection,
+		prepare: (args) => {
+			const { ref, selector } = args as { ref?: unknown; selector?: unknown };
+			const has = (value: unknown) => typeof value === "string" && value !== "";
+			if (!has(ref) && !has(selector)) throw new Error("page_inspect needs a ref or a selector: pass a ref from page_snapshot, or a CSS selector.");
+			return args as object;
+		},
 		read: async (call, tabId, args) => {
 			const frames = await framesAt(call, tabId, elementOf(args.ref));
 			return inPage(call, tabId, frames, await call.read({ tabId, frameId: frames[0].frameId }, (page, context) => page.inspect(args, context)));
 		},
-		render: renderInspect,
+		render: (found) => renderInspect(found) + (found.matched === 0
+			? "\n\nNothing matched this selector. If the content may still be loading, page_wait for it; otherwise check the selector against page_snapshot, or pass a ref to search inside."
+			: ""),
 		details: inspectDetails,
 	}),
 	readTool<ExtractArgs, Extraction>(options, {

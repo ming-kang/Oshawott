@@ -35,6 +35,7 @@ test("an action's target is never guessed, and unknown arguments are answered wi
 	assert.deepEqual(read("page_type", { ref: "", text: "secret" }), { at: "", text: "secret" }, "not typed into whatever has the focus");
 	assert.deepEqual(read("page_dialog", { accept: true, text: "" }), { accept: true, text: "" }, "not the prompt's default");
 	assert.deepEqual(read("tab_close", { tabId: 0 }), { tabId: 0 }, "not the current tab");
+	assert.throws(() => read("tab_close", {}), /tab_close needs tabId\..*Pass tabId as a number from tabs_list/);
 	assert.throws(() => read("page_scroll", { direction: "down" }), /page_scroll has no argument direction\. It takes at, pixels, tabId\./);
 	assert.throws(() => read("page_click", { button: "left" }), /page_click needs at\. It takes at \(required\), button,/);
 	assert.throws(() => read("page_wait", { text: "Done", timeout: 10 }), /has no argument timeout\. .* Pass timeoutMs, in milliseconds\./, "not read as 10 ms");

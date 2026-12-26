@@ -28,7 +28,8 @@ const GUIDE = [
 	"page_wait for what comes later. page_screenshot shows what an outline cannot, such as a canvas or a layout.",
 	"Work that repeats — collecting items across pages, filling many fields, visiting many tabs — goes in one codemode script " +
 	"rather than call after call: there page and tab tools return structured values (`await tools.page_snapshot({})`), " +
-	"page_extract (scripts only) reads repeated items as records with refs, scrolling through a feed if asked, and only what the script returns reaches you. " +
+	"page_extract (scripts only: `await tools.page_extract({ selector: 'article', fields: { link: 'a@href' } })`, or `'@href'` for the item's own attribute) " +
+	"reads repeated items as records with refs (an empty list when none match, not an error), and scrolls through a feed when asked; only what the script returns reaches you. " +
 	"Await a script's actions one by one, never with Promise.all: calls of one turn run in order, a script's run at once.",
 	"Page tools act on the chat's target tab — the tab the user was on, or the one you last opened or activated — unless you " +
 	"pass tabId. Work in the background, so that the user can go on browsing: leave the tab in front alone unless the request is about it, and bring a tab " +

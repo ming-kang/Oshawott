@@ -5,6 +5,7 @@ import { InlineCodemodeSandbox, loadQuickJSWasm } from "@earendil-works/pi-codem
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import type { Dialog, Tab } from "../src/contracts/browser.ts";
 import { DECLINED } from "../src/engine/approvals.ts";
+import { scriptRuntimeExtension, sleepGlobal } from "../src/engine/codemode.ts";
 import { until } from "./support/wait.ts";
 import { type BrowserMembers, connectPanel, context, fakeBrowser, fakePage, linkTo, openEngine, serveBrowser, servePage, useModel } from "./support/world.ts";
 
@@ -36,7 +37,8 @@ async function fixture(browser: Partial<BrowserMembers> = {}) {
 	models.setProvider(faux.provider);
 	const sandbox = new InlineCodemodeSandbox({ wasm: loadQuickJSWasm() });
 	const engine = await openEngine(broker, {
-		models, tab: async ({ tabId, frameId }) => linkTo(await page(tabId, frameId)), extensions: [createCodemodeExtension({ sandbox })],
+		models, tab: async ({ tabId, frameId }) => linkTo(await page(tabId, frameId)),
+		extensions: [createCodemodeExtension({ sandbox, globals: [sleepGlobal] }), scriptRuntimeExtension()],
 	});
 	const panel = await connectPanel(engine);
 	await useModel(panel.settings, faux);
@@ -93,6 +95,27 @@ test("a script that leaves many tabs open is told so, with only the first ones l
 		const result = await f.run(`for (let i = 0; i < 7; i++) await tools.page_click({ at: "popup" }); return "ok";`);
 		assert.equal(result.match(/^Opened tab /gm)?.length, 5);
 		assert.match(result, /…and 2 more tabs opened\.\n7 tabs this chat opened are still open/);
+	} finally { await f.close(); }
+});
+
+test("a script that catches nested failures is told which calls failed, without repeating an uncaught script's own error", async () => {
+	const f = await fixture();
+	try {
+		const caught = await f.run(`let n = 0; for (let i = 0; i < 4; i++) { try { await tools.tab_close({}); } catch { n++; } } return n;`);
+		assert.match(caught, /^completed: 4/);
+		assert.match(caught, /Nested tool calls that failed inside the script:\n- tab_close × 4: tab_close needs tabId/);
+
+		const thrown = await f.run(`await tools.tab_close({}); return "unreachable";`);
+		assert.match(thrown, /^failed: [^]*tab_close needs tabId/);
+		assert.doesNotMatch(thrown, /Nested tool calls that failed/);
+	} finally { await f.close(); }
+});
+
+test("scripts have a bounded journaled sleep instead of timers", async () => {
+	const f = await fixture();
+	try {
+		const result = await f.run(`await sleep(10); try { await sleep(99_999); return "accepted"; } catch (error) { return typeof setTimeout + "|" + error.message; }`);
+		assert.equal(result, "completed: undefined|sleep(ms) takes whole milliseconds from 0 to 30000.");
 	} finally { await f.close(); }
 });
 

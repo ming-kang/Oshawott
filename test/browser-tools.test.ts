@@ -228,6 +228,25 @@ test("inspect stores bounded previews without further truncating the model outpu
 	}
 });
 
+test("page_inspect treats a selector miss as a value and refuses a targetless call before touching the page", async () => {
+	let inspected = 0;
+	const f = await fixture([tab(7, "example.com")], {
+		page: { inspect: async () => { inspected++; return { url: "https://example.com/", matched: 0, truncated: false, elements: [] }; } },
+	});
+	try {
+		const miss = await f.call("page_inspect", { selector: "article[data-absent]" }, 7);
+		assert.equal(miss.isError, false);
+		assert.match(miss.content[0]?.text ?? "", /Matched: 0/);
+		assert.match(miss.content[0]?.text ?? "", /Nothing matched this selector/);
+		const targetless = await f.call("page_inspect", {}, 7);
+		assert.equal(targetless.isError, true);
+		assert.match(targetless.content[0]?.text ?? "", /page_inspect needs a ref or a selector/);
+		assert.equal(inspected, 1, "the targetless call never reached the page");
+	} finally {
+		await f.close();
+	}
+});
+
 test("non-http(s) tabs refuse page tools", async () => {
 	const f = await fixture([{ tabId: 7, windowId: 1, url: "chrome://settings/", title: "Settings", active: true }]);
 	try {

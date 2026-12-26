@@ -218,9 +218,9 @@ export function pageElement(element: Element): PageElement {
 	return { ref: ref(element), ...described(element), ...(onscreen(topRect(element)) ? {} : { offscreen: true }) };
 }
 
-export function matching(selector: string): Element[] {
+export function matching(selector: string, root: ParentNode = document): Element[] {
 	try {
-		return [...document.querySelectorAll(selector)];
+		return [...root.querySelectorAll(selector)];
 	} catch {
 		throw new Error(`Invalid CSS selector: ${selector}`);
 	}

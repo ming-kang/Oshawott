@@ -78,6 +78,11 @@ export async function testPageTools(origin: string, call: PageCall): Promise<Ste
 		const named = await page("inspect", { selector: "#named", include: ["attributes"] });
 		step("page_inspect leaves out overlong attribute names", Object.keys(named.elements[0].attributes).join() === "id" && named.truncated === true && JSON.stringify(named).length < 2_000);
 		step("page_inspect refuses an invalid selector", (await rejection(page("inspect", { selector: "[" }))).includes("Invalid CSS selector"));
+		const insideScope = await page("inspect", { ref: byRef.elements[0].ref, selector: "button", include: ["html"] });
+		const noMatch = await page("inspect", { selector: "article[data-absent]" });
+		step("page_inspect scopes a selector by ref and returns an empty list on no match",
+			insideScope.matched === 1 && insideScope.elements[0].html.includes("Inside") && noMatch.matched === 0 && noMatch.elements.length === 0,
+			JSON.stringify([insideScope.matched, noMatch.matched]));
 
 		const first = await page("outline", {});
 		const kept = button(first, "Count");
