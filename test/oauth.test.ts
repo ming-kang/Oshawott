@@ -238,6 +238,24 @@ test("only loopback-free sign-ins are registered, and the build bundles exactly 
 	assert.deepEqual(staticNodeImports('if(p)import("node:crypto").then(f);const s="import x from \'node:os\'";'), []);
 });
 
+test("device-code logins prefer a safe prefilled verification link and fall back to the plain one", async () => {
+	const withComplete = (complete: string) => sessionsFor(account("acct", async (interaction) => {
+		interaction.notify({
+			type: "device_code", userCode: "CODE", verificationUri: "https://auth.test/device", verificationUriComplete: complete,
+		});
+		return new Promise(() => {});
+	}));
+	const complete = withComplete("https://auth.test/device?user_code=CODE");
+	const first = complete.sessions.start("acct");
+	assert.equal(complete.view(first)?.url, "https://auth.test/device?user_code=CODE");
+	complete.sessions.close();
+
+	const unsafe = withComplete("javascript:alert(1)");
+	const second = unsafe.sessions.start("acct");
+	assert.equal(unsafe.view(second)?.url, "https://auth.test/device");
+	unsafe.sessions.close();
+});
+
 test("sign-in events never reach a Panel as anything but the declared view", async () => {
 	const events: AuthEvent[] = [
 		{ type: "info", message: "x".repeat(1000) },

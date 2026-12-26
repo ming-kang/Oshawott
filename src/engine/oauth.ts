@@ -155,7 +155,8 @@ export class LoginSessions {
 		const view = session.view;
 		if (event.type === "auth_url") view.url = httpsUrl(event.url);
 		else if (event.type === "device_code") {
-			view.url = httpsUrl(event.verificationUri);
+			const complete = event.verificationUriComplete ? httpsUrl(event.verificationUriComplete) : null;
+			view.url = complete ?? httpsUrl(event.verificationUri);
 			view.userCode = event.userCode.slice(0, MAX_TEXT);
 			view.expiresAt = event.expiresInSeconds ? this.#now() + event.expiresInSeconds * 1000 : null;
 		} else view.progress = event.message.slice(0, MAX_TEXT);

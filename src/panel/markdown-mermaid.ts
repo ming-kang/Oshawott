@@ -23,8 +23,8 @@ function renderDiagram(id: string, source: string) {
 		mermaid.initialize({
 			startOnLoad: false,
 			securityLevel: "strict",
-			suppressErrorRendering: true,
-			htmlLabels: false,
+			maxEdges: 500,
+			imageLabels: false,
 			theme: darkTheme() ? "dark" : "default",
 		});
 		return mermaid.render(id, source);
