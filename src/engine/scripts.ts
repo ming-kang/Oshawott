@@ -3,7 +3,7 @@ import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
 import type { Context, Host } from "../lib/chord.ts";
 import type { Principal } from "../contracts/hosts.ts";
 import { clip } from "../lib/text.ts";
-import { DECLINED } from "./approvals.ts";
+import { DECLINED, NOT_AFTER_DECLINE } from "./approvals.ts";
 import type { Receipt } from "./browser-tools/receipt.ts";
 import { renderReceipt } from "./browser-tools/render.ts";
 import { TargetDoc } from "./docs.ts";
@@ -74,7 +74,7 @@ function failedInside(ended: readonly EndedCall[]): string | undefined {
 	for (const { name, summary } of ended) {
 		const error = summary?.isError === true ? summary.error : undefined;
 		// A refusal and the calls it blocks are already reported by the approval hook.
-		if (!error || error.includes(DECLINED) || error.startsWith("Tool call blocked:")) continue;
+		if (!error || error.includes(DECLINED) || error.includes(NOT_AFTER_DECLINE)) continue;
 		const message = clip(error.split("\n")[0] || error, ERROR_LINE_CHARS);
 		const key = JSON.stringify([name, message]);
 		const group = groups.get(key);

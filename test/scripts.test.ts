@@ -111,6 +111,23 @@ test("a script that catches nested failures is told which calls failed, without 
 	} finally { await f.close(); }
 });
 
+test("a script that catches the block of an approved action whose tab moved to another site is told nothing was done", async () => {
+	let host = "example.com";
+	const now = () => tab(7, host);
+	const f = await fixture({ listTabs: async () => [now()], activeTab: async () => now(), getTab: async () => now(), settle: async () => ({ tab: now() }) });
+	try {
+		await f.settings.setPreference({ key: "confirmActions", enabled: true }, context);
+		await until(() => f.settings.preferences.value.confirmActions || undefined, "the preference");
+		const result = await f.run(`try { await tools.page_click({ at: "b1" }); } catch {} return "ok";`, async () => {
+			const [asked] = await until(() => f.chat.approvals.value.length ? f.chat.approvals.value : undefined, "the approval request");
+			host = "elsewhere.example";
+			await f.chat.decide({ id: asked!.id, decision: "allow" }, context);
+		});
+		assert.match(result, /- page_click: Tool call blocked: Nothing was done: the tab went to another site/);
+		assert.deepEqual(f.clicks, []);
+	} finally { await f.close(); }
+});
+
 test("scripts have a bounded journaled sleep instead of timers", async () => {
 	const f = await fixture();
 	try {
@@ -135,6 +152,7 @@ test("once the user declines an action, the script's later ones neither run nor 
 			return [errors.length, errors[2], typeof title].join("|");`, () => decide("deny"));
 		assert.ok(caught.startsWith("completed: 3|Tool call blocked: Not run: the user declined an earlier action of this script.|string"), caught);
 		assert.ok(caught.endsWith(DECLINED), caught);
+		assert.doesNotMatch(caught, /Nested tool calls that failed/);
 		assert.deepEqual(f.clicks, []);
 
 		const thrown = await f.run(`await tools.page_click({ at: "b1" });`, () => decide("deny"));

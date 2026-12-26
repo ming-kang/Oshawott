@@ -80,7 +80,7 @@ export function scriptRuntimeExtension(): Extension {
 	return defineExtension({
 		name: "oshawott.script-runtime",
 		sections: [section("script-runtime", () =>
-			"In codemode scripts there are no timers (setTimeout is undefined): `await sleep(ms)` (whole milliseconds, up to 30,000) pauses. " +
+			"In codemode scripts there are no timers (setTimeout is undefined): `await sleep(ms)` (whole milliseconds, up to 30,000) pauses, and counts toward the script's time limit (120 s unless `timeout_ms` in `@options` sets another). " +
 			"After tab_open or an action, prefer `await tools.page_wait({ selector, tabId, timeoutMs })` over a fixed sleep and check the returned `ok`.",
 		{ tag: false })],
 	});

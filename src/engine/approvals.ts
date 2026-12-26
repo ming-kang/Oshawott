@@ -11,7 +11,7 @@ import { permissionRuleOf, type PermissionEnv, type PermissionRule, type Permiss
 
 export const DECLINED = "The user declined this action. Do not retry it or reach the same result another way; ask what they want instead.";
 const MOVED = "Nothing was done: the tab went to another site while the user was being asked. Look at the page as it is now before you go on.";
-const NOT_AFTER_DECLINE = "Not run: the user declined an earlier action of this script.";
+export const NOT_AFTER_DECLINE = "Not run: the user declined an earlier action of this script.";
 const ANSWER = "answer";
 const PLACE_MEMO = "oshawott.approvalPlace";
 const CUT_OFF = new Set(["aborted", "abandoned"]);
