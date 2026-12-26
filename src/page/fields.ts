@@ -2,7 +2,6 @@ import type { Modifiers } from "../contracts/browser.ts";
 import type { Performed, Upload } from "../contracts/page.ts";
 import { LIMITS } from "../contracts/page-limits.ts";
 import { blobPart } from "../lib/bytes.ts";
-import { knownKey } from "../lib/keys.ts";
 import { clip, squash, take } from "../lib/text.ts";
 import { centerInView, nativeWidget } from "./aim.ts";
 import { activate, change, key } from "./events.ts";
@@ -108,7 +107,7 @@ export function press({ ref, key: name, modifiers, native }: { ref?: string; key
 		flashBox(topRect(target));
 	}
 	const detail = `Pressed ${[...modifiers, name].join("+")} on ${label(target)}.`;
-	if (native && knownKey(name) && !nativeWidget(target)) return { aim: { detail } };
+	if (native && !nativeWidget(target)) return { aim: { detail } };
 	const pressed = name === "Space" ? " " : name;
 	if (key(target, pressed, modifiers) && !modifiers.length) activate(target, pressed);
 	return { done: { detail } };

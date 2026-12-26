@@ -20,9 +20,9 @@ test("arguments whose meaning is plain are read as meant", () => {
 		["page_inspect", { ref: "[b1]", include: [], styles: [] }, { ref: "b1" }],
 		["page_click", { at: { x: 1, y: 2 }, count: 0 }, { at: [1, 2] }],
 		["page_scroll", { at: "", pixels: 0 }, {}],
-		["page_type", { at: "b1", text: "" }, { ref: "b1", text: "" }],
-		["page_select", { at: "b1", value: "x" }, { ref: "b1", option: "x" }],
-		["page_wait", { selector: "", text: "Done", timeout: 3000 }, { text: "Done", timeoutMs: 3000 }],
+		["page_type", { ref: "b1", text: "" }, { at: "b1", text: "" }],
+		["page_select", { ref: "b1", value: "x" }, { at: "b1", option: "x" }],
+		["page_wait", { selector: "", text: "Done", timeoutMs: 3000 }, { text: "Done", timeoutMs: 3000 }],
 		["tab_navigate", { url: "a.example", history: "" }, { url: "a.example" }],
 		["page_screenshot", { region: [], saveTo: "" }, {}],
 		["fetch", { url: "https://a.example", method: "get", saveTo: "" }, { url: "https://a.example", method: "GET" }],
@@ -32,8 +32,13 @@ test("arguments whose meaning is plain are read as meant", () => {
 });
 
 test("an action's target is never guessed, and unknown arguments are answered with the known ones", () => {
-	assert.deepEqual(read("page_type", { ref: "", text: "secret" }), { ref: "", text: "secret" }, "not typed into whatever has the focus");
+	assert.deepEqual(read("page_type", { ref: "", text: "secret" }), { at: "", text: "secret" }, "not typed into whatever has the focus");
 	assert.deepEqual(read("page_dialog", { accept: true, text: "" }), { accept: true, text: "" }, "not the prompt's default");
 	assert.deepEqual(read("tab_close", { tabId: 0 }), { tabId: 0 }, "not the current tab");
 	assert.throws(() => read("page_scroll", { direction: "down" }), /page_scroll has no argument direction\. It takes at, pixels, tabId\./);
+	assert.throws(() => read("page_click", { button: "left" }), /page_click needs at\. It takes at \(required\), button,/);
+	assert.throws(() => read("page_wait", { text: "Done", timeout: 10 }), /has no argument timeout\. .* Pass timeoutMs, in milliseconds\./, "not read as 10 ms");
+	assert.throws(() => read("read", { path: "a", maxChars: 9 }), /read has no argument maxChars\. It takes path \(required\), offset, limit\./);
+	assert.throws(() => read("edit", { path: "a", edits: [{ oldText: "a", newText: "b", replaceAll: true }] }), /replaceAll/);
+	assert.deepEqual(read("edit", { path: "a", oldText: "a", newText: "b" }), { path: "a", edits: [{ oldText: "a", newText: "b" }] });
 });

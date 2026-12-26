@@ -11,13 +11,41 @@ const WATCH_MS = 600_000;
 const PARKED_POLL_MS = 60_000;
 const RETRY_MS = 500;
 
-const Waited = obj({ ok: bool(), detail: str() });
+const Waited = obj({ ok: bool(), detail: str(), url: opt(str()), title: opt(str()) });
 
 type WaitCheckpoint = { deadline: number; tabId: number };
 
-function expectedOf({ selector, text }: { selector?: string | undefined; text?: string | undefined }): Expected | undefined {
-	if (selector !== undefined && text !== undefined) throw new Error("Pass either selector or text, not both.");
-	return selector !== undefined ? { selector } : text !== undefined ? { text } : undefined;
+type Condition = Expected | { url: string };
+
+function conditionOf({ selector, text, url, gone }: { selector?: string; text?: string; url?: string; gone: boolean }): Condition | undefined {
+	if ([selector, text, url].filter((each) => each !== undefined).length > 1) throw new Error("Pass only one of selector, text and url.");
+	if (gone && selector === undefined && text === undefined) throw new Error("gone needs selector or text: what should disappear?");
+	if (url !== undefined && !/^(\*|[a-z][a-z\d+.-]*:)/i.test(url)) {
+		throw new Error(`"${url}" matches no address: url is a whole one, or a pattern where * stands for anything, such as */orders/*.`);
+	}
+	return selector !== undefined ? { selector } : text !== undefined ? { text } : url !== undefined ? { url } : undefined;
+}
+
+function addressTest(wanted: string): (url: string) => boolean {
+	if (!wanted.includes("*")) {
+		const whole = URL.parse(wanted)?.href ?? wanted;
+		return (url) => url === whole;
+	}
+	const pattern = new RegExp(`^${wanted.split(/\*+/).map((part) => part.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")).join(".*")}$`, "s");
+	return (url) => pattern.test(url);
+}
+
+async function watchAddress(call: BrowserCall, tabId: number, wanted: string, until: number): Promise<{ ok: boolean; detail: string }> {
+	const { api, context } = call;
+	const reached = addressTest(wanted);
+	for (;;) {
+		const tab = await call.browser((browser) => browser.getTab({ tabId }, context));
+		if (!tab) throw new Error(`Tab ${tabId} was closed.`);
+		if (reached(tab.url)) return { ok: true, detail: `The tab is at ${wanted}.` };
+		const left = until - api.now();
+		if (left <= 0) return { ok: false, detail: `The tab did not get to ${wanted}.` };
+		await sleep(Math.min(RETRY_MS, left), context.abortSignal);
+	}
 }
 
 async function watchPage(call: BrowserCall, tabId: number, expected: Expected, gone: boolean, until: number) {
@@ -38,15 +66,16 @@ async function watchPage(call: BrowserCall, tabId: number, expected: Expected, g
 export const waitTool = (options: BrowserToolsOptions) => defineTool({
 	name: "page_wait",
 	description:
-		"Wait for what comes later: until a visible element matches `selector` or the page shows `text`, or, with neither, just " +
-		"for `timeoutMs`. `ok` is false when the time ran out. The page may reload or navigate meanwhile. A long wait suits work " +
-		"the page finishes later, such as an export: past ten minutes the page is checked about once a minute, and the user can " +
-		"stop the wait.",
+		"Wait for what comes later: until a visible element matches `selector`, the page shows `text`, or the tab's address matches `url`; " +
+		"pass one of them, or none to wait just for `timeoutMs`. `ok` is false when the time ran out; the result says where the tab then is. " +
+		"The page may reload or navigate meanwhile. A long wait suits work the page finishes later, such as an export: past ten minutes " +
+		"the page is checked about once a minute, and the user can stop the wait.",
 	parameters: obj({
 		selector: opt(str({ description: "CSS selector, in the top document only." })),
 		text: opt(str({ minLength: 1, description: "Anywhere but in frames from other sites." })),
-		gone: opt(bool({ description: "Wait until it is no longer there." })),
-		timeoutMs: opt(int({ minimum: 0, description: `Default ${DEFAULT_MS}; at most a day.` })),
+		url: opt(str({ minLength: 1, description: "The whole address, or a pattern where * stands for anything, such as */orders/*." })),
+		gone: opt(bool({ description: "Wait until the selector or text is no longer there." })),
+		timeoutMs: opt(int({ minimum: 0, description: `Milliseconds, default ${DEFAULT_MS}; at most a day.` })),
 		tabId,
 	}),
 	structuredOutputSchema: Waited,
@@ -56,15 +85,16 @@ export const waitTool = (options: BrowserToolsOptions) => defineTool({
 		const timeoutMs = Math.min(asked, MAX_MS);
 		const call = new BrowserCall(options, api, context);
 		const parked = api.checkpoint as WaitCheckpoint | undefined;
-		const expected = expectedOf(condition);
+		const expected = conditionOf({ ...condition, gone });
 		const { tab, note } = await call.locate(parked?.tabId ?? named);
-		requirePage(tab);
+		if (!expected || !("url" in expected)) requirePage(tab);
 		const { tabId } = tab;
 		const deadline = parked?.deadline ?? api.now() + timeoutMs;
 		const park = (until: number): ToolPark => ({ kind: "sleep", until: Math.min(until, deadline), checkpoint: { deadline, tabId } satisfies WaitCheckpoint });
-		const finish = (ok: boolean, detail: string) => {
-			const result = { ok, detail };
-			return { output: reply(note, JSON.stringify(result)), structuredOutput: result, details: { kind: "page_wait" as const, ...result } };
+		const finish = async (ok: boolean, detail: string) => {
+			const now = await call.browser((browser) => browser.getTab({ tabId }, context));
+			const result = { ok, detail, ...(now ? { url: now.url, title: now.title } : {}) };
+			return { output: reply(note, JSON.stringify(result)), structuredOutput: result, details: { kind: "page_wait" as const, ok, detail } };
 		};
 		if (!expected) {
 			const left = Math.max(0, deadline - api.now());
@@ -74,11 +104,12 @@ export const waitTool = (options: BrowserToolsOptions) => defineTool({
 		}
 		const later = () => park(api.now() + PARKED_POLL_MS);
 		try {
-			const { ok, detail } = await watchPage(call, tabId, expected, gone, parked ? api.now() : Math.min(deadline, api.now() + WATCH_MS));
+			const until = parked ? api.now() : Math.min(deadline, api.now() + WATCH_MS);
+			const { ok, detail } = "url" in expected ? await watchAddress(call, tabId, expected.url, until) : await watchPage(call, tabId, expected, gone, until);
 			if (!ok && api.now() < deadline) return later();
-			if (ok || timeoutMs <= MAX_WAIT_MS) return finish(ok, detail);
+			if (ok || "url" in expected || timeoutMs <= MAX_WAIT_MS) return await finish(ok, detail);
 			const what = "selector" in expected ? expected.selector : `"${expected.text}"`;
-			return finish(false, `${what} ${gone ? "was still there" : "did not appear"} within ${Math.round(timeoutMs / 1000)} s.`);
+			return await finish(false, `${what} ${gone ? "was still there" : "did not appear"} within ${Math.round(timeoutMs / 1000)} s.`);
 		} catch (error) {
 			if (!parked || context.abortSignal?.aborted || api.now() >= deadline) throw error;
 			return later();

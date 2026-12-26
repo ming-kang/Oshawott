@@ -1,5 +1,6 @@
 import type { Modifiers, MouseButton } from "../contracts/browser.ts";
 import type { Point } from "../contracts/page.ts";
+import { pressedKey } from "../lib/keys.ts";
 import { CAPTIONED, inputType, isAnchor, isButton, isHtml, isInput, realmOf } from "./tree.ts";
 
 interface Press {
@@ -41,12 +42,13 @@ export function point(target: Element, kinds: readonly string[], { button = 0, b
 
 export function key(target: Element, name: string, modifiers: Modifiers = []): boolean {
 	const win = realmOf(target);
+	const definition = pressedKey(name, modifiers);
 	const init = {
-		key: name, code: /^[a-z]$/i.test(name) ? `Key${name.toUpperCase()}` : name === " " ? "Space" : name,
+		key: definition.key, code: definition.code, keyCode: definition.keyCode,
 		bubbles: true, cancelable: true, composed: true, view: win, ...modifierFlags(modifiers),
 	};
 	const down = target.dispatchEvent(new win.KeyboardEvent("keydown", init));
-	const pressed = down && (name.length > 1 && name !== "Enter" || target.dispatchEvent(new win.KeyboardEvent("keypress", init)));
+	const pressed = down && (definition.key.length > 1 && definition.key !== "Enter" || target.dispatchEvent(new win.KeyboardEvent("keypress", init)));
 	target.dispatchEvent(new win.KeyboardEvent("keyup", init));
 	return pressed;
 }

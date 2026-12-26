@@ -163,10 +163,11 @@ export async function testPageTools(origin: string, call: PageCall): Promise<Ste
 		await act.hover(control(afterClicks, "Hover me").ref);
 		await act.type(control(afterClicks, "Query").ref, "otter", true);
 		await act.press(control(afterClicks, "Keys").ref, "a", ["Shift"]);
+		await act.press(control(afterClicks, "Keys").ref, "/", ["Control"]);
 		await act.type(control(afterClicks, "Query").ref, "seal");
 		await act.press(control(afterClicks, "Query").ref, "Enter");
 		const actions = await logged();
-		step("hover, typed Enter and key presses reach the page", actions.includes("hover") && actions.includes("submit:otter") && actions.includes("key:a+shift") && actions.includes("submit:seal"), actions);
+		step("hover, typed Enter and key presses reach the page", actions.includes("hover") && actions.includes("submit:otter") && actions.includes("key:A:KeyA+shift") && actions.includes("key:/:Slash") && actions.includes("submit:seal"), actions);
 
 		const secret = await act.type(control(afterClicks, "Secret").ref, "shh");
 		step("page_type never returns what a password field holds", secret.value === undefined && !JSON.stringify(secret).includes("shh"), JSON.stringify(secret));

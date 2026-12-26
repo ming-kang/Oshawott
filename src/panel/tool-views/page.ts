@@ -150,7 +150,7 @@ export const pageViews: Record<string, ToolView> = {
 	},
 	page_wait: {
 		icon: "clock", label: () => t("tool.wait"),
-		argsMeta: (args) => String(args.selector ?? args.text ?? (args.timeoutMs ? `${args.timeoutMs} ms` : "")),
+		argsMeta: (args) => String(args.selector ?? args.text ?? args.url ?? (args.timeoutMs ? `${args.timeoutMs} ms` : "")),
 		resultMeta: (result, argsMeta) => {
 			const data = detailsOf(result, "page_wait");
 			return data && !data.ok ? joined(argsMeta, t("tool.timedOut")) : undefined;

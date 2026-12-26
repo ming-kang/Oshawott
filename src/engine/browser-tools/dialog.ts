@@ -50,7 +50,7 @@ export const dialogTool = (options: BrowserToolsOptions) => permissionTool(defin
 		const detail = `${accept ? "Accepted" : "Dismissed"} ${asked}.`;
 		return {
 			output: reply(note, detail, ...(receipt?.lines ?? [])),
-			structuredOutput: { ok: true, detail, ...(receipt ? { page: receipt.page } : {}) },
+			structuredOutput: { detail, ...(receipt ? { page: receipt.page } : {}) },
 			details: { kind: "page_dialog", dialog, accept } satisfies ToolDetails,
 		};
 	},

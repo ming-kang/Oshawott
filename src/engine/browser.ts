@@ -106,7 +106,7 @@ export async function runEngine(options: BrowserEngineOptions): Promise<Engine> 
 			tab: (frame, ctx) =>
 				tabs.obtain(frameKey(frame), ATTACH_TIMEOUT_MS, ctx, () =>
 					withBrowser(engine!.host, ctx, (browser) => browser.attach(frame, ctx)), pageLate(frame.tabId)),
-			extensions: [createCodemodeExtension({ sandbox, inlineBudget: SCRIPT_ONLY_TOOL_DECLARATION_TOKENS })],
+			extensions: [createCodemodeExtension({ sandbox, inlineBudget: SCRIPT_ONLY_TOOL_DECLARATION_TOKENS, models: false })],
 		},
 		context,
 	);

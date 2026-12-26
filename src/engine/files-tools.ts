@@ -1,4 +1,4 @@
-import { defineExtension, defineTool, type Extension, section, type ToolExecutionApi } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, type Extension, section, type ToolExecutionApi, type ToolRegistration } from "@earendil-works/pi-durable";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { createBashTool, createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
 import { arr, bool, int, map, num, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
@@ -45,6 +45,16 @@ const lsTool = defineTool({
 			details: { kind: "ls", root, entries: listed, ...(limit === undefined ? {} : { limit }) } satisfies ToolDetails };
 	},
 });
+
+/** Has the objects of a schema, at any depth, refuse properties they do not name. */
+function closed<T>(schema: T): T {
+	if (typeof schema !== "object" || schema === null) return schema;
+	if (Array.isArray(schema)) return schema.map(closed) as T;
+	const inner = Object.fromEntries(Object.entries(schema).map(([key, value]) => [key, closed(value)]));
+	return ("properties" in schema ? { ...inner, additionalProperties: false } : inner) as T;
+}
+
+const strict = <T extends ToolRegistration<any, any, any>>(tool: T): T => forgiving({ ...tool, parameters: closed(tool.parameters) });
 
 const write = createWriteTool();
 const writeTool = {
@@ -262,6 +272,9 @@ export function filesExtension(options: FilesToolsOptions): Extension {
 				{ tag: false },
 			),
 		],
-		tools: [createReadTool(), writeTool, createEditTool(), forgiving(bashTool), forgiving(lsTool), forgiving(readTextTool), forgiving(fetchTool(options)), ...(options.readPdf ? [forgiving(pdfTool(options.readPdf))] : [])],
+		tools: [
+			strict(createReadTool()), strict(writeTool), strict(createEditTool()),
+			forgiving(bashTool), forgiving(lsTool), forgiving(readTextTool), forgiving(fetchTool(options)), ...(options.readPdf ? [forgiving(pdfTool(options.readPdf))] : []),
+		],
 	});
 }

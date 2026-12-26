@@ -17,7 +17,7 @@ export const ACTIONS_PAGE = `<!doctype html><title>Actions fixture</title>
 <div id="hover" role="button" tabindex="0" onmouseover="log('hover')">Hover me</div>
 <div id="rich" contenteditable="true" aria-label="Rich">old</div>
 <button id="later" onclick="setTimeout(()=>{const p=document.createElement('p');p.id='late';p.textContent='Arrived';document.body.append(p)},300)">Later</button>
-<input id="keys" aria-label="Keys" onkeydown="log('key:'+event.key+(event.shiftKey?'+shift':''))">
+<input id="keys" aria-label="Keys" onkeydown="log('key:'+event.key+':'+event.code+(event.shiftKey?'+shift':''))">
 <input id="secret" type="password" aria-label="Secret" value="hunter2">
 <pre id="log"></pre><script>function log(t){document.getElementById('log').textContent+=t+' '}</script>`;
 

@@ -5,16 +5,18 @@ type Tool = ToolRegistration<any, any, any>;
 
 const ALIASES: Record<string, Record<string, string>> = {
 	page_snapshot: { limit: "maxChars", offset: "textOffset" },
-	page_type: { at: "ref" },
-	page_select: { at: "ref", value: "option" },
-	page_press: { at: "ref" },
-	page_upload: { at: "ref" },
-	page_wait: { timeout: "timeoutMs" },
+	page_type: { ref: "at" },
+	page_select: { ref: "at", value: "option" },
+	page_press: { ref: "at" },
+	page_upload: { ref: "at" },
 	read_text: { maxChars: "limit" },
+};
+const HINTS: Record<string, Record<string, string>> = {
+	page_wait: { timeout: "Pass timeoutMs, in milliseconds." },
 };
 const PLACES = new Set(["at", "ref", "from", "to"]);
 const ZERO_MEANS_OMITTED = new Set(["tabId", "pixels", "count"]);
-const EMPTY_DIFFERS_FROM_OMITTED = new Set(["ref", "text"]);
+const EMPTY_DIFFERS_FROM_OMITTED = new Set(["at", "text"]);
 
 function placeOf(value: unknown): unknown {
 	if (typeof value === "string") return /^\s*\[([a-z]+\d+)\]\s*$/.exec(value)?.[1] ?? value;
@@ -44,9 +46,12 @@ export function forgiving<T extends Tool>(tool: T): T {
 			const mayFill = !required.includes(known) && (tool.replay === "safe" || !EMPTY_DIFFERS_FROM_OMITTED.has(known));
 			if (!mayFill || !isFiller(known, value)) read[known] = PLACES.has(known) ? placeOf(value) : value;
 		}
-		if (unknown.length) {
+		const missing = required.filter((name) => !Object.hasOwn(read, name));
+		if (unknown.length || missing.length) {
 			const names = Object.keys(properties).map((name) => required.includes(name) ? `${name} (required)` : name);
-			throw new Error(`${tool.name} has no argument ${unknown.join(", ")}. It takes ${names.join(", ") || "none"}.`);
+			const wrong = unknown.length ? `has no argument ${unknown.join(", ")}` : `needs ${missing.join(", ")}`;
+			const hints = unknown.flatMap((name) => HINTS[tool.name]?.[name] ?? []);
+			throw new Error([`${tool.name} ${wrong}. It takes ${names.join(", ") || "none"}.`, ...hints].join(" "));
 		}
 		return read;
 	};

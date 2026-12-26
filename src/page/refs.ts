@@ -32,7 +32,7 @@ export class RefTable<T extends object & Connected> {
 	resolve(ref: string): T {
 		const prefix = REF.exec(ref)?.[1];
 		if (prefix === undefined) throw new Error(`"${ref}" is not an element ref: use one from a page_snapshot.`);
-		if (prefix !== this.#prefix) throw new Error(`${ref} is from another page, or from before this one loaded: take a new snapshot.`);
+		if (prefix !== this.#prefix) throw new Error(`${ref} is from another page, or from before this one loaded: pass the tabId it came from, or take a new snapshot.`);
 		const target = this.peek(ref);
 		if (!target?.isConnected) throw new Error(`${ref}${this.#shown.has(ref) ? ` (${this.#shown.get(ref)})` : ""} is no longer on the page: take a new snapshot.`);
 		return target;

@@ -56,7 +56,7 @@ const environment = ({ host }: BrowserToolsOptions): PromptSection["render"] => 
 		const target = await input.read.snapshot(TargetDoc, input.conversationId, context);
 		const tabId = target?.tabId;
 		const tab = tabId == null ? null : await withBrowser(host, context, (browser) => browser.getTab({ tabId }, context));
-		lines.push(tab ? `Target tab: ${tab.title} — ${tab.url} (title and URL as the page reports them)` : "No target tab yet");
+		lines.push(tab ? `Target tab: ${tab.tabId}, ${tab.title} — ${tab.url} (title and URL as the page reports them)` : "No target tab yet");
 		if (target?.opened.length) {
 			const others = await withBrowser(host, context, async (browser) => stillOpen(target, await browser.listTabs(context), await browser.session(context)));
 			const listed = others.filter((each) => each.tabId !== tabId).slice(-OPENED_LISTED).map((each) => `${each.tabId} (${siteOf(each.url)})`);

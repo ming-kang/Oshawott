@@ -15,14 +15,15 @@ const RequestSchema = obj({
 	pending: opt(bool()),
 });
 
-export const TabSchema = obj({
+export const tabFields = {
 	tabId: int(),
 	windowId: int(),
 	url: str(),
 	title: str(),
 	active: bool(),
 	groupId: opt(int()),
-});
+};
+export const TabSchema = obj(tabFields);
 export type Tab = Static<typeof TabSchema>;
 
 const FrameSchema = obj({

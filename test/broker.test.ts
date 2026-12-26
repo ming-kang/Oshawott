@@ -495,6 +495,35 @@ test("settle waits for the requests an action started and reports how they ended
 	}
 });
 
+test("native key combinations shift letters and punctuation and type no text under a held non-Shift modifier", async () => {
+	const { browser, close } = await client();
+	try {
+		tabs.set(24, tab(24));
+		assert.equal((await browser.watch({ tabId: 24, native: true }, context)).reason, undefined);
+		const before = commands.length;
+		await browser.input({ tabId: 24, steps: [
+			{ kind: "key", key: "a", modifiers: ["Alt"] },
+			{ kind: "key", key: "/", modifiers: ["Shift"] },
+			{ kind: "key", key: "1", modifiers: ["Shift"] },
+			{ kind: "key", key: "a", modifiers: ["Control", "Shift"] },
+		] }, context);
+		const main = commands.slice(before)
+			.filter((each) => each.method === "Input.dispatchKeyEvent")
+			.map((each) => each.params as { type: string; key: string; code: string; text?: string; modifiers: number })
+			.filter((each) => each.type !== "keyUp" && !["Alt", "Control", "Meta", "Shift"].includes(each.key));
+		assert.deepEqual(main.map(({ type, key, code, text, modifiers }) => ({ type, key, code, text, modifiers })), [
+			{ type: "rawKeyDown", key: "a", code: "KeyA", text: undefined, modifiers: 1 },
+			{ type: "keyDown", key: "?", code: "Slash", text: "?", modifiers: 8 },
+			{ type: "keyDown", key: "!", code: "Digit1", text: "!", modifiers: 8 },
+			{ type: "rawKeyDown", key: "A", code: "KeyA", text: undefined, modifiers: 10 },
+		]);
+	} finally {
+		await browser.releaseNative({}, context);
+		tabs.delete(24);
+		await close();
+	}
+});
+
 test("a tab opened in the background draws as if in front, and a screenshot that fails there is retried without that", async () => {
 	const { browser, close } = await client();
 	let focused = false;

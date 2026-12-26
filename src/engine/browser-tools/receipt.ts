@@ -19,7 +19,7 @@ const Receipt = obj({
 });
 export type Receipt = Static<typeof Receipt>;
 
-export const ActionResult = obj({ ok: bool(), detail: opt(str()), value: opt(str()), page: opt(Receipt) });
+export const ActionResult = obj({ detail: opt(str()), value: opt(str()), page: opt(Receipt) });
 export type ActionResult = Static<typeof ActionResult>;
 
 interface Before {

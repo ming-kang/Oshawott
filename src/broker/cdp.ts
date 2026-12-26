@@ -1,5 +1,5 @@
 import type { Dialog, InputStep, Modifiers, MouseButton, NativeUnavailable, TabEvents } from "../contracts/browser.ts";
-import { keyDefinition, type KeyDefinition } from "../lib/keys.ts";
+import { keyDefinition, pressedKey, type KeyDefinition } from "../lib/keys.ts";
 import { KeyedSerial } from "../lib/serial.ts";
 import { clip } from "../lib/text.ts";
 import { sleep, within } from "../lib/time.ts";
@@ -39,17 +39,15 @@ function keyEvent(type: string, definition: KeyDefinition, modifiers: number, te
 }
 
 function keyCommands(name: string, modifiers: Modifiers = [], editing?: string): [string, object][] {
-	const definition = keyDefinition(name);
+	const pressed = pressedKey(name, modifiers);
 	const commands: [string, object][] = [];
 	let held = 0;
 	for (const modifier of modifiers) {
 		held |= MODIFIER_BITS[modifier];
 		commands.push(["Input.dispatchKeyEvent", keyEvent("rawKeyDown", keyDefinition(modifier), held)]);
 	}
-	const shortcut = (held & (MODIFIER_BITS.Control | MODIFIER_BITS.Meta)) !== 0 || editing !== undefined;
-	const shifted = (held & MODIFIER_BITS.Shift) !== 0 && definition.text !== undefined && /^[a-z]$/.test(definition.text);
-	const text = shortcut ? undefined : shifted ? definition.text!.toUpperCase() : definition.text;
-	const pressed = shifted ? { ...definition, key: definition.key.toUpperCase() } : definition;
+	const shortcut = modifiers.some((modifier) => modifier !== "Shift") || editing !== undefined;
+	const text = shortcut ? undefined : pressed.text;
 	commands.push(["Input.dispatchKeyEvent", keyEvent(text === undefined ? "rawKeyDown" : "keyDown", pressed, held, text, editing)]);
 	commands.push(["Input.dispatchKeyEvent", keyEvent("keyUp", pressed, held)]);
 	for (const modifier of [...modifiers].reverse()) {

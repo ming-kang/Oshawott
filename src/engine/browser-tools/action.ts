@@ -52,8 +52,8 @@ interface ActionTool<Args extends { tabId?: number }> {
 	prepare?(args: Readonly<Record<string, unknown>>): object;
 	readonly safe?: true;
 	readonly capability?: Capability;
-	/** The action's summary when `plan` needs resources a permission gate cannot read (such as file bytes). */
-	readonly permissionDoes?: (args: Args) => string;
+	/** What the user is asked about when `plan` needs resources a permission gate cannot read (such as file bytes). */
+	permissionPlan?(args: Args): Omit<PageAction, "start">;
 	plan(args: Args, call: BrowserCall): PageAction | Promise<PageAction>;
 }
 
@@ -78,7 +78,7 @@ async function perform(call: BrowserCall, page: PageRef, tabId: number, frames: 
 }
 
 export function actionTool<Args extends { tabId?: number }>(options: BrowserToolsOptions, tool: ActionTool<Args>) {
-	const { name, description, parameters, prepare, safe, capability = "page:act", permissionDoes } = tool;
+	const { name, description, parameters, prepare, safe, capability = "page:act" } = tool;
 	const definition = defineTool({
 		name, description, parameters,
 		structuredOutputSchema: ActionResult,
@@ -109,7 +109,7 @@ export function actionTool<Args extends { tabId?: number }>(options: BrowserTool
 			const { dialog, stalled, ...performed } = await call.page(at, (page) =>
 				perform(call, page, tabId, frames, action, { native: native && reason === undefined, receiptId }));
 			const receipt = await receiptOf(call, located, { frames, receiptId, ref: on && "ref" in on ? on.ref : undefined, tabs, cursor, dialog, stalled });
-			const result: ActionResult = { ok: true, ...performed, ...(receipt ? { page: receipt.page } : {}) };
+			const result: ActionResult = { ...performed, ...(receipt ? { page: receipt.page } : {}) };
 			const unavailable = reason && action.code === undefined ? UNAVAILABLE_NOTES[reason] : undefined;
 			const lines = [performed.detail, ...(receipt?.lines ?? []), unavailable].filter(Boolean).join("\n");
 			return {
@@ -124,10 +124,7 @@ export function actionTool<Args extends { tabId?: number }>(options: BrowserTool
 		const { tab } = await call.locate(args.tabId);
 		requirePage(tab);
 		call.claim(tab.tabId);
-		const ref = (args as { ref?: string }).ref;
-		const { on, to, does, code } = permissionDoes
-			? { on: ref !== undefined ? { ref } : undefined, to: undefined, does: permissionDoes(args), code: undefined }
-			: await tool.plan(args, call);
+		const { on, to, does, code }: Omit<PageAction, "start"> = tool.permissionPlan?.(args) ?? await tool.plan(args, call);
 		const frames = await framesAt(call, tab.tabId, on, to);
 		const at = { tabId: tab.tabId, frameId: frames[0].frameId };
 		const element = on && await call.read(at, (page, c) => page.describe(on, c));

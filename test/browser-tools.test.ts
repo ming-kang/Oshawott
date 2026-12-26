@@ -165,8 +165,8 @@ test("failed calls are counted and exported without the text they carried, until
 		page: { type: async ({ text }) => { throw new Error(`textbox "Card of Ann" refused ${text} at https://shop.example/pay?token=abc`); } },
 	});
 	try {
-		await f.call("page_type", { ref: "b1", text: secret }, 7);
-		await f.call("page_type", { ref: "b22", text: secret }, 7);
+		await f.call("page_type", { at: "b1", text: secret }, 7);
+		await f.call("page_type", { at: "b22", text: secret }, 7);
 		await f.call("page_scroll", { direction: secret }, 7);
 		await f.call("page_snapshot", {}, 7);
 		await until(() => f.settings.toolErrors.value === 3 ? true : undefined, "the errors to be counted");
@@ -174,7 +174,7 @@ test("failed calls are counted and exported without the text they carried, until
 		assert.deepEqual(report.summary.map(({ tool, code, count }) => ({ tool, code, count })), [
 			{ tool: "page_type", code: "tool_error", count: 2 }, { tool: "page_scroll", code: "invalid_arguments", count: 1 },
 		]);
-		assert.deepEqual(report.errors[0]!.arguments, { ref: "b1" });
+		assert.deepEqual(report.errors[0]!.arguments, { at: "b1" });
 		assert.deepEqual(report.errors[0]!.sizes, { text: secret.length });
 		assert.match(report.errors[0]!.message, /refused … at https:\/\/shop\.example$/);
 		assert.match(report.errors[2]!.message, /no argument direction/);
@@ -498,7 +498,7 @@ test("actions of one turn run in order, and one that fails keeps the ones after 
 	const turn = async (...texts: string[]) => {
 		f.faux.setResponses([
 			fauxAssistantMessage([
-				...texts.map((text) => fauxToolCall("page_type", { ref: "e1", text })), fauxToolCall("page_click", { at: "e2" }), fauxToolCall("page_snapshot", {}),
+				...texts.map((text) => fauxToolCall("page_type", { at: "e1", text })), fauxToolCall("page_click", { at: "e2" }), fauxToolCall("page_snapshot", {}),
 			], { stopReason: "toolUse" }),
 			fauxAssistantMessage("Done."),
 		]);
@@ -528,11 +528,14 @@ test("page_upload sends a chat file's name, type and bytes to the page; a missin
 	const uploads: { ref: string; files: { name: string; type: string; data: Uint8Array }[] }[] = [];
 	const f = await fixture([tab(7, "example.com")], {
 		workspace,
-		page: { upload: async (args) => { uploads.push(args); return { detail: "" }; } },
+		page: {
+			describe: async (spot) => ({ role: "button", name: "ref" in spot && spot.ref === "e1" ? "Choose a file" : "" }),
+			upload: async (args) => { uploads.push(args); return { detail: "" }; },
+		},
 	});
 	try {
 		getOrThrow(await chatView(workspace, f.chatId).writeFile("docs/a.pdf", new Uint8Array([37, 80, 68, 70]), context));
-		const result = await f.call("page_upload", { ref: "e1", paths: ["docs/a.pdf"] }, 7);
+		const result = await f.call("page_upload", { at: "e1", paths: ["docs/a.pdf"] }, 7);
 		assert.equal(result.isError, false);
 		assert.equal(uploads.length, 1);
 		assert.equal(uploads[0]!.ref, "e1");
@@ -540,9 +543,13 @@ test("page_upload sends a chat file's name, type and bytes to the page; a missin
 			uploads[0]!.files.map(({ name, type, data }) => ({ name, type, data: [...data] })),
 			[{ name: "a.pdf", type: "application/pdf", data: [37, 80, 68, 70] }],
 		);
-		const missing = await f.call("page_upload", { ref: "e1", paths: ["nope.pdf"] }, 7);
+		const missing = await f.call("page_upload", { at: "e1", paths: ["nope.pdf"] }, 7);
 		assert.equal(missing.isError, true);
 		assert.equal(uploads.length, 1, "the page is never called for a missing file");
+
+		await f.settings.setPreference({ key: "confirmActions", enabled: true }, context);
+		await until(() => f.settings.preferences.value.confirmActions || undefined, "the preference");
+		await f.call("page_upload", { at: "e1", paths: ["docs/a.pdf"] }, 7, () => f.decide("allow", ({ target }) => assert.equal(target, "Choose a file (button): a.pdf")));
 	} finally {
 		await f.close();
 	}
@@ -1031,6 +1038,72 @@ test("a long page_wait outlives a reload between its slices, and a first slice's
 	}
 });
 
+test("page_wait waits for an address through navigations, says where the tab is when time runs out, and refuses what could never come", async () => {
+	const tabs = [tab(7, "example.com")];
+	const f = await fixture(tabs);
+	try {
+		const waiting = f.call("page_wait", { url: "*/orders/*?done=1", timeoutMs: 5_000 }, 7, async () => {
+			tabs[0] = { ...tabs[0]!, url: "https://shop.example/orders/12?done=1", title: "Order 12" };
+		});
+		assert.deepEqual(JSON.parse(textOf(await waiting)), {
+			ok: true, detail: "The tab is at */orders/*?done=1.", url: "https://shop.example/orders/12?done=1", title: "Order 12",
+		});
+		const { ok, url } = JSON.parse(textOf(await f.call("page_wait", { url: "https://shop.example", timeoutMs: 0 }, 7)));
+		assert.deepEqual([ok, url], [false, "https://shop.example/orders/12?done=1"], "a whole address is not a prefix");
+		tabs[0] = { ...tabs[0]!, url: "about:blank" };
+		const about = JSON.parse(textOf(await f.call("page_wait", { url: "about:blank", timeoutMs: 0 }, 7)));
+		assert.deepEqual([about.ok, about.url], [true, "about:blank"], "a scheme without // is an address too");
+		for (const [args, why] of [
+			[{ gone: true }, /gone needs selector or text/],
+			[{ gone: true, url: "*" }, /gone needs selector or text/],
+			[{ url: "/orders/12" }, /matches no address/],
+			[{ url: "*", text: "Done" }, /only one of/],
+		] as const) {
+			const refused = await f.call("page_wait", args, 7);
+			assert.ok(refused.isError && why.test(textOf(refused)), `${JSON.stringify(args)}: ${textOf(refused)}`);
+		}
+	} finally {
+		await f.close();
+	}
+});
+
+test("page_press takes a combination, and a key there is none of is refused before the user is asked", async () => {
+	const pressed: unknown[] = [];
+	const f = await fixture([tab(7, "example.com")], {
+		page: { press: async ({ key, modifiers }) => {
+			pressed.push([key, modifiers]);
+			return { done: { detail: "Pressed." } };
+		} },
+	});
+	const primary = /^Mac/.test(navigator.platform) ? "Meta" : "Control";
+	try {
+		for (const args of [
+			{ key: "Ctrl+A" }, { key: "ControlOrMeta+Enter" }, { key: "Control++" }, { key: "+" }, { key: "esc" }, { key: "Shift+Tab", modifiers: ["Shift", "Alt"] },
+		]) await f.call("page_press", args, 7);
+		assert.deepEqual(pressed.splice(0), [
+			["a", ["Control"]], ["Enter", [primary]], ["+", ["Control"]], ["+", []], ["Escape", []], ["Tab", ["Shift", "Alt"]],
+		]);
+		await f.settings.setPreference({ key: "confirmActions", enabled: true }, context);
+		await until(() => f.settings.preferences.value.confirmActions || undefined, "the preference");
+		for (const key of ["Entr", "Foo+a", "Enter+a"]) {
+			const refused = await f.call("page_press", { key }, 7);
+			assert.ok(refused.isError && /Unknown key|not a key to hold/.test(textOf(refused)), textOf(refused));
+		}
+		assert.deepEqual(pressed, []);
+	} finally {
+		await f.close();
+	}
+});
+
+test("tabs_list marks the target, which need not be the tab in front", async () => {
+	const f = await fixture([tab(7, "example.com"), { ...tab(9, "docs.example"), title: "Docs\n9 \"x\"" }]);
+	try {
+		assert.equal(textOf(await f.call("tabs_list", {}, 9)), '7 "example.com" https://example.com/ (active)\n9 "Docs 9 \\"x\\"" https://docs.example/ (target)');
+	} finally {
+		await f.close();
+	}
+});
+
 test("a page_wait past ten minutes parks between looks, outlives an Engine restart, and ends when the page shows it", async () => {
 	let clock = Date.now();
 	let ready = false;
@@ -1118,7 +1191,7 @@ test("with native input, an action goes through the browser's input where the pa
 		];
 		assert.deepEqual(log.splice(0), ["click natively", `input ${JSON.stringify(steps)}`]);
 
-		const typed = await f.call("page_type", { ref: "e2", text: "Ada", submit: true }, 7);
+		const typed = await f.call("page_type", { at: "e2", text: "Ada", submit: true }, 7);
 		assert.deepEqual(log.splice(0), ["type natively", 'input [{"kind":"text","text":"Ada"}]', "field", 'input [{"kind":"key","key":"Enter"}]']);
 		assert.match(textOf(typed), /Typed into textbox "Name"\. The field now holds "Ada L\."/);
 
@@ -1188,7 +1261,7 @@ test("a dialog an action opens is reported without waiting on the frozen page, a
 		assert.match(textOf(answer), /Dismissed confirm “Delete it\?”/);
 		assert.deepEqual(answers, [{ accept: false }]);
 
-		const select = await f.call("page_select", { ref: "e3", option: "All" }, 7);
+		const select = await f.call("page_select", { at: "e3", option: "All" }, 7);
 		assert.equal(select.isError, false);
 		assert.match(textOf(select), /waits on a confirm dialog/);
 	} finally {

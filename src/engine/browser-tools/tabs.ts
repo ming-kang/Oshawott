@@ -1,9 +1,10 @@
 import { defineTool } from "@earendil-works/pi-durable";
 import { arr, bool, int, obj, opt, str } from "@earendil-works/pi-schema";
-import { HistoryMove, type Tab, TabSchema } from "../../contracts/browser.ts";
+import { HistoryMove, type Tab, tabFields, TabSchema } from "../../contracts/browser.ts";
 import type { ToolDetails } from "../../contracts/tool-details.ts";
 import { about } from "../../lib/chord.ts";
 import { KeyedSerial } from "../../lib/serial.ts";
+import { squash } from "../../lib/text.ts";
 import { isHttpUrl } from "../../lib/urls.ts";
 import { permissionTool } from "../permissions.ts";
 import { bindOrigin, forgetTab, recordOpened, retarget } from "../target.ts";
@@ -29,6 +30,11 @@ function destinationOf({ url, history }: { url?: string; history?: HistoryMove }
 	throw new Error("Pass either url or history.");
 }
 
+function tabLine({ tabId, title, url, active, target }: Tab & { target: boolean }): string {
+	const is = [active && "active", target && "target"].filter(Boolean).join(", ");
+	return `${tabId} ${JSON.stringify(squash(title))} ${url}${is && ` (${is})`}`;
+}
+
 const shown = (tab: Tab, note?: string) => ({
 	output: reply(note, JSON.stringify(tab)), structuredOutput: tab, details: { kind: "tab", tab } satisfies ToolDetails,
 });
@@ -38,13 +44,15 @@ export function tabTools(options: BrowserToolsOptions) {
 	return [
 		defineTool({
 			name: "tabs_list",
-			description: "List the open tabs: id, window, URL, title, and whether each is active.",
+			description: "List the open tabs, one a line: id, title, URL, which is active in its window, and which is the chat's target tab.",
 			parameters: obj({}),
-			structuredOutputSchema: arr(TabSchema),
+			structuredOutputSchema: arr(obj({ ...tabFields, target: bool() })),
 			replay: "safe",
 			execute: async (_args, api, context) => {
-				const tabs = await new BrowserCall(options, api, context).browser((browser) => browser.listTabs(context));
-				return { output: reply(JSON.stringify(tabs)), structuredOutput: tabs, details: { kind: "tabs_list", tabs } satisfies ToolDetails };
+				const call = new BrowserCall(options, api, context);
+				const [tabs, target] = await Promise.all([call.browser((browser) => browser.listTabs(context)), call.target()]);
+				const listed = tabs.map((tab) => ({ ...tab, target: tab.tabId === target?.tabId }));
+				return { output: reply(listed.map(tabLine).join("\n") || "No tabs are open."), structuredOutput: listed, details: { kind: "tabs_list", tabs } satisfies ToolDetails };
 			},
 		}),
 		permissionTool(defineTool({
